@@ -123,3 +123,4 @@ Prebuilt drop: [`prebuilt/releases/companion/v1.17.0.4-DMC-EV/`](prebuilt/releas
 | 2026-10-15 | ALLFATHER-BV/meshcomod at MeshCore v1.18.0 (companion `v1.18.0.1`) | #2 |
 | 2026-11-01 | ALLFATHER-BV/meshcomod at `949627fe`, still MeshCore v1.18.0 (sync cursor reuse) | #31 |
 | 2026-11-23 | MeshCore `dev` at `ae283810` (unreleased, 231 commits past v1.18.0) | #36 |
+| 2026-12-03 | MeshCore v1.19.0 at `a2921870` (companion `v1.19.0.1`); ALLFATHER-BV/meshcomod had nothing new since `949627fe` | #38 |

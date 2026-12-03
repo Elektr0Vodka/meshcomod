@@ -14,7 +14,7 @@ Upstream: **[github.com/meshcore-dev/MeshCore](https://github.com/meshcore-dev/M
 
 ## About this fork
 
-This is the **Elektr0Vodka fork** of [ALLFATHER-BV/meshcomod](https://github.com/ALLFATHER-BV/meshcomod). It tracks upstream meshcomod (currently synced at **MeshCore v1.18.0**, companion firmware `v1.18.0.1`) and adds a set of companion features on top. Every fork-only change is listed in [`changelog_ev.md`](changelog_ev.md).
+This is the **Elektr0Vodka fork** of [ALLFATHER-BV/meshcomod](https://github.com/ALLFATHER-BV/meshcomod). It tracks upstream meshcomod (currently synced at **MeshCore v1.19.0**, companion firmware `v1.19.0.1`) and adds a set of companion features on top. Every fork-only change is listed in [`changelog_ev.md`](changelog_ev.md).
 
 > **Fork status: experimental.** Most fork features and the boards this fork added are **built in CI but not yet tested on hardware**. Builds are published as **pre-releases** only. Expect rough edges, keep a known-good merged image of your current firmware for rollback, and report problems in this fork's [issues](https://github.com/Elektr0Vodka/meshcomod/issues), not upstream.
 
@@ -27,7 +27,7 @@ This is the **Elektr0Vodka fork** of [ALLFATHER-BV/meshcomod](https://github.com
 | Extra boards | `usb_tcp` builds for V4 R8, V4 R8 TFT, V4 TFT (no touch), Wireless Stick Lite V3 and Wireless Tracker, plus experimental ones for Wireless Tracker V2, Vision Master E213, Xiao S3, RAK3112, T-ETH Elite, T-Beam S3 Supreme, Vision Master E290 and T190, RC32, T-Beam 1W, Meshnology W12, Station G2 and G3, and ThinkNode M9. BLE and USB builds for 17 nRF52840 boards, among them the Wio Tracker L1, T-Echo family, RAK4631, T1000-E, Heltec T114 and ThinkNode M1 / M8. | Builds, not tested on hardware. |
 | CI | One runner per board, cached toolchains, pre-releases for test builds. | In use. |
 
-A build with the receive filter reports it in `ver`, e.g. `v1.18.0.1-<sha>-dmc-filter (Build: ...)`.
+A build with the receive filter reports it in `ver`, e.g. `v1.19.0.1-<sha>-dmc-filter (Build: ...)`.
 
 ---
 
@@ -220,7 +220,7 @@ Clone the repo and build with the exact env name. Wi-Fi credentials are baked in
 ```bash
 export WIFI_SSID="YourNetworkName"
 export WIFI_PWD="YourPassword"          # open network: export WIFI_PWD=""
-export FIRMWARE_VERSION=v1.18.0.1
+export FIRMWARE_VERSION=v1.19.0.1
 sh build.sh build-firmware heltec_v4_companion_radio_usb_tcp
 ```
 
@@ -229,7 +229,7 @@ sh build.sh build-firmware heltec_v4_companion_radio_usb_tcp
 ```bash
 export WIFI_SSID="YourNetworkName"
 export WIFI_PWD="YourPassword"
-export FIRMWARE_VERSION=v1.18.0.1
+export FIRMWARE_VERSION=v1.19.0.1
 sh build.sh build-firmware Heltec_v3_companion_radio_usb_tcp
 ```
 
