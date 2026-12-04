@@ -2870,7 +2870,9 @@
 - <code>set tz.offset &lt;offset&gt;</code>
 - <code>get tz.offset</code></p>
 <p><strong>Parameters:</strong>
-- <code>offset</code>: float value of the offset in hours</p>
+- <code>offset</code>: float value of the offset in hours, from -12 to +14</p>
+<p><strong>Default:</strong> <code>0</code> (UTC)</p>
+<p><strong>Note:</strong> Used by the home screen clock (<code>ui.show_clock</code>). A fixed offset: it does not follow daylight saving time.</p>
 <hr />
 <h4 id="fine-tune-the-battery-reading">Fine-tune the battery reading</h4>
 <p><strong>Usage:</strong>
@@ -3154,6 +3156,7 @@
 - <code>value</code>: password string</p>
 <hr />
 <h3 id="ui">UI</h3>
+<p><strong>meshcomod:</strong> of the <code>ui.*</code> commands below, only <code>ui.show_clock</code> is implemented in this fork. The others reply <code>Unknown command</code>.</p>
 <h4 id="show-clock">Show clock</h4>
 <p><strong>Usage:</strong>
 - <code>set ui.show_clock &lt;state&gt;</code>
@@ -3161,6 +3164,7 @@
 <p><strong>Parameters:</strong>
 - <code>state</code>: <code>0</code> (disable) or <code>1</code> (enable)</p>
 <p><strong>Default:</strong> <code>0</code> (or <code>UI_SHOW_CLOCK</code> build flag)</p>
+<p><strong>Note:</strong> Shown on the home screen of the <code>ui-new</code> screens (for example the Heltec V3 and V4 OLED). The time uses <code>tz.offset</code>. Until the clock has been set (by the app, GPS or NTP) it shows <code>--:--</code>.</p>
 <hr />
 <h4 id="gps-key-action">GPS key action</h4>
 <p><strong>Usage:</strong>
