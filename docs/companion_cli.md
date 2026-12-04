@@ -62,7 +62,11 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
 - `get tz.offset`
 
 **Parameters:**
-- `offset`: float value of the offset in hours
+- `offset`: float value of the offset in hours, from -12 to +14
+
+**Default:** `0` (UTC)
+
+**Note:** Used by the home screen clock (`ui.show_clock`). A fixed offset: it does not follow daylight saving time.
 
 ---
 
@@ -480,6 +484,8 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 
 ### UI
 
+**meshcomod:** of the `ui.*` commands below, only `ui.show_clock` is implemented in this fork. The others reply `Unknown command`.
+
 #### Show clock
 **Usage:**
 - `set ui.show_clock <state>`
@@ -489,6 +495,8 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `state`: `0` (disable) or `1` (enable)
 
 **Default:** `0` (or `UI_SHOW_CLOCK` build flag)
+
+**Note:** Shown on the home screen of the `ui-new` screens (for example the Heltec V3 and V4 OLED). The time uses `tz.offset`. Until the clock has been set (by the app, GPS or NTP) it shows `--:--`.
 
 ---
 

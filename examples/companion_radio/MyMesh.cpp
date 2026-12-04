@@ -2508,6 +2508,8 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   _prefs.cr = LORA_CR;
   _prefs.tx_power_dbm = LORA_TX_POWER;
   _prefs.cad_enabled = 1;       // hardware CAD before TX on by default
+  _prefs.tz_offset = 0;         // home screen clock shows UTC until set
+  _prefs.ui_show_clock = UI_SHOW_CLOCK;
   _prefs.gps_enabled = 0;       // GPS disabled by default
   _prefs.gps_interval = 0;      // No automatic GPS updates by default
   //_prefs.rx_delay_base = 10.0f;  enable once new algo fixed
@@ -4206,8 +4208,37 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 
-  if (strcmp(command, "get tz.offset") == 0 || memcmp(command, "set tz.offset ", 14) == 0) {
-    strcpy(reply, "Error: unsupported");
+  // home screen clock (same syntax and replies as MeshCore 1.19)
+  if (strcmp(command, "get tz.offset") == 0) {
+    float q = _prefs.tz_offset * 4;
+    sprintf(reply, (q == (int)q && ((int)q & 1)) ? "> %.2f" : "> %.1f", _prefs.tz_offset);
+    return true;
+  }
+  if (memcmp(command, "set tz.offset ", 14) == 0) {
+    char* end;
+    float tz = strtof(&command[14], &end);
+    if (end == &command[14] || !(tz >= -12 && tz <= 14)) {   // written so that NaN is refused too
+      strcpy(reply, "Error, must be from -12 to +14");
+    } else {
+      _prefs.tz_offset = tz;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+    return true;
+  }
+  if (strcmp(command, "get ui.show_clock") == 0) {
+    sprintf(reply, "> %d", (int)_prefs.ui_show_clock);
+    return true;
+  }
+  if (memcmp(command, "set ui.show_clock ", 18) == 0) {
+    const char* v = &command[18];
+    if ((v[0] != '0' && v[0] != '1') || v[1] != 0) {
+      strcpy(reply, "Error, must be 0 or 1");
+    } else {
+      _prefs.ui_show_clock = (v[0] == '1') ? 1 : 0;
+      savePrefs();
+      sprintf(reply, "> now %d", (int)_prefs.ui_show_clock);
+    }
     return true;
   }
 
