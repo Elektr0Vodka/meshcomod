@@ -8,6 +8,10 @@
 #define ADVERT_LOC_NONE       0
 #define ADVERT_LOC_SHARE      1
 
+#ifndef UI_SHOW_CLOCK
+  #define UI_SHOW_CLOCK 0     // home screen clock/date default; boards may set -D UI_SHOW_CLOCK=1
+#endif
+
 struct NodePrefs {  // persisted to file
   float airtime_factor;
   char node_name[32];
@@ -35,4 +39,6 @@ struct NodePrefs {  // persisted to file
   char default_scope_name[31];
   uint8_t default_scope_key[16];
   uint8_t cad_enabled;       // hardware CAD before TX (0=off, 1=on); default on
+  float tz_offset;           // hours from UTC for the home screen clock (-12 to +14)
+  uint8_t ui_show_clock;     // clock and date on the home screen (0=off, 1=on)
 };

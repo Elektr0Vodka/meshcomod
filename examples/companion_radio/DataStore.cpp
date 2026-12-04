@@ -303,6 +303,16 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs, double& no
     if (file.read(&cad_byte, sizeof(cad_byte)) == sizeof(cad_byte)) {                      // 141 appended
       _prefs.cad_enabled = cad_byte ? 1 : 0;
     }
+    _prefs.tz_offset = 0;                     // appended after CAD; older files lack them
+    _prefs.ui_show_clock = UI_SHOW_CLOCK;
+    float tz;
+    if (file.read((uint8_t *)&tz, sizeof(tz)) == sizeof(tz)) {                            // 142 appended
+      if (tz >= -12 && tz <= 14) _prefs.tz_offset = tz;   // also refuses NaN
+      uint8_t clock_byte;
+      if (file.read(&clock_byte, sizeof(clock_byte)) == sizeof(clock_byte)) {           // 146 appended
+        _prefs.ui_show_clock = clock_byte ? 1 : 0;
+      }
+    }
 
     file.close();
 
@@ -352,6 +362,8 @@ void DataStore::savePrefs(const NodePrefs& _prefs, double node_lat, double node_
     file.write((uint8_t *)_prefs.default_scope_name, sizeof(_prefs.default_scope_name));    // 93
     file.write((uint8_t *)_prefs.default_scope_key, sizeof(_prefs.default_scope_key));      // 125
     file.write((uint8_t *)&_prefs.cad_enabled, sizeof(_prefs.cad_enabled));                 // 141 hardware CAD toggle (appended)
+    file.write((uint8_t *)&_prefs.tz_offset, sizeof(_prefs.tz_offset));                     // 142 clock timezone (appended)
+    file.write((uint8_t *)&_prefs.ui_show_clock, sizeof(_prefs.ui_show_clock));             // 146 home screen clock (appended)
 
     file.close();
   }

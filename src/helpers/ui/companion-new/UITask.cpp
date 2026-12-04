@@ -311,22 +311,91 @@ public:
 #endif
 
     if (_page == HomePage::FIRST) {
-      display.setColor(UIColor::primary_txt);
-      display.setTextSize(2);
-      sprintf(tmp, "MSG: %d", _task->getMsgCount());
-      display.drawTextCentered(display.width() / 2, 22, tmp);
+      // clock and date (ui.show_clock, tz.offset); ported from MeshCore 1.19 (#3966)
+      static constexpr uint32_t MIN_VALID_RTC_EPOCH = 1735689600UL; // 2025-01-01 00:00:00 UTC
+      const bool show_clock = _node_prefs->ui_show_clock;
+      const bool compact_screen = (display.height() < 120);
+      char time_str[8] = "--:--";
+      char date_str[12] = "";
+      if (show_clock) {
+        uint32_t raw_now = _rtc->getCurrentTime();
+        if (raw_now >= MIN_VALID_RTC_EPOCH) {   // clock not set yet: show dashes, not 1970
+          uint32_t local_now = (uint32_t)((int64_t)raw_now + (int64_t)(_node_prefs->tz_offset * 3600.0f));
+          DateTime dt(local_now);
+          snprintf(time_str, sizeof(time_str), "%02d:%02d", dt.hour(), dt.minute());
+          if (compact_screen) {
+            snprintf(date_str, sizeof(date_str), "%02d/%02d/%02d", dt.day(), dt.month(), dt.year() % 100);
+          } else {
+            snprintf(date_str, sizeof(date_str), "%02d/%02d/%d", dt.day(), dt.month(), dt.year());
+          }
+        } else {
+          strcpy(date_str, compact_screen ? "--/--/--" : "--/--/----");
+        }
+      }
 
-      #ifdef WIFI_SSID
-        IPAddress ip = WiFi.localIP();
-        snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+      int status_y;   // where the Connected / MQTT / Pin line goes
+      if (!show_clock) {
+        display.setColor(UIColor::primary_txt);
+        display.setTextSize(2);
+        sprintf(tmp, "MSG: %d", _task->getMsgCount());
+        display.drawTextCentered(display.width() / 2, 22, tmp);
+
+        #ifdef WIFI_SSID
+          IPAddress ip = WiFi.localIP();
+          snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+          display.setTextSize(1);
+          display.setColor(UIColor::corp_blue);
+          display.drawTextCentered(display.width() / 2, 54, tmp);
+        #endif
+        status_y = 43;
+      } else if (compact_screen) {   // 128x64 OLED: message count and date on one line
+        display.setColor(UIColor::primary_txt);
         display.setTextSize(1);
-        display.setColor(UIColor::corp_blue);
-        display.drawTextCentered(display.width() / 2, 54, tmp);
-      #endif
+        snprintf(tmp, sizeof(tmp), "MSG:%d", _task->getMsgCount());
+        display.drawTextLeftAlign(0, 19, tmp);
+        display.setColor(UIColor::secondary_txt);
+        display.drawTextRightAlign(display.width() - 1, 19, date_str);
+
+        display.setColor(UIColor::primary_txt);
+        #ifdef WIFI_SSID
+          display.setTextSize(1);
+          display.drawTextCentered(display.width() / 2, 29, time_str);
+          IPAddress ip = WiFi.localIP();
+          snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+          display.setColor(UIColor::corp_blue);
+          display.drawTextCentered(display.width() / 2, 40, tmp);
+        #else
+          display.setTextSize(2);
+          display.drawTextCentered(display.width() / 2, 30, time_str);
+        #endif
+        status_y = 51;
+      } else {   // taller screens (e-ink, TFT): large time below the message count
+        display.setColor(UIColor::primary_txt);
+        #ifdef WIFI_SSID
+          display.setTextSize(1);
+          sprintf(tmp, "Unread Msg: %d", _task->getMsgCount());
+          display.drawTextCentered(display.width() / 2, 22, tmp);
+          IPAddress ip = WiFi.localIP();
+          snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+          display.setColor(UIColor::corp_blue);
+          display.drawTextCentered(display.width() / 2, 32, tmp);
+          display.setColor(UIColor::primary_txt);
+        #else
+          display.setTextSize(2);
+          sprintf(tmp, "MSG: %d", _task->getMsgCount());
+          display.drawTextCentered(display.width() / 2, 22, tmp);
+        #endif
+        display.setTextSize(3);
+        display.drawTextCentered(display.width() / 2, 60, time_str);
+        display.setTextSize(1);
+        display.drawTextCentered(display.width() / 2, 80, date_str);
+        status_y = 110;
+      }
+
       if (_task->hasConnection()) {
         display.setColor(UIColor::warning_txt);
         display.setTextSize(1);
-        display.drawTextCentered(display.width() / 2, 43, "< Connected >");
+        display.drawTextCentered(display.width() / 2, status_y, "< Connected >");
 
 #ifdef WITH_MQTT_BRIDGE
       } else if (companionMqttConfiguredSlots() > 0) {   // MQTT observer uplink
@@ -334,15 +403,15 @@ public:
         display.setTextSize(1);
         snprintf(tmp, sizeof(tmp), "MQTT %d/%d up", companionMqttConnectedSlots(),
                  companionMqttConfiguredSlots());
-        display.drawTextCentered(display.width() / 2, 43, tmp);
+        display.drawTextCentered(display.width() / 2, status_y, tmp);
 #endif
       } else if (the_mesh.getBLEPin() != 0) { // BT pin
         display.setColor(UIColor::warning_txt);
-        // Size 1 (same as the IP line below) — size 2 was tall enough to
+        // Size 1 (same as the IP line): size 2 was tall enough to
         // overlap the IP at y=54 on the 128x64 OLED.
         display.setTextSize(1);
-        sprintf(tmp, "Pin:%d", the_mesh.getBLEPin());
-        display.drawTextCentered(display.width() / 2, 43, tmp);
+        sprintf(tmp, "Pin:%lu", (unsigned long)the_mesh.getBLEPin());
+        display.drawTextCentered(display.width() / 2, status_y, tmp);
       }
     } else if (_page == HomePage::RECENT) {
       the_mesh.getRecentlyHeard(recent, UI_RECENT_LIST_SIZE);
