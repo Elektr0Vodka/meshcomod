@@ -834,6 +834,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#posts-room-server-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Posts (Room Server Only)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Posts (Room Server Only)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#post-a-message-as-the-room-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Post a message as the room server
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#statistics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1172,6 +1200,17 @@
     <span class="md-ellipsis">
       
         View or change this node's guest password
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#view-or-change-this-nodes-read-only-password" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        View or change this node's read-only password
       
     </span>
   </a>
@@ -3071,6 +3110,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#posts-room-server-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Posts (Room Server Only)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Posts (Room Server Only)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#post-a-message-as-the-room-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Post a message as the room server
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#statistics" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3409,6 +3476,17 @@
     <span class="md-ellipsis">
       
         View or change this node's guest password
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#view-or-change-this-nodes-read-only-password" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        View or change this node's read-only password
       
     </span>
   </a>
@@ -4301,6 +4379,7 @@
 <ul>
 <li><a href="#operational">Operational</a></li>
 <li><a href="#neighbors-repeater-only">Neighbors</a></li>
+<li><a href="#posts-room-server-only">Posts</a></li>
 <li><a href="#statistics">Statistics</a></li>
 <li><a href="#logging">Logging</a></li>
 <li><a href="#info">Information</a></li>
@@ -4385,6 +4464,14 @@
 <h3 id="discover-zero-hop-neighbors">Discover zero hop neighbors</h3>
 <p><strong>Usage:</strong> 
 - <code>discover.neighbors</code></p>
+<hr />
+<h2 id="posts-room-server-only">Posts (Room Server Only)</h2>
+<h3 id="post-a-message-as-the-room-server">Post a message as the room server</h3>
+<p><strong>Usage:</strong>
+- <code>room.post &lt;message&gt;</code></p>
+<p><strong>Parameters:</strong>
+- <code>message</code>: The text of the post</p>
+<p><strong>Note:</strong> The post is stored and pushed to logged-in clients like a client's post, with the room server as its author.</p>
 <hr />
 <h2 id="statistics">Statistics</h2>
 <h3 id="clear-stats">Clear Stats</h3>
@@ -4596,6 +4683,17 @@ Refer to the node's manual for the correct settings to use.
 - <code>password</code>: Guest password</p>
 <p><strong>Set by build flag:</strong> <code>ROOM_PASSWORD</code> (Room Server only)</p>
 <p><strong>Default:</strong> <code>&lt;blank&gt;</code></p>
+<hr />
+<h4 id="view-or-change-this-nodes-read-only-password">View or change this node's read-only password</h4>
+<p><strong>Usage:</strong>
+- <code>get ro.password</code>
+- <code>set ro.password &lt;password&gt;</code>
+- <code>set ro.password</code> (clears it)</p>
+<p><strong>Parameters:</strong>
+- <code>password</code>: Read-only password, must differ from the admin and guest passwords</p>
+<p><strong>Default:</strong> <code>&lt;blank&gt;</code> (read-only logins disabled)</p>
+<p><strong>Note:</strong> Repeater and Sensor only. Logins with this password get the read-only role (full telemetry, subscriptions) but are not saved to the ACL, so changing it revokes access after the next reboot. On a sensor, location is withheld from these logins.</p>
+<p><strong>Note:</strong> On a sensor, a blank guest password disables guest logins.</p>
 <hr />
 <h4 id="view-or-change-this-nodes-owner-info">View or change this node's owner info</h4>
 <p><strong>Usage:</strong>
