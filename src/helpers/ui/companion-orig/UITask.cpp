@@ -147,9 +147,9 @@ void UITask::newMsg(uint8_t path_len, const char* from_name, const char* text, i
 #endif
 
   if (path_len == 0xFF) {
-    sprintf(_origin, "(F) %s", from_name);
+    snprintf(_origin, sizeof(_origin), "(F) %s", from_name);
   } else {
-    sprintf(_origin, "(%d) %s", (uint32_t) path_len, from_name);
+    snprintf(_origin, sizeof(_origin), "(%d) %s", (uint32_t) path_len, from_name);
   }
   StrHelper::strncpy(_msg, text, sizeof(_msg));
 
