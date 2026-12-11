@@ -161,6 +161,8 @@ public:
 
   bool startOTAUpdate(const char* id, char reply[]) override;
   bool startHttpOtaFromUrl(const char* url, char reply[]);
+  // The download itself; startHttpOtaFromUrl runs it on its own task (see ESP32Board.cpp).
+  bool runHttpOtaFromUrl(const char* url, char reply[]);
   void prepareHttpOtaMinimalTransport(uint8_t wifi_path);
   void restoreHttpOtaMinimalTransport();
   void emitHttpOtaNetDiagnosticLines();

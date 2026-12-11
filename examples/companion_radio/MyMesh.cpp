@@ -520,7 +520,10 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     pushMeshcomodReply(kMeshcomodHelpMsg);
     return true;
   }
-  char buf[128];
+  // Large enough for `ota url <url>` with a full OTA server image URL (130+ chars);
+  // 128 cut those off and the server answered 404. Static: only the loop task runs
+  // commands, and this keeps 320 bytes off its stack while the HTTP OTA runs below.
+  static char buf[320];
   if ((size_t)text_len >= sizeof(buf)) text_len = (int)sizeof(buf) - 1;
   memcpy(buf, text, (size_t)text_len);
   buf[text_len] = '\0';
