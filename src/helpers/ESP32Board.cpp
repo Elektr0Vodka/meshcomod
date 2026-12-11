@@ -405,7 +405,47 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   return true;
 }
 
+#ifndef HTTP_OTA_TASK_STACK
+#define HTTP_OTA_TASK_STACK 16384
+#endif
+
+struct HttpOtaTaskArgs {
+  ESP32Board* board;
+  const char* url;
+  char* reply;
+  bool handled;
+  SemaphoreHandle_t done;
+};
+
+static void httpOtaTaskFn(void* p) {
+  HttpOtaTaskArgs* a = static_cast<HttpOtaTaskArgs*>(p);
+  a->handled = a->board->runHttpOtaFromUrl(a->url, a->reply);
+  xSemaphoreGive(a->done);
+  vTaskDelete(nullptr);
+}
+
+/* The OTA runs inside the companion command handler, already about 5 KB deep on the
+ * 8 KB loop task stack; the HTTPS handshake then overflowed it (stack canary panic,
+ * instant reboot, seen on the Heltec V4 with `ota update`). Raising the loop stack for
+ * every build starved BLE init on the touch build, so the download gets its own task
+ * and stack while the loop task waits for it: still synchronous for the callers. */
 bool ESP32Board::startHttpOtaFromUrl(const char* url, char* reply) {
+  if (!url || !reply) return false;
+  HttpOtaTaskArgs a = {this, url, reply, false, xSemaphoreCreateBinary()};
+  if (a.done != nullptr &&
+      xTaskCreatePinnedToCore(httpOtaTaskFn, "httpOta", HTTP_OTA_TASK_STACK, &a, uxTaskPriorityGet(nullptr),
+                              nullptr, xPortGetCoreID()) == pdPASS) {
+    xSemaphoreTake(a.done, portMAX_DELAY);
+    vSemaphoreDelete(a.done);
+    return a.handled;
+  }
+  if (a.done != nullptr) vSemaphoreDelete(a.done);
+  // No heap for a second stack (RAM-tight builds): run inline as before.
+  meshcoreRepeaterTcpOtaEmitLine("OTA: no heap for OTA task, running inline");
+  return runHttpOtaFromUrl(url, reply);
+}
+
+bool ESP32Board::runHttpOtaFromUrl(const char* url, char* reply) {
   if (!url || !reply) return false;
   s_http_ota_last_emit_ms = 0;
   s_http_ota_last_emit_pct = 0xFF;
@@ -1065,6 +1105,12 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
 }
 
 bool ESP32Board::startHttpOtaFromUrl(const char* url, char reply[]) {
+  (void)url;
+  (void)reply;
+  return false;
+}
+
+bool ESP32Board::runHttpOtaFromUrl(const char* url, char reply[]) {
   (void)url;
   (void)reply;
   return false;

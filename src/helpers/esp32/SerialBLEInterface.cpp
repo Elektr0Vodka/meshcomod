@@ -49,7 +49,10 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
 
   // Create the BLE Server
   pServer = NimBLEDevice::createServer();
-  pServer->setCallbacks(this);
+  // deleteCallbacks=false: `this` is not heap-allocated (it is a member of the static
+  // transport object). With NimBLE's default (true), NimBLEDevice::deinit(true), as the
+  // HTTP OTA does to free RAM, ran `delete this` and aborted in heap_caps_free.
+  pServer->setCallbacks(this, false);
   pServer->advertiseOnDisconnect(false);   // we manage advertising restart ourselves
 
   // Create the BLE Service
