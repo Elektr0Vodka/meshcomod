@@ -337,6 +337,22 @@ void MyMesh::writeDisabledFrame() {
   _serial->writeFrame(buf, 1);
 }
 
+CompanionClientRef MyMesh::currentClient() const {
+  int target = _serial->getReplyTarget();
+  return { target, _serial->getConnectionId(target) };
+}
+
+size_t MyMesh::writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len) {
+  if (who.target == COMPANION_TARGET_UI) return 0;
+  if (_serial->getConnectionId(who.target) != who.conn) return 0;   // left, the slot may have a new client
+
+  int prev_target = _serial->getReplyTarget();
+  _serial->setReplyTarget(who.target);
+  size_t written = _serial->writeFrame(frame, len);
+  _serial->setReplyTarget(prev_target);
+  return written;
+}
+
 size_t MyMesh::writeContactRespFrame(uint8_t code, const ContactInfo &contact, bool to_all) {
   int i = 0;
   out_frame[i++] = code;
@@ -2202,7 +2218,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
 
   /* Touch-UI ping match: when the touch UI fired a status request via
    * sendStatusPingForUI, deliver the reply payload to it. Done before the
-   * companion-serial pending_status branch so a UI-only ping doesn't write
+   * companion client match below so a UI-only ping doesn't write
    * a STATUS_RESPONSE frame to a serial client that didn't ask for it. */
 #ifdef DISPLAY_CLASS
   // Match by *tag* (the 4-byte timestamp the responder echoes from our
@@ -2229,10 +2245,15 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
   }
 #endif
 
-  if (pending_login && memcmp(&pending_login, contact.id.pub_key, 4) == 0) { // check for login response
-    // yes, is response to pending sendLogin()
-    pending_login = 0;
+  // Which clients wait for this reply? One that has left is dropped by writeFrameToClient().
+  PendingKind kind;
+  CompanionClientRef who[COMPANION_MAX_SESSIONS];
+  int num_who = _pending.takeResponse(nodePrefix(contact), tag, len > 4, kind, who, COMPANION_MAX_SESSIONS);
+  auto reply = [&](size_t frame_len) {
+    for (int n = 0; n < num_who; n++) writeFrameToClient(who[n], out_frame, frame_len);
+  };
 
+  if (kind == PendingKind::Login) {
     int i = 0;
     bool ok = false;
     uint8_t perms = 0;
@@ -2263,7 +2284,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
       memcpy(&out_frame[i], contact.id.pub_key, 6);
       i += 6; // pub_key_prefix
     }
-    _serial->writeFrame(out_frame, i);
+    reply(i);
     // Diagnostic (room-server login trace): the login response we matched +
     // whether we accepted it. resp byte: 0x4F 'O' = legacy "OK"; otherwise a
     // RESP_SERVER_LOGIN_OK / fail code. Pair with "[ROOM] login send".
@@ -2275,13 +2296,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     // the companion app sees via PUSH_CODE_LOGIN_SUCCESS/_FAIL.
     if (_ui) _ui->onAdminLoginResult(contact, ok, perms);
 #endif
-  } else if (len > 4 && // check for status response
-             pending_status &&
-             memcmp(&pending_status, contact.id.pub_key, 4) == 0 // legacy matching scheme
-                                                                 // FUTURE: tag == pending_status
-  ) {
-    pending_status = 0;
-
+  } else if (kind == PendingKind::Status) {
     int i = 0;
     out_frame[i++] = PUSH_CODE_STATUS_RESPONSE;
     out_frame[i++] = 0; // reserved
@@ -2289,10 +2304,8 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     i += 6; // pub_key_prefix
     memcpy(&out_frame[i], &data[4], len - 4);
     i += (len - 4);
-    _serial->writeFrame(out_frame, i);
-  } else if (len > 4 && tag == pending_telemetry) {  // check for matching response tag
-    pending_telemetry = 0;
-
+    reply(i);
+  } else if (kind == PendingKind::Telemetry) {
     int i = 0;
     out_frame[i++] = PUSH_CODE_TELEMETRY_RESPONSE;
     out_frame[i++] = 0; // reserved
@@ -2300,10 +2313,8 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     i += 6; // pub_key_prefix
     memcpy(&out_frame[i], &data[4], len - 4);
     i += (len - 4);
-    _serial->writeFrame(out_frame, i);
-  } else if (len > 4 && tag == pending_req) {  // check for matching response tag
-    pending_req = 0;
-
+    reply(i);
+  } else if (kind == PendingKind::Binary) {
     int i = 0;
     out_frame[i++] = PUSH_CODE_BINARY_RESPONSE;
     out_frame[i++] = 0; // reserved
@@ -2311,7 +2322,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     i += 4;
     memcpy(&out_frame[i], &data[4], len - 4);
     i += (len - 4);
-    _serial->writeFrame(out_frame, i);
+    reply(i);
   } else {
     bool handled;
     if (_listener && len > 4) {
@@ -2327,7 +2338,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
       if (n > MAX_FRAME_SIZE - i) n = MAX_FRAME_SIZE - i;   // a max-size response would overrun out_frame
       memcpy(&out_frame[i], data, n);
       i += n;
-      _serial->writeFrame(out_frame, i);
+      _serial->writeFrameToAll(out_frame, i);
     }
   }
 }
@@ -2337,9 +2348,8 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
     uint32_t tag;
     memcpy(&tag, extra, 4);
 
-    if (tag == pending_discovery) {  // check for matching response tag)
-      pending_discovery = 0;
-
+    CompanionClientRef who;
+    if (_pending.takeByTag(PendingKind::PathDiscovery, tag, who)) {  // check for matching response tag
       if (in_path_len > MAX_PATH_SIZE || out_path_len > MAX_PATH_SIZE) {
         MESH_DEBUG_PRINTLN("onContactPathRecv, invalid path sizes: %d, %d", in_path_len, out_path_len);
       } else {
@@ -2356,7 +2366,7 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
         i += in_path_len;
         // NOTE: telemetry data in 'extra' is discarded at present
 
-        _serial->writeFrame(out_frame, i);
+        writeFrameToClient(who, out_frame, i);
       }
       return false;  // DON'T send reciprocal path!
     }
@@ -2379,7 +2389,7 @@ void MyMesh::onControlDataRecv(mesh::Packet *packet) {
   i += packet->payload_len;
 
   if (_serial->isConnected()) {
-    _serial->writeFrame(out_frame, i);
+    _serial->writeFrameToAll(out_frame, i);
   } else {
     MESH_DEBUG_PRINTLN("onControlDataRecv(), data received while app offline");
   }
@@ -2401,7 +2411,7 @@ void MyMesh::onRawDataRecv(mesh::Packet *packet) {
   i += packet->payload_len;
 
   if (_serial->isConnected()) {
-    _serial->writeFrame(out_frame, i);
+    _serial->writeFrameToAll(out_frame, i);
   } else {
     MESH_DEBUG_PRINTLN("onRawDataRecv(), data received while app offline");
   }
@@ -2456,10 +2466,14 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
   i += path_len >> path_sz;
   out_frame[i++] = (int8_t)(packet->getSNR() * 4); // extra/final SNR (to this node)
 
-  if (_serial->isConnected()) {
-    _serial->writeFrame(out_frame, i);
-  } else {
+  CompanionClientRef who;
+  bool asked = _pending_traces.takeByTag(PendingKind::Trace, tag, who);
+  if (!_serial->isConnected()) {
     MESH_DEBUG_PRINTLN("onTraceRecv(), data received while app offline");
+  } else if (asked) {
+    writeFrameToClient(who, out_frame, i);
+  } else {
+    _serial->writeFrameToAll(out_frame, i);
   }
   if (_listener) {
     _listener->onTraceRecv(packet, tag, auth_code, flags, path_snrs, path_hashes, path_len);
@@ -2492,7 +2506,6 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   history_num_clients = 0;
   proto_num_clients = 0;
   app_target_ver = 0;
-  clearPendingReqs();
   _ui_pending_status = 0;
   next_ack_idx = 0;
   sign_data = NULL;
@@ -3539,11 +3552,11 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        memcpy(&pending_login, recipient->id.pub_key, 4); // match this to onContactResponse()
+        uint32_t node = nodePrefix(*recipient);
+        _pending.set(currentClient(), PendingKind::Login, node, 0); // match this to onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
-        memcpy(&out_frame[2], &pending_login, 4);
+        memcpy(&out_frame[2], &node, 4);
         memcpy(&out_frame[6], &est_timeout, 4);
         _serial->writeFrame(out_frame, 10);
       }
@@ -3570,8 +3583,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_req = tag; // match this to onContactResponse()
+        _pending.set(currentClient(), PendingKind::Binary, nodePrefix(*recipient), tag); // match this to onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3590,9 +3602,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        // FUTURE:  pending_status = tag;  // match this in onContactResponse()
-        memcpy(&pending_status, recipient->id.pub_key, 4); // legacy matching scheme
+        _pending.set(currentClient(), PendingKind::Status, nodePrefix(*recipient), tag); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3620,8 +3630,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_discovery = tag; // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::PathDiscovery, nodePrefix(*recipient), tag); // match this in onContactPathRecv()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3640,8 +3649,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_telemetry = tag; // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::Telemetry, nodePrefix(*recipient), tag); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3676,8 +3684,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_req = tag; // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::Binary, nodePrefix(*recipient), tag); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3777,6 +3784,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       auto pkt = createTrace(tag, auth, flags);
       if (pkt) {
         sendDirect(pkt, &cmd_frame[10], path_len);
+        _pending_traces.set(currentClient(), PendingKind::Trace, 0, tag); // match this in onTraceRecv()
 
         uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + pkt->path_len + 2);
         uint32_t est_timeout = calcDirectTimeoutMillisFor(t, path_len >> path_sz);

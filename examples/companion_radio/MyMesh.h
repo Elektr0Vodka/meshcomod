@@ -30,6 +30,7 @@
 #endif
 
 #include "CompanionFilter.h"
+#include "CompanionPendingReplies.h"
 #include "FullCapture.h"
 #include "DataStore.h"
 #include <helpers/CompanionNodePrefs.h>
@@ -103,6 +104,9 @@
 // Copied from simple_repeater
 #define CTL_TYPE_NODE_DISCOVER_REQ      0x80
 #define CTL_TYPE_NODE_DISCOVER_RESP     0x90
+
+static const int COMPANION_MAX_SESSIONS = 10;       // USB, BLE, 3 TCP, 4 WebSocket, touch screen
+static const int COMPANION_TARGET_UI = -100;        // touch screen, not a transport
 
 struct AdvertPath {
   uint8_t pubkey_prefix[7];
@@ -352,8 +356,11 @@ protected:
   bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
 
-  void clearPendingReqs() {
-    pending_login = pending_status = pending_telemetry = pending_discovery = pending_req = 0;
+  /** First 4 bytes of the public key, used to match a remote reply to its request. */
+  static uint32_t nodePrefix(const ContactInfo& contact) {
+    uint32_t node;
+    memcpy(&node, contact.id.pub_key, 4);
+    return node;
   }
 
 public:
@@ -366,9 +373,6 @@ public:
    *  Returns the MSG_SEND_* result code. */
   int sendStatusPingForUI(ContactInfo& recipient) {
     uint32_t tag = 0, est = 0;
-    /* Clear any stale serial-side status pending so the legacy match doesn't
-     * eat our reply before the UI hook sees it. */
-    pending_status = 0;
     int r = sendRequest(recipient, REQ_TYPE_GET_STATUS, tag, est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
       memcpy(&_ui_pending_status, recipient.id.pub_key, 4);
@@ -403,7 +407,7 @@ public:
 
   /** Admin login for the touch UI repeater admin console.
    *  Sends a sendLogin with the given password (empty = guest), records
-   *  pending_login so onContactResponse's existing login branch can route
+   *  it in _pending so onContactResponse's existing login branch can match
    *  the response. The same branch now also fires
    *  AbstractUITask::onAdminLoginResult so the UI can flip from "logging
    *  in…" to "logged in" (or "failed"). */
@@ -411,7 +415,7 @@ public:
     uint32_t est = 0;
     int r = sendLogin(recipient, password ? password : "", est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
-      memcpy(&pending_login, recipient.id.pub_key, 4);
+      _pending.set({COMPANION_TARGET_UI, 1}, PendingKind::Login, nodePrefix(recipient), 0);
     }
     // Diagnostic (room-server login trace): which contact/type we sent the login
     // to and the send result. Pair with the "[ROOM] login resp" line in
@@ -586,7 +590,6 @@ public:
    *  Returns the MSG_SEND_* result code. */
   int sendTelemetryRequestForUI(ContactInfo& recipient) {
     uint32_t tag = 0, est = 0;
-    pending_telemetry = 0;
     int r = sendRequest(recipient, REQ_TYPE_GET_TELEMETRY_DATA, tag, est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
       memcpy(&_ui_pending_status, recipient.id.pub_key, 4);
@@ -787,18 +790,21 @@ private:
   void checkSerialInterface();
   bool isValidClientRepeatFreq(uint32_t f) const;
 
+  /** The client whose command is being handled. */
+  CompanionClientRef currentClient() const;
+  /** Write to this client only. Returns 0 if it has left, or if it is the touch screen. */
+  size_t writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len);
+
   // helpers, short-cuts
   void saveChannels() { _store->saveChannels(this); }
   void saveContacts();
 
   DataStore* _store;
   NodePrefs _prefs;
-  uint32_t pending_login;
-  uint32_t pending_status;
-  uint32_t pending_telemetry, pending_discovery;   // pending _TELEMETRY_REQ
-  uint32_t pending_req;   // pending _BINARY_REQ
+  CompanionPendingReplies<COMPANION_MAX_SESSIONS> _pending;          // remote requests, one per client
+  CompanionPendingReplies<COMPANION_MAX_SESSIONS> _pending_traces;   // apart, so a trace does not cancel a request
   /** UI-side ping tracker: holds first 4 bytes of recipient pub_key when the
-   *  touch UI fired a status request. Independent from `pending_status` so it
+   *  touch UI fired a status request. Independent from `_pending` so it
    *  doesn't collide with the companion-serial workflow. */
   uint32_t _ui_pending_status;
   /** Which UI-side request is in flight against `_ui_pending_status` —
