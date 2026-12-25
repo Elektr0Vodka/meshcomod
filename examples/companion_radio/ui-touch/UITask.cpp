@@ -4078,7 +4078,7 @@ static void openDiscoveredModalCb(lv_event_t* e) {
     keyhex[8] = '\0';
     char meta_buf[64];
     snprintf(meta_buf, sizeof(meta_buf), "%s · %u hop · %s…",
-             type_label, (unsigned)e_disc.path_len, keyhex);
+             type_label, (unsigned)(e_disc.path_len & 63), keyhex);
     lv_label_set_text(meta, meta_buf);
     lv_obj_set_style_text_color(meta, lv_color_hex(COLOR_SUB), LV_PART_MAIN);
     lv_obj_set_style_text_font(meta, &g_font_12, LV_PART_MAIN);
@@ -15465,7 +15465,7 @@ static void refreshContactsList() {
     Entry& e = s_entries[n_entries++];
     e.mesh_idx   = i;
     e.type       = c.type;
-    e.has_dir    = (c.out_path_len != OUT_PATH_UNKNOWN && c.out_path_len > 0);
+    e.has_dir    = (c.out_path_len != OUT_PATH_UNKNOWN && (c.out_path_len & 63) > 0);
     e.has_gps    = (c.gps_lat != 0 || c.gps_lon != 0);
     e.gps_lat    = c.gps_lat;
     e.gps_lon    = c.gps_lon;

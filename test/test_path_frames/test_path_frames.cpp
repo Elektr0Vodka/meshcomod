@@ -1,0 +1,150 @@
+#include <gtest/gtest.h>
+
+#include <cstring>
+#include <vector>
+
+// Paths with 1, 2 and 3 byte hashes in companion frames and UI traces. The path
+// length byte is encoded (hop count in the low 6 bits, hash size - 1 in the top 2),
+// so it must never be used as a byte count.
+#include "../../examples/companion_radio/PathFrames.h"
+
+namespace {
+
+const size_t kMaxFrame = 176;  // MAX_FRAME_SIZE
+const uint8_t kCode = 0x8D;
+const uint8_t kGuard = 0xEE;
+const uint8_t kPubKey[6] = {1, 2, 3, 4, 5, 6};
+
+uint8_t enc(uint8_t hash_size, uint8_t hops) { return (uint8_t)(((hash_size - 1) << 6) | hops); }
+
+struct Path {
+  uint8_t len;
+  uint8_t bytes[256];  // full range of a length byte, so a raw read stays in bounds
+  Path(uint8_t hash_size, uint8_t hops, uint8_t first) : len(enc(hash_size, hops)) {
+    memset(bytes, kGuard, sizeof(bytes));
+    for (int i = 0; i < hash_size * hops && i < MAX_PATH_SIZE; i++) bytes[i] = (uint8_t)(first + i);
+  }
+};
+
+struct Frame {
+  uint8_t buf[600];
+  Frame() { memset(buf, kGuard, sizeof(buf)); }
+};
+
+class HashSize : public ::testing::TestWithParam<int> {};
+
+TEST_P(HashSize, HopCountIgnoresHashSize) {
+  EXPECT_EQ(4, PathFrames::hopCount(enc(GetParam(), 4)));
+  EXPECT_EQ(0, PathFrames::hopCount(enc(GetParam(), 0)));
+}
+
+TEST_P(HashSize, DiscoveryCarriesBothPaths) {
+  const uint8_t sz = GetParam();
+  Path out(sz, 4, 0x10), in(sz, 3, 0x80);
+  Frame f;
+  size_t n = PathFrames::encodeDiscovery(f.buf, kMaxFrame, kCode, kPubKey, out.bytes, out.len, in.bytes, in.len);
+  ASSERT_EQ((size_t)(8 + 1 + 4 * sz + 1 + 3 * sz), n);
+  EXPECT_EQ(kCode, f.buf[0]);
+  EXPECT_EQ(0, f.buf[1]);
+  EXPECT_EQ(0, memcmp(&f.buf[2], kPubKey, 6));
+  EXPECT_EQ(out.len, f.buf[8]);  // apps get the encoded byte
+  EXPECT_EQ(0, memcmp(&f.buf[9], out.bytes, 4 * sz));
+  EXPECT_EQ(in.len, f.buf[9 + 4 * sz]);
+  EXPECT_EQ(0, memcmp(&f.buf[10 + 4 * sz], in.bytes, 3 * sz));
+  EXPECT_EQ(kGuard, f.buf[n]);
+}
+
+TEST_P(HashSize, DiscoveryWithoutHopsHasNoPathBytes) {
+  Path none(GetParam(), 0, 0);
+  Frame f;
+  EXPECT_EQ(10u, PathFrames::encodeDiscovery(f.buf, kMaxFrame, kCode, kPubKey, none.bytes, none.len,
+                                             none.bytes, none.len));
+  EXPECT_EQ(none.len, f.buf[8]);
+  EXPECT_EQ(none.len, f.buf[9]);
+}
+
+TEST_P(HashSize, LongestPathsFitTheFrame) {
+  const uint8_t sz = GetParam();
+  const uint8_t hops = sz == 1 ? 63 : MAX_PATH_SIZE / sz;
+  Path p(sz, hops, 1);
+  Frame f;
+  size_t n = PathFrames::encodeDiscovery(f.buf, kMaxFrame, kCode, kPubKey, p.bytes, p.len, p.bytes, p.len);
+  EXPECT_EQ((size_t)(10 + 2 * sz * hops), n);
+  EXPECT_LE(n, kMaxFrame);
+}
+
+TEST_P(HashSize, DiscoveryRefusesFrameThatIsTooLong) {
+  const uint8_t sz = GetParam();
+  Path out(sz, 4, 0x10), in(sz, 3, 0x80);
+  const size_t need = 10 + 7 * sz;
+  Frame f;
+  EXPECT_EQ(need, PathFrames::encodeDiscovery(f.buf, need, kCode, kPubKey, out.bytes, out.len, in.bytes, in.len));
+  for (size_t max_len = 0; max_len < need; max_len++) {
+    Frame g;
+    EXPECT_EQ(0u, PathFrames::encodeDiscovery(g.buf, max_len, kCode, kPubKey, out.bytes, out.len, in.bytes, in.len));
+    EXPECT_EQ(kGuard, g.buf[max_len]) << "wrote past " << max_len;
+  }
+}
+
+TEST_P(HashSize, AdvertPathReply) {
+  const uint8_t sz = GetParam();
+  Path p(sz, 5, 0x20);
+  const uint32_t ts = 0x11223344;
+  Frame f;
+  size_t n = PathFrames::encodeAdvertPath(f.buf, kMaxFrame, 22, ts, p.bytes, p.len);
+  ASSERT_EQ((size_t)(6 + 5 * sz), n);
+  EXPECT_EQ(22, f.buf[0]);
+  EXPECT_EQ(0, memcmp(&f.buf[1], &ts, 4));
+  EXPECT_EQ(p.len, f.buf[5]);
+  EXPECT_EQ(0, memcmp(&f.buf[6], p.bytes, 5 * sz));
+  EXPECT_EQ(kGuard, f.buf[n]);
+  Frame g;
+  EXPECT_EQ(0u, PathFrames::encodeAdvertPath(g.buf, n - 1, 22, ts, p.bytes, p.len));
+  EXPECT_EQ(kGuard, g.buf[n - 1]);
+}
+
+TEST_P(HashSize, TraceRouteListsEveryHop) {
+  const uint8_t sz = GetParam();
+  Path p(sz, 4, 0x10);
+  uint8_t hops[MAX_PATH_SIZE];
+  uint8_t flags = 0xFF;
+  uint8_t n = PathFrames::buildTraceRoute(hops, p.bytes, p.len, flags);
+  const uint8_t trace_sz = 1 << flags;
+  ASSERT_EQ(sz == 1 ? 1 : 2, trace_sz);
+  ASSERT_EQ(4 * trace_sz, n);
+  for (int h = 0; h < 4; h++) {
+    EXPECT_EQ(0, memcmp(&hops[h * trace_sz], &p.bytes[h * sz], trace_sz)) << "hop " << h;
+  }
+}
+
+TEST_P(HashSize, TraceRouteWithoutHopsIsEmpty) {
+  Path none(GetParam(), 0, 0);
+  uint8_t hops[MAX_PATH_SIZE];
+  uint8_t flags;
+  EXPECT_EQ(0, PathFrames::buildTraceRoute(hops, none.bytes, none.len, flags));
+}
+
+INSTANTIATE_TEST_SUITE_P(Sizes, HashSize, ::testing::Values(1, 2, 3));
+
+TEST(PathFrames, InvalidEncodingsAreRefused) {
+  // reserved 4-byte size, 33 hops of 2, 22 hops of 3, and the "unknown path" marker
+  const uint8_t bad[] = {0xC0, 0xC1, enc(2, 33), enc(3, 22), 0xFF};
+  Path ok(1, 2, 1);
+  uint8_t bytes[256] = {0};
+  for (uint8_t len : bad) {
+    Frame f;
+    uint8_t flags;
+    uint8_t hops[MAX_PATH_SIZE];
+    EXPECT_EQ(0u, PathFrames::encodeDiscovery(f.buf, kMaxFrame, kCode, kPubKey, bytes, len, ok.bytes, ok.len));
+    EXPECT_EQ(0u, PathFrames::encodeDiscovery(f.buf, kMaxFrame, kCode, kPubKey, ok.bytes, ok.len, bytes, len));
+    EXPECT_EQ(0u, PathFrames::encodeAdvertPath(f.buf, kMaxFrame, 22, 0, bytes, len));
+    EXPECT_EQ(0, PathFrames::buildTraceRoute(hops, bytes, len, flags));
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
