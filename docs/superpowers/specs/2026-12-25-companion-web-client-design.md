@@ -117,8 +117,8 @@ Two rules follow:
 
 - F1: number from 1, and start a new client at one before the oldest stored message.
 - F2, F3: one pending request per client instead of one for the whole radio, with kind, match key and connection number. A new request only replaces the same client's previous one, as today, so the table cannot fill up and needs no expiry. The login from the touch screen gets its own entry. A reply for a client that has left is dropped.
-- F2, same node: login and status replies carry no usable tag, only the node. If two clients wait for the same node, both get the reply. That is correct, because a login belongs to the radio, not to the client.
-- F2, trace: trace results (`onTraceRecv`) also go to the last sender today. They become a fifth request kind, matched on the trace tag.
+- F2, same node: a reply that carries the tag of a request goes only to that client. Login replies carry no usable tag, only the node, so every client waiting for that login gets them. That is correct, because a login belongs to the radio, not to the client. Status replies from old repeaters without a tag are treated the same way.
+- F2, trace: trace results (`onTraceRecv`) also go to the last sender today. They are matched on the trace tag, in a table of their own, so a trace does not cancel another request.
 - F2, no match: frames that nobody asked for (control data, raw data, unknown responses, foreign traces) go to all clients. Today only the last sender gets them.
 - F4, F5: one contact list per client, sent in turns. A list is only a position, a filter and a timestamp, so this costs about 20 bytes per client. A phone and the page can load contacts at the same time, and `CMD_APP_START` only stops the client's own list. A list stops when its client leaves.
 - F6: clear the id when a slot gets a new client.
