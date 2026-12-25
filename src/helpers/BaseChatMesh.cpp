@@ -364,6 +364,7 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
   } else if (type == PAYLOAD_TYPE_REQ && len > 4) {
     uint32_t sender_timestamp;
     memcpy(&sender_timestamp, data, 4);
+    _req_flood_path_bytes = packet->isRouteFlood() ? packet->getPathByteLen() : -1;
     uint8_t reply_len = onContactRequest(from, sender_timestamp, &data[4], len - 4, temp_buf);
     if (reply_len > 0) {
       if (packet->isRouteFlood()) {
