@@ -51,7 +51,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
-- **Eight fixes from MeshCore `dev`** (PR pending): picked from the unreleased `dev` branch (checked at `24dd9dcc`), not a full sync. Native tests pass and the Heltec V4 and V3 `usb_tcp` and RAK4631 BLE companions build; none of these fixes has its own unit test, and nothing was tested on hardware.
+- **Eight fixes from MeshCore `dev`** (#42): picked from the unreleased `dev` branch (checked at `24dd9dcc`), not a full sync. Native tests pass and the Heltec V4 and V3 `usb_tcp` and RAK4631 BLE companions build; none of these fixes has its own unit test, and nothing was tested on hardware.
   - `sendFlood()` returns the packet to the pool when it refuses it (TRACE packet or invalid path hash size). Each refusal used to lose one packet from the pool (`033dd4e6`; its companion `path_hash_mode` clamp was already in this fork).
   - The SX1262 AGC lockup patch (register `0x8B5`) is now on for every SX1262 board instead of only those that set `SX126X_REGISTER_PATCH`. Build with `-D SX126X_REGISTER_PATCH=0` to turn it off (`5c2e3c09`).
   - Changing the radio settings at runtime restarts receive. A frequency jump of 20 MHz or more could leave an SX126x deaf until its next transmit or AGC reset (`53f60491`, `fd138227`).
