@@ -3,6 +3,7 @@
 #include "../../src/helpers/CompanionClientIds.h"
 #include "../../src/helpers/CompanionClientRef.h"
 #include "../../src/helpers/MultiSerialInterface.h"
+#include "../../src/helpers/ethernet/SerialEthernetInterface.cpp"
 
 using Ids = CompanionClientIds<3, 8>;
 
@@ -145,6 +146,50 @@ TEST_F(MultiSerialTest, InterfaceInAReusedSlotDoesNotInheritTheClientId) {
   multi.addInterface(InterfaceType::WiFi, &other);
   EXPECT_FALSE(multi.isClientIdConnected("phone"));
   EXPECT_TRUE(multi.isClientIdConnected("wifi"));
+}
+
+// Declared but not defined in the source, because every driver overrides it. The host linker needs a body.
+bool SerialEthernetInterface::isConnected() const { return false; }
+
+// Ethernet driver without hardware: accept() does what the drivers do in loop().
+struct FakeEthernet : SerialEthernetInterface {
+  bool connected = false;
+  std::string sent;   // bytes written to the current client
+  void accept() { sent.clear(); onClientConnected(); connected = true; }
+  bool isConnected() const override { return connected; }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  size_t write(const uint8_t* buf, size_t size) override { sent.append((const char*)buf, size); return size; }
+};
+
+TEST(SerialEthernetInterface, FramesForTheOldClientAreNotSentToTheNewOne) {
+  FakeEthernet eth;
+  uint8_t in[MAX_FRAME_SIZE];
+  const uint8_t old_frame[] = {'o', 'l', 'd'}, new_frame[] = {'n', 'e', 'w'};
+  eth.enable();
+  eth.accept();
+  ASSERT_EQ(3u, eth.writeFrame(old_frame, 3));
+  ASSERT_EQ(3u, eth.writeFrame(old_frame, 3));
+  eth.checkRecvFrame(in);   // sends the first one, the second stays queued
+  EXPECT_EQ(std::string(">\x03\0old", 6), eth.sent);
+  eth.accept();
+  eth.checkRecvFrame(in);
+  EXPECT_EQ("", eth.sent);
+  ASSERT_EQ(3u, eth.writeFrame(new_frame, 3));
+  eth.checkRecvFrame(in);
+  EXPECT_EQ(std::string(">\x03\0new", 6), eth.sent);
+}
+TEST(SerialEthernetInterface, EveryAcceptedClientGetsANewConnectionId) {
+  FakeEthernet eth;
+  EXPECT_EQ(0u, eth.getConnectionId(0));
+  eth.accept();
+  uint32_t first = eth.getConnectionId(0);
+  EXPECT_NE(0u, first);
+  eth.connected = false;
+  EXPECT_EQ(0u, eth.getConnectionId(0));
+  eth.accept();
+  EXPECT_NE(0u, eth.getConnectionId(0));
+  EXPECT_NE(first, eth.getConnectionId(0));
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }
