@@ -1436,7 +1436,7 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 #if defined(DISPLAY_CLASS)
   // Diagnostic: log EVERY received frame so we can prove what reaches the
   // radio. Header byte layout is
-  //   [hasXportCodes:1][reserved:1][payload_type:4][route_type:2]
+  //   [version:2][payload_type:4][route_type:2]
   // so payload_type = (raw[0]>>2)&0x0F and route_type = raw[0]&0x03.
   if (_ui && len > 0) {
     const uint8_t ptype = (raw[0] >> 2) & 0x0F;
@@ -1464,18 +1464,10 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
     // gate without ever calling onPeerDataRecv.
     const uint8_t self_b0 = self_id.pub_key[0];
     uint8_t dest = 0xFF;
-    // Header is byte 0; transport codes (if present) are 1-4; path_len is
-    // next; then path bytes; then payload. We just want the first byte of
-    // the payload as dest_hash for TXT/RSP/ACK style packets.
-    const bool has_xport = (raw[0] & 0x80) != 0;
-    int payload_start = 1 + (has_xport ? 4 : 0);
-    if (payload_start < len) {
-      uint8_t path_byte = raw[payload_start];
-      uint8_t path_count = path_byte & 0x3F;
-      uint8_t hash_size = ((path_byte >> 6) & 0x03) + 1;
-      int payload_off = payload_start + 1 + path_count * hash_size;
-      if (payload_off < len) dest = raw[payload_off];
-    }
+    // We just want the first byte of the payload as dest_hash for TXT/RSP/ACK
+    // style packets.
+    const int payload_off = PathFrames::payloadOffset(raw, len);
+    if (payload_off >= 0) dest = raw[payload_off];
     char dbg[80];
     // ADV/GTX/GDT/ACK don't have a dest_hash — show "--" instead so the
     // operator isn't tricked into reading the first ack_crc byte as if
@@ -1498,13 +1490,8 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
   // and bump the matching sent message's count. The fp ring only holds our own
   // recent sends, so other nodes' traffic can't false-match.
   if (len > 0 && isMsgFloodType((raw[0] >> 2) & 0x0F)) {
-    const bool has_xp = (raw[0] & 0x80) != 0;
-    const int  ps     = 1 + (has_xp ? 4 : 0);
-    if (ps < len) {
-      const uint8_t pb   = raw[ps];
-      const int     poff = ps + 1 + (pb & 0x3F) * (((pb >> 6) & 0x03) + 1);
-      if (poff < len) uiCountEcho(fnv1a32(raw + poff, len - poff));
-    }
+    const int poff = PathFrames::payloadOffset(raw, len);
+    if (poff >= 0) uiCountEcho(fnv1a32(raw + poff, len - poff));
   }
 #endif
   if (len + 3 <= MAX_FRAME_SIZE) {

@@ -140,6 +140,27 @@ TEST_P(HashSize, LongestTraceRouteStaysInTheBuffer) {
   EXPECT_EQ(kGuard, dest[MAX_PATH_SIZE]);
 }
 
+// The offset has to match what Packet writes, on every route type.
+TEST_P(HashSize, PayloadOffsetMatchesPacket) {
+  Path p(GetParam(), 4, 0x10);
+  const uint8_t payload[] = {0xA1, 0xA2, 0xA3};
+  for (uint8_t route = 0; route <= PH_ROUTE_MASK; route++) {
+    mesh::Packet pkt;
+    pkt.header = (PAYLOAD_TYPE_GRP_TXT << PH_TYPE_SHIFT) | route;
+    pkt.transport_codes[0] = 0x0201;
+    pkt.transport_codes[1] = 0;
+    pkt.path_len = mesh::Packet::copyPath(pkt.path, p.bytes, p.len);
+    memcpy(pkt.payload, payload, sizeof(payload));
+    pkt.payload_len = sizeof(payload);
+    uint8_t raw[256];
+    const int len = pkt.writeTo(raw);
+    ASSERT_EQ(len - (int)sizeof(payload), PathFrames::payloadOffset(raw, len)) << "route " << (int)route;
+    for (int cut = 0; cut <= len - (int)sizeof(payload); cut++) {
+      EXPECT_EQ(-1, PathFrames::payloadOffset(raw, cut)) << "route " << (int)route << " cut " << cut;
+    }
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(Sizes, HashSize, ::testing::Values(1, 2, 3));
 
 TEST(PathFrames, InvalidEncodingsAreRefused) {
@@ -167,6 +188,19 @@ TEST(PathFrames, PingSendsTheBytesItsFlagsAnnounce) {
   EXPECT_EQ(2, PathFrames::pingTraceFlags(2));
   EXPECT_EQ(4, PathFrames::traceHashSize(PathFrames::pingTraceFlags(2)));
   EXPECT_EQ(0, PathFrames::pingTraceFlags(3));  // unknown mode
+}
+
+TEST(PathFrames, PayloadOffsetIgnoresVersionBits) {
+  const uint8_t raw[] = {0xC0 | (PAYLOAD_TYPE_TXT_MSG << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD, 1, 0x10, 0xA1, 0xA2, 0xA3, 0xA4};
+  EXPECT_EQ(3, PathFrames::payloadOffset(raw, sizeof(raw)));
+}
+
+TEST(PathFrames, PayloadOffsetRefusesBadPathEncoding) {
+  uint8_t raw[200] = {(PAYLOAD_TYPE_TXT_MSG << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD};
+  for (uint8_t len : {(uint8_t)0xC1, enc(2, 33), enc(3, 22)}) {
+    raw[1] = len;
+    EXPECT_EQ(-1, PathFrames::payloadOffset(raw, sizeof(raw)));
+  }
 }
 
 }  // namespace

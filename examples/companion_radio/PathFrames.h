@@ -54,6 +54,21 @@ namespace PathFrames {
     return n == 0 ? 0 : 5 + n;
   }
 
+  // Offset of the payload in a raw received packet: header, 4 bytes of transport codes
+  // on the two transport route types, path length, path (see mesh::Packet::readFrom).
+  // Returns -1 when the path encoding is not valid or no payload byte is left.
+  inline int payloadOffset(const uint8_t* raw, int len) {
+    if (len < 1) return -1;
+    const uint8_t route = raw[0] & PH_ROUTE_MASK;
+    const bool has_codes = route == ROUTE_TYPE_TRANSPORT_FLOOD || route == ROUTE_TYPE_TRANSPORT_DIRECT;
+    const int path_pos = has_codes ? 5 : 1;
+    if (path_pos >= len) return -1;
+    const uint8_t path_len = raw[path_pos];
+    if (!mesh::Packet::isValidPathLen(path_len)) return -1;
+    const int offset = path_pos + 1 + hopCount(path_len) * ((path_len >> 6) + 1);
+    return offset < len ? offset : -1;
+  }
+
   // TRACE does not use the path length encoding: its flags hold log2 of the hash size
   // (1, 2 or 4 bytes) and the hops are plain bytes.
   inline uint8_t traceHashSize(uint8_t flags) { return 1 << (flags & 0x03); }
