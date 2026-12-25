@@ -20123,11 +20123,17 @@ void UITask::onTracePingResult(uint32_t tag, int8_t their_snr, int8_t our_snr,
     s_trace_route_pending = false;
     char body[256];
     int p = 0;
+    // snprintf returns the untruncated length, so a long route would push p past body
+    // and wrap the size of the next write. Keep p on the terminator instead.
+    auto clampLen = [&]() { if (p > (int)sizeof(body) - 1) p = (int)sizeof(body) - 1; };
     p += snprintf(body + p, sizeof(body) - p, "Per-hop RX SNR\n");
+    clampLen();
     p += snprintf(body + p, sizeof(body) - p, "Hop 1   %+.1f dB", (double)their_dB);
-    for (int i = 0; i < extra_hops && extra_snrs && p < (int)sizeof(body); ++i) {
+    clampLen();
+    for (int i = 0; i < extra_hops && extra_snrs && p < (int)sizeof(body) - 1; ++i) {
       const float dB = ((float)extra_snrs[i]) / 4.0f;
       p += snprintf(body + p, sizeof(body) - p, "\nHop %d   %+.1f dB", i + 2, (double)dB);
+      clampLen();
     }
     snprintf(body + p, sizeof(body) - p, "\nReturn  %+.1f dB  (us)", (double)our_dB);
     openTraceResultPopup("Trace route", body);
