@@ -42,6 +42,22 @@ Each PR gets its own plan. A plan is written when the PR before it is done, beca
 - The touch screen logs in to a room while a client is connected: the screen still gets its result. (Task 2)
 - A browser or phone with its own client id is replaced in the slot by an old app: both keep their own protocol version. (Task 1)
 
+## Agents
+
+The session that runs this plan coordinates. Model and effort follow the skill each task needs.
+
+| Work | Model | Effort | Why |
+|---|---|---|---|
+| Task 1, build | Opus | medium | Connection lifetimes across four transports |
+| Task 2, build | Opus | high | Most changes in `MyMesh`, order of matching matters |
+| Task 3, build | Opus | medium | Timing and fairness in the main loop |
+| Task 4, build | Sonnet | medium | Small, fully described by its tests |
+| Task 5, changelog, builds, size | Sonnet | low | Follows fixed steps |
+| Review of tasks 1 and 3 | Opus | medium | Needs to reason about disconnects |
+| Review of task 2 | Opus | high | A mistake sends replies to the wrong client |
+| Review of task 4 | Sonnet | medium | Small change |
+| Final review of the branch | Opus | high | Looks across all tasks |
+
 ## File Structure
 
 | File | Responsibility |
