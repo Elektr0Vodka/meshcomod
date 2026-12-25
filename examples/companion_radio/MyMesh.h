@@ -107,6 +107,9 @@
 
 static const int COMPANION_MAX_SESSIONS = 10;       // USB, BLE, 3 TCP, 4 WebSocket, touch screen
 static const int COMPANION_TARGET_UI = -100;        // touch screen, not a transport
+static const int COMPANION_TARGET_UI_GUEST = -101;  // guest login ahead of a touch screen request, its reply is ignored
+static const int COMPANION_MAX_PENDING = COMPANION_MAX_SESSIONS + 1;   // one more for that guest login
+static const uint32_t PENDING_LOGIN_MAX_AGE_MILLIS = 2 * 60 * 1000UL;
 
 struct AdvertPath {
   uint8_t pubkey_prefix[7];
@@ -382,6 +385,16 @@ public:
     return r;
   }
 
+  /** Guest login that goes ahead of a touch UI request. Recorded, so that its
+   *  reply is not taken for the status reply an app waits for. */
+  void sendGuestLoginForUI(ContactInfo& recipient) {
+    uint32_t est = 0;
+    int r = sendLogin(recipient, "", est);
+    if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
+      _pending.set({COMPANION_TARGET_UI_GUEST, 1}, PendingKind::Login, nodePrefix(recipient), 0, millis());
+    }
+  }
+
   /** Same as sendStatusPingForUI, but sends an unauthenticated guest LOGIN
    *  first. Repeaters need the sender to be in their ACL before they will
    *  decrypt a PAYLOAD_TYPE_REQ; the ACL is only populated by handleLoginReq.
@@ -392,16 +405,14 @@ public:
    *  No-op if the LOGIN packet pool is empty; falls through to send the
    *  STATUS REQ anyway so a repeater that already knows us still replies. */
   int sendStatusPingWithGuestLoginForUI(ContactInfo& recipient) {
-    uint32_t login_est = 0;
-    sendLogin(recipient, "", login_est);
+    sendGuestLoginForUI(recipient);
     return sendStatusPingForUI(recipient);
   }
 
   /** Same chained-login flavour for telemetry — repeaters and sensors also
    *  require ACL membership for REQ_TYPE_GET_TELEMETRY_DATA. */
   int sendTelemetryRequestWithGuestLoginForUI(ContactInfo& recipient) {
-    uint32_t login_est = 0;
-    sendLogin(recipient, "", login_est);
+    sendGuestLoginForUI(recipient);
     return sendTelemetryRequestForUI(recipient);
   }
 
@@ -415,7 +426,7 @@ public:
     uint32_t est = 0;
     int r = sendLogin(recipient, password ? password : "", est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
-      _pending.set({COMPANION_TARGET_UI, 1}, PendingKind::Login, nodePrefix(recipient), 0);
+      _pending.set({COMPANION_TARGET_UI, 1}, PendingKind::Login, nodePrefix(recipient), 0, millis());
     }
     // Diagnostic (room-server login trace): which contact/type we sent the login
     // to and the send result. Pair with the "[ROOM] login resp" line in
@@ -801,7 +812,7 @@ private:
 
   DataStore* _store;
   NodePrefs _prefs;
-  CompanionPendingReplies<COMPANION_MAX_SESSIONS> _pending;          // remote requests, one per client
+  CompanionPendingReplies<COMPANION_MAX_PENDING> _pending;           // remote requests, one per client
   CompanionPendingReplies<COMPANION_MAX_SESSIONS> _pending_traces;   // apart, so a trace does not cancel a request
   /** UI-side ping tracker: holds first 4 bytes of recipient pub_key when the
    *  touch UI fired a status request. Independent from `_pending` so it

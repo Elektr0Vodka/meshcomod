@@ -14,6 +14,7 @@ class CompanionPendingReplies {
     PendingKind kind;
     uint32_t node;
     uint32_t tag;
+    uint32_t set_at;
   };
   Entry _entries[N];   // the first _count are in use, oldest first
   int _count;
@@ -41,7 +42,8 @@ public:
 
   // One entry per target: replaces whatever this target waited for. If the table is
   // full, reuses the entry that was set the longest time ago.
-  void set(const CompanionClientRef& who, PendingKind kind, uint32_t node, uint32_t tag) {
+  // `now` is a millisecond clock that may roll over. Only logins need it, see dropOldLogins().
+  void set(const CompanionClientRef& who, PendingKind kind, uint32_t node, uint32_t tag, uint32_t now = 0) {
     for (int i = 0; i < _count; i++) {
       if (_entries[i].who.target == who.target) {
         removeAt(i);
@@ -54,6 +56,19 @@ public:
     e.kind = kind;
     e.node = node;
     e.tag = tag;
+    e.set_at = now;
+  }
+
+  // Forget logins that wait longer than `max_age`. A login matches any reply from its node, so an
+  // unanswered one would take a reply meant for another client. The other kinds match on tag and can stay.
+  void dropOldLogins(uint32_t now, uint32_t max_age) {
+    for (int i = 0; i < _count; ) {
+      if (_entries[i].kind == PendingKind::Login && (uint32_t)(now - _entries[i].set_at) > max_age) {
+        removeAt(i);
+      } else {
+        i++;
+      }
+    }
   }
 
   // Login, Status, Telemetry or Binary reply from `node`. Fills `who`, removes the entries, returns how many.

@@ -343,7 +343,7 @@ CompanionClientRef MyMesh::currentClient() const {
 }
 
 size_t MyMesh::writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len) {
-  if (who.target == COMPANION_TARGET_UI) return 0;
+  if (who.target == COMPANION_TARGET_UI || who.target == COMPANION_TARGET_UI_GUEST) return 0;
   if (_serial->getConnectionId(who.target) != who.conn) return 0;   // left, the slot may have a new client
 
   int prev_target = _serial->getReplyTarget();
@@ -2247,8 +2247,10 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
 
   // Which clients wait for this reply? One that has left is dropped by writeFrameToClient().
   PendingKind kind;
-  CompanionClientRef who[COMPANION_MAX_SESSIONS];
-  int num_who = _pending.takeResponse(nodePrefix(contact), tag, len > 4, kind, who, COMPANION_MAX_SESSIONS);
+  CompanionClientRef who[COMPANION_MAX_PENDING];
+  _pending.dropOldLogins(millis(), PENDING_LOGIN_MAX_AGE_MILLIS);
+  int num_who = _pending.takeResponse(nodePrefix(contact), tag, len > 4, kind, who, COMPANION_MAX_PENDING);
+  if (num_who == 1 && who[0].target == COMPANION_TARGET_UI_GUEST) return;   // nobody waits for this result
   auto reply = [&](size_t frame_len) {
     for (int n = 0; n < num_who; n++) writeFrameToClient(who[n], out_frame, frame_len);
   };
@@ -3553,7 +3555,7 @@ void MyMesh::handleCmdFrame(size_t len) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
         uint32_t node = nodePrefix(*recipient);
-        _pending.set(currentClient(), PendingKind::Login, node, 0); // match this to onContactResponse()
+        _pending.set(currentClient(), PendingKind::Login, node, 0, millis()); // match this to onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &node, 4);

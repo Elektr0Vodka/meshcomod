@@ -87,5 +87,47 @@ TEST_F(PendingTest, ClientsThatDoNotFitKeepWaiting) {
   ASSERT_EQ(1, take(NODE, 1));
   EXPECT_TRUE(sameClient(PHONE, who[0]));
 }
+TEST_F(PendingTest, GuestLoginReplyIsNotTakenForAStatus) {
+  const CompanionClientRef GUEST{-101, 1};   // COMPANION_TARGET_UI_GUEST in MyMesh.h
+  p.set(RTFM, PendingKind::Status, NODE, 5);
+  p.set(GUEST, PendingKind::Login, NODE, 0);
+  ASSERT_EQ(1, take(NODE, 1234));
+  EXPECT_EQ(PendingKind::Login, kind);
+  EXPECT_TRUE(sameClient(GUEST, who[0]));
+  ASSERT_EQ(1, take(NODE, 5));
+  EXPECT_EQ(PendingKind::Status, kind);
+  EXPECT_TRUE(sameClient(RTFM, who[0]));
+}
+TEST_F(PendingTest, ExpiredLoginDoesNotTakeAnotherClientsStatus) {
+  p.set(WEB, PendingKind::Login, NODE, 0, 1000);
+  p.set(RTFM, PendingKind::Status, NODE, 5, 1000);
+  p.dropOldLogins(1000 + 501, 500);
+  ASSERT_EQ(1, take(NODE, 1234));
+  EXPECT_EQ(PendingKind::Status, kind);
+  EXPECT_TRUE(sameClient(RTFM, who[0]));
+  EXPECT_EQ(0, take(NODE, 1234));
+}
+TEST_F(PendingTest, LoginJustInsideTheLimitStillMatches) {
+  p.set(WEB, PendingKind::Login, NODE, 0, 1000);
+  p.dropOldLogins(1000 + 500, 500);
+  ASSERT_EQ(1, take(NODE, 1234));
+  EXPECT_EQ(PendingKind::Login, kind);
+}
+TEST_F(PendingTest, LoginExpiryWorksAcrossTheClockRollover) {
+  const uint32_t SET_AT = 0xFFFFFF00;
+  p.set(WEB, PendingKind::Login, NODE, 0, SET_AT);
+  p.set(RTFM, PendingKind::Login, OTHER, 0, SET_AT + 300);   // 44, after the rollover
+  p.dropOldLogins(SET_AT + 500, 500);
+  EXPECT_EQ(1, take(OTHER, 1));
+  p.set(RTFM, PendingKind::Login, OTHER, 0, SET_AT + 300);
+  p.dropOldLogins(SET_AT + 501, 500);
+  EXPECT_EQ(0, take(NODE, 1));
+  EXPECT_EQ(1, take(OTHER, 1));
+}
+TEST_F(PendingTest, OnlyLoginsExpire) {
+  p.set(WEB, PendingKind::Binary, NODE, 7, 1000);
+  p.dropOldLogins(1000 + 9999, 500);
+  EXPECT_EQ(1, take(NODE, 7));
+}
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }
