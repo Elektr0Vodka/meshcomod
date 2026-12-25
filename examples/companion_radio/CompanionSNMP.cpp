@@ -95,7 +95,8 @@ static void registerHandlers(SNMPAgent* a) {
   a->addDynamicReadOnlyStringHandler(MESHCORE_OID_BASE ".1.3.0", []() -> const std::string {
     return std::string(the_mesh.getNodePrefs()->node_name);
   });
-  a->addIntegerHandler(MESHCORE_OID_BASE ".1.4.0", &s_battery_mv);
+  // No battery measurement: noSuchObject, not a 0 that reads as a flat cell.
+  if (board.isBattReadingValid((uint16_t)s_battery_mv)) a->addIntegerHandler(MESHCORE_OID_BASE ".1.4.0", &s_battery_mv);
   a->addIntegerHandler(MESHCORE_OID_BASE ".1.5.0", &s_mcu_temp_c);
   a->addIntegerHandler(MESHCORE_OID_BASE ".1.6.0", &s_reset_reason);
   a->addDynamicReadOnlyStringHandler(MESHCORE_OID_BASE ".1.7.0", []() -> const std::string {
@@ -180,6 +181,7 @@ static void startAgent() {
 
     s_udp = new WiFiUDP();
     s_agent = new SNMPAgent(community);
+    readHealth();   // registerHandlers() needs to know whether there is a battery
     registerHandlers(s_agent);
     s_agent->sortHandlers();
     s_agent->setUDP(s_udp);   // registers the socket and binds UDP 161

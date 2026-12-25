@@ -185,23 +185,27 @@ class HomeScreen : public UIScreen {
     int iconHeight = 4;
     int iconX = display.width() - iconWidth - 3;
     int iconY = 2;
-    display.setColor(batteryPercentage <= 20 ? UIColor::warning_txt :
-                     batteryPercentage <= 40 ? UIColor::warning_txt : UIColor::primary_txt);
+    // no battery measurement on this board: no icon, rather than an empty (flat looking) one
+    const bool has_battery = board.isBattReadingValid(batteryMilliVolts);
+    if (has_battery) {
+      display.setColor(batteryPercentage <= 20 ? UIColor::warning_txt :
+                       batteryPercentage <= 40 ? UIColor::warning_txt : UIColor::primary_txt);
 
-    // battery outline
-    display.drawRect(iconX, iconY, iconWidth, iconHeight);
+      // battery outline
+      display.drawRect(iconX, iconY, iconWidth, iconHeight);
 
-    // battery "cap"
-    display.fillRect(iconX + iconWidth, iconY + 1, 1, 2);
+      // battery "cap"
+      display.fillRect(iconX + iconWidth, iconY + 1, 1, 2);
 
-    // fill the battery based on the percentage
-    int fillWidth = (batteryPercentage * (iconWidth - 2)) / 100;
-    if (fillWidth > 0) {
-      display.fillRect(iconX + 1, iconY + 1, fillWidth, iconHeight - 2);
+      // fill the battery based on the percentage
+      int fillWidth = (batteryPercentage * (iconWidth - 2)) / 100;
+      if (fillWidth > 0) {
+        display.fillRect(iconX + 1, iconY + 1, fillWidth, iconHeight - 2);
+      }
     }
 
     // while charging, show a bolt (or a plug once full) just left of the battery (from 1.18)
-    bool charging = board.isExternalPowered();
+    bool charging = has_battery && board.isExternalPowered();
     if (charging) {
       // There's no charge-complete signal on most boards, so "full" is a high
       // voltage band rather than an exact 100% (a real pack rarely reads 4.2V).
@@ -242,7 +246,8 @@ class HomeScreen : public UIScreen {
     if (millis() > next_sensors_refresh) {
       sensors_lpp.reset();
       sensors_nb = 0;
-      sensors_lpp.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+      const uint16_t batt_mv = board.getBattMilliVolts();
+      if (board.isBattReadingValid(batt_mv)) sensors_lpp.addVoltage(TELEM_CHANNEL_SELF, (float)batt_mv / 1000.0f);
       sensors.querySensors(0xFF, sensors_lpp);
       LPPReader reader (sensors_lpp.getBuffer(), sensors_lpp.getSize());
       uint8_t channel, type;
