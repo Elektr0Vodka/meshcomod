@@ -1,5 +1,8 @@
 #include "ThinkNodeM9Board.h"
 
+// how long getBattMilliVolts() may repeat the last good value without a new valid sample
+#define BATT_VALUE_MAX_AGE_MS (5 * 60 * 1000UL)
+
 void ThinkNodeM9Board::begin() {
   // counterpart of gpio_deep_sleep_hold_en() in powerOff()
   gpio_deep_sleep_hold_dis();
@@ -32,7 +35,7 @@ void ThinkNodeM9Board::powerOff()  {
 uint16_t ThinkNodeM9Board::getBattMilliVolts() {
   // The battery divider is on ADC2, which Wi-Fi also uses: a read that loses the
   // arbitration returns 0. Average only the plausible samples (2.5 to 5.0 V at the
-  // battery) and keep the last good value when there are none. 0 = not known yet.
+  // battery) and repeat the last good value for a while when there are none. 0 = not known.
   analogReadResolution(12);
 
   uint32_t sum = 0;
@@ -44,7 +47,13 @@ uint16_t ThinkNodeM9Board::getBattMilliVolts() {
       valid++;
     }
   }
-  if (valid > 0) _last_batt_mv = (uint16_t)((2 * sum) / valid);
+  const uint32_t now = millis();
+  if (valid > 0) {
+    _last_batt_mv = (uint16_t)((2 * sum) / valid);
+    _last_batt_ms = now;
+  } else if ((uint32_t)(now - _last_batt_ms) > BATT_VALUE_MAX_AGE_MS) {
+    _last_batt_mv = 0;
+  }
   return _last_batt_mv;
 }
 
