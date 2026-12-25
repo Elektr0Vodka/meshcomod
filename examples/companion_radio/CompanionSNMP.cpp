@@ -59,9 +59,11 @@ static uint32_t s_cf_text = 0;
 static uint32_t s_last_stats_ms = 0;
 static uint32_t s_last_health_ms = 0;
 static bool s_health_read = false;
+static bool s_battery_registered = false;
 
 static void readHealth() {
-  s_battery_mv = (int)board.getBattMilliVolts();
+  const uint16_t mv = board.getBattMilliVolts();
+  if (board.isBattReadingValid(mv)) s_battery_mv = (int)mv;   // a failed read keeps the last one
   const float t = board.getMCUTemperature();
   s_mcu_temp_c = isnan(t) ? SNMP_TEMP_UNAVAILABLE : (int)lroundf(t);
 }
@@ -95,8 +97,7 @@ static void registerHandlers(SNMPAgent* a) {
   a->addDynamicReadOnlyStringHandler(MESHCORE_OID_BASE ".1.3.0", []() -> const std::string {
     return std::string(the_mesh.getNodePrefs()->node_name);
   });
-  // No battery measurement: noSuchObject, not a 0 that reads as a flat cell.
-  if (board.isBattReadingValid((uint16_t)s_battery_mv)) a->addIntegerHandler(MESHCORE_OID_BASE ".1.4.0", &s_battery_mv);
+  // .1.4.0 (battery) is registered by publishBattery(), once there is a reading.
   a->addIntegerHandler(MESHCORE_OID_BASE ".1.5.0", &s_mcu_temp_c);
   a->addIntegerHandler(MESHCORE_OID_BASE ".1.6.0", &s_reset_reason);
   a->addDynamicReadOnlyStringHandler(MESHCORE_OID_BASE ".1.7.0", []() -> const std::string {
@@ -164,6 +165,15 @@ static void registerHandlers(SNMPAgent* a) {
   a->addCounter32Handler(MESHCORE_OID_BASE ".10.6.0", &s_cf_text);
 }
 
+// Until a first reading there is nothing to serve: noSuchObject, not a 0 that reads as a
+// flat cell. A board without a battery measurement never gets the OID.
+static void publishBattery() {
+  if (s_battery_registered || !board.isBattReadingValid((uint16_t)s_battery_mv)) return;
+  s_agent->addIntegerHandler(MESHCORE_OID_BASE ".1.4.0", &s_battery_mv);
+  s_agent->sortHandlers();
+  s_battery_registered = true;
+}
+
 static void loadPrefs() {
   if (s_loaded) return;
   s_loaded = true;
@@ -181,7 +191,6 @@ static void startAgent() {
 
     s_udp = new WiFiUDP();
     s_agent = new SNMPAgent(community);
-    readHealth();   // registerHandlers() needs to know whether there is a battery
     registerHandlers(s_agent);
     s_agent->sortHandlers();
     s_agent->setUDP(s_udp);   // registers the socket and binds UDP 161
@@ -214,6 +223,7 @@ void companionSnmpLoop(bool link_up) {
     s_health_read = true;
     s_last_health_ms = now;
     readHealth();
+    publishBattery();
   }
   if (s_last_stats_ms == 0 || now - s_last_stats_ms >= 2000) {
     s_last_stats_ms = now;

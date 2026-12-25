@@ -1,5 +1,4 @@
 #include "MyMesh.h"
-#include <helpers/CompanionTelemetry.h>
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -2151,18 +2150,9 @@ void MyMesh::onChannelDataRecv(const mesh::GroupChannel &channel, mesh::Packet *
   }
 }
 
-static McuTemperatureCache mcu_temperature;
-
-// The telemetry data must fit the self telemetry frame (8 byte header).
-#define MAX_TELEMETRY_DATA (MAX_FRAME_SIZE - 8)
-
 static void addBatteryTelemetry(CayenneLPP& lpp) {
   const uint16_t mv = board.getBattMilliVolts();
   if (board.isBattReadingValid(mv)) lpp.addVoltage(TELEM_CHANNEL_SELF, (float)mv / 1000.0f);
-}
-
-static void addChipTemperature(CayenneLPP& lpp) {
-  companion_telemetry::addMcuTemperature(lpp, TELEM_CHANNEL_SELF, mcu_temperature.get(), MAX_TELEMETRY_DATA);
 }
 
 uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_timestamp, const uint8_t *data,
@@ -2197,7 +2187,6 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
       addBatteryTelemetry(telemetry);
       // query other sensors -- target specific
       sensors.querySensors(permissions, telemetry);
-      addChipTemperature(telemetry);  // base permission, as upstream; after the sensors so theirs wins
 
       memcpy(reply, &sender_timestamp,
              4); // reflect sender_timestamp back in response packet (kind of like a 'tag')
@@ -3672,7 +3661,6 @@ void MyMesh::handleCmdFrame(size_t len) {
     addBatteryTelemetry(telemetry);
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);
-    addChipTemperature(telemetry);
 
     int i = 0;
     out_frame[i++] = PUSH_CODE_TELEMETRY_RESPONSE;
@@ -4859,7 +4847,6 @@ void MyMesh::checkSerialInterface() {
 void MyMesh::loop() {
   BaseChatMesh::loop();
   fcLoop();
-  if (mcu_temperature.due(millis())) mcu_temperature.store(board.getMCUTemperature(), millis());
 #ifdef WITH_MQTT_BRIDGE
   companionMqttLoop();
 #endif
