@@ -46,6 +46,7 @@ static const Module::RfSwitchMode_t rfswitch_table[] = {
 #endif
 
 bool radio_init() {
+  fallback_clock.begin();
   rtc_clock.begin(Wire);
   
 #ifdef LR11X0_DIO3_TCXO_VOLTAGE
@@ -55,6 +56,10 @@ bool radio_init() {
 #endif
   
   int status = radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, RADIOLIB_LR11X0_LORA_SYNC_WORD_PRIVATE, LORA_TX_POWER, 16, tcxo);
+  if (status != RADIOLIB_ERR_NONE) {  // one retry: the caller halts on failure
+    delay(150);
+    status = radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, RADIOLIB_LR11X0_LORA_SYNC_WORD_PRIVATE, LORA_TX_POWER, 16, tcxo);
+  }
   if (status != RADIOLIB_ERR_NONE) {
     Serial.print("ERROR: radio init failed: ");
     Serial.println(status);
@@ -67,6 +72,13 @@ bool radio_init() {
 #ifdef RF_SWITCH_TABLE
   radio.setRfSwitchTable(rfswitch_dios, rfswitch_table);
 #endif
+
+  // RadioLib calibrates inside begin(), before CustomLR1110 switches from the LDO to the
+  // DC/DC regulator. Calibrate again in the final setup; this resets the image
+  // calibration to 902-928 MHz, so redo that for our band too.
+  radio.calibrate(RADIOLIB_LR11X0_CALIBRATE_ALL);
+  radio.calibrateImageRejection(LORA_FREQ - 4.0f, LORA_FREQ + 4.0f);
+
 #ifdef RX_BOOSTED_GAIN
   radio.setRxBoostedGainMode(RX_BOOSTED_GAIN);
 #endif
