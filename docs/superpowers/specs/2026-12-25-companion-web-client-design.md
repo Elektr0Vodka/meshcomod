@@ -1,6 +1,6 @@
 # Built-in web client for the companion: design
 
-Status: waiting for approval. No firmware code has been written.
+Status: approved on 2026-12-25, with the decisions in section 12.
 Checked against the code of this repo at `ef995686` and agessaman/MeshCore `observer-firmware-dev` at `28a57bb2`.
 
 ## 1. Goal
@@ -15,7 +15,7 @@ message history stay ours.
 Success means:
 
 - Opening, using or closing the page never costs another client a message, a reply or its connection.
-- An env without the build flag gets no web code. The only exception is the session fix PR, if question 1 is answered that way.
+- An env without the build flag gets no web code. The only exception is the session fix PR (decision 1).
 - OTA by upload and OTA by manifest work as they do today.
 
 Not in the first version: his Wi-Fi setup portal, his observer settings page, HTTPS, mDNS,
@@ -255,7 +255,7 @@ That is about 20 KB of internal RAM permanently on the V4 and 16 KB on the V3, p
 These are estimates from the buffer sizes. PR 2 and PR 3 replace them with measurements.
 
 - **V4:** has PSRAM. The mesh object (37,336 bytes of static RAM) can move there, as our `_mqtt` builds already do. That more than pays for the web client.
-- **V3:** has no PSRAM, so everything has to come from the remaining heap. An earlier report in this repo shows 35 KB of free heap being too little for an HTTPS update (`docs/COMPANION_OTA_MEMORY_ROOT_CAUSE.md`). The V3 env is therefore only released if it passes the limit in question 4.
+- **V3:** has no PSRAM, so everything has to come from the remaining heap. An earlier report in this repo shows 35 KB of free heap being too little for an HTTPS update (`docs/COMPANION_OTA_MEMORY_ROOT_CAUSE.md`). The V3 env is therefore only released if it passes the limit in decision 4.
 
 ### 7.3 Sockets
 
@@ -338,10 +338,12 @@ Nothing here has been run.
 13. `get web.password` is refused on TCP, WebSocket and the mesh, and works on USB and Bluetooth.
 14. Factory reset creates a new password.
 
-## 12. Open questions
+## 12. Decisions
 
-1. **May the session fixes (PR 1) go into all companion builds?** You asked that existing envs do not change, but F1 to F7 also affect RTFM-EV and the phone today. I recommend yes, as a separate PR. The alternative is to compile them only in web builds, which leaves the problems in the other envs and gives us two versions of the same code.
-2. **Is the web client on or off after flashing a web env?** I recommend on: you chose that env, and the page has a random password. SNMP is off until you turn it on, so off would match that.
-3. **May the web password be read over Bluetooth?** I recommend yes, because the V4 is often used without USB. The V4 shows a random PIN on its display unless you set one. The alternative is USB only.
-4. **What is the lower limit for releasing the V3 env?** My proposal, measured after test 1 with everything active: 40 KB free heap, 20 KB largest block, and a successful `ota check`.
-5. **Are 2 browsers at once enough?** Each extra place costs about 3.5 KB of RAM. On the V3 I would start with 1.
+Approved on 2026-12-25.
+
+1. The session fixes (PR 1, F1 to F7) go into all companion builds, as a separate first PR.
+2. The web client is on after flashing a web env. `set web.enabled 0` turns it off.
+3. The web password can be read, set and reset over USB and Bluetooth.
+4. The V3 env is only released if, after hardware test 1 with everything active, it has 40 KB of free heap, a 20 KB largest block, and a successful `ota check`.
+5. Browser places: 2 on the V4, 1 on the V3.
