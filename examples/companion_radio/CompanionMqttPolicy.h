@@ -7,9 +7,9 @@
 // (test/test_companion_mqtt_policy).
 namespace CompanionMqttPolicy {
 
-  // Longest SSID the companion's NVS store keeps (WIFI_CONFIG_SSID_MAX bytes with
-  // the terminator). A longer one would be cut and join nothing.
-  static const size_t kMaxSsidLen = 31;
+  // Longest SSID the companion's NVS store keeps (WIFI_CONFIG_SSID_MAX bytes
+  // including the terminator). A longer one would be cut and join nothing.
+  static const size_t kMaxSsidLen = 32;
 
   // One-way Wi-Fi adopt: on the first boot of an _mqtt image, take the SSID a DMC
   // observer firmware left in /mqtt.json when the companion has none of its own.

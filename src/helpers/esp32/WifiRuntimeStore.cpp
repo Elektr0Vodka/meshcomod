@@ -3,6 +3,7 @@
 #if defined(ESP32)
 
 #include "SdNvsPrefs.h"   // NVS, or SD /meshcomod fallback when NVS is unusable (Launcher)
+#include "../WifiDisconnectReason.h"
 #include <WiFi.h>
 #include <cstring>
 
@@ -19,8 +20,31 @@ static const char *WIFI_CONFIG_MQTT_BOOTED_KEY = "mqtt_booted"; // an _mqtt imag
 static SdNvsPrefs s_prefs;
 static bool s_begun = false;
 static volatile bool s_wifi_apply_requested = false;
+static WifiDisconnectReason::Tracker s_reason;
+
+static void watchStationEvents() {
+  static bool watching = false;
+  if (watching) return;
+  watching = true;
+  WiFi.onEvent([](arduino_event_id_t event, arduino_event_info_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) s_reason.onAssociated();
+    else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) s_reason.onGotIp();
+    else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+      s_reason.onDisconnected(info.wifi_sta_disconnected.reason);
+  });
+}
+
+bool wifiConfigGetStatusReason(char *buf, size_t len) {
+  const bool connected = (WiFi.status() == WL_CONNECTED);
+  return s_reason.format(connected, connected && (uint32_t)WiFi.localIP() != 0, buf, len);
+}
+
+bool wifiConfigTakeReasonChange(char *buf, size_t len) {
+  return s_reason.takeChange(buf, len);
+}
 
 void wifiConfigBegin() {
+  watchStationEvents();
   if (s_begun) return;
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
   if (!s_begun) {
@@ -67,6 +91,7 @@ bool wifiConfigSetSsid(const char *ssid) {
   s_prefs.end();
   if (!s_prefs.begin(WIFI_CONFIG_NAMESPACE, false)) return false;
   bool ok = s_prefs.putString(WIFI_CONFIG_SSID_KEY, ssid);
+  s_reason.reset();
   s_prefs.end();
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
   return ok;
@@ -82,6 +107,7 @@ bool wifiConfigSetPwd(const char *pwd) {
   s_prefs.end();
   if (!s_prefs.begin(WIFI_CONFIG_NAMESPACE, false)) return false;
   bool ok = s_prefs.putString(WIFI_CONFIG_PWD_KEY, pwd);
+  s_reason.reset();
   s_prefs.end();
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
   return ok;
@@ -93,6 +119,7 @@ void wifiConfigClear() {
   s_prefs.begin(WIFI_CONFIG_NAMESPACE, false);
   s_prefs.remove(WIFI_CONFIG_SSID_KEY);
   s_prefs.remove(WIFI_CONFIG_PWD_KEY);
+  s_reason.reset();
   s_prefs.end();
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
 }

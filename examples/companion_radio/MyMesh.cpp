@@ -12,6 +12,8 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/RepeaterTcpOtaEmit.h>
 #include "WiFiConfig.h"
+#include <helpers/SerialCliRouting.h>
+#include <helpers/WifiCredentialText.h>
 #include "CompanionSNMP.h"
 #include "CompanionMqtt.h"
 #ifdef ESP32
@@ -263,36 +265,6 @@ enum MeshcomodPendingAction {
 static MeshcomodPendingAction s_meshcomod_pending_action = MESHCOMOD_PENDING_NONE;
 static uint32_t s_meshcomod_pending_until_ms = 0;
 
-
-static char* trimWsInPlace(char* s) {
-  if (!s) return s;
-  while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
-  int n = (int)strlen(s);
-  while (n > 0) {
-    char c = s[n - 1];
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-      s[n - 1] = '\0';
-      n--;
-    } else {
-      break;
-    }
-  }
-  return s;
-}
-
-static char* unquoteInPlace(char* s) {
-  s = trimWsInPlace(s);
-  if (!s) return s;
-  int n = (int)strlen(s);
-  if (n >= 2) {
-    char q = s[0];
-    if ((q == '"' || q == '\'') && s[n - 1] == q) {
-      s[n - 1] = '\0';
-      s++;
-    }
-  }
-  return s;
-}
 
 static bool isMeshcomodDuplicate(uint32_t msg_ts, const char* text) {
   if (!text || !*text) return false;
@@ -862,7 +834,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     if (strncasecmp(p, "ssid", 4) == 0 && (p[4] == '\0' || p[4] == ' ' || p[4] == '\t')) {
       p += 4;
       while (*p == ' ' || *p == '\t') p++;
-      char* ssid = unquoteInPlace((char*)p);
+      char* ssid = WifiCredentialText::unquoteInPlace((char*)p);
       if (wifiConfigSetSsid(ssid)) {
         char ok[168];
         snprintf(ok, sizeof(ok),
@@ -877,7 +849,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     if (strncasecmp(p, "pwd", 3) == 0 && (p[3] == '\0' || p[3] == ' ' || p[3] == '\t')) {
       p += 3;
       while (*p == ' ' || *p == '\t') p++;
-      char* pwd = unquoteInPlace((char*)p);
+      char* pwd = WifiCredentialText::unquoteInPlace((char*)p);
       if (wifiConfigSetPwd(pwd)) {
         pushMeshcomodReply("OK\npwd set\nnext: wifi apply");
       } else {
@@ -985,7 +957,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     wifiConfigGetSsid(ssid, sizeof(ssid));
     bool has_runtime = wifiConfigHasRuntime();
     int re = wifiConfigGetRadioEnabled() ? 1 : 0;
-    char reply[112];
+    char reply[160];
     if (!has_runtime || ssid[0] == '\0') {
       snprintf(reply, sizeof(reply), "radio_enabled=%d ssid=(none) runtime=0", re);
     } else {
@@ -996,6 +968,11 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
                  ip[0], ip[1], ip[2], ip[3]);
       } else {
         snprintf(reply, sizeof(reply), "radio_enabled=%d ssid=%s connected=0", re, ssid);
+      }
+      char why[48];   // last on the line: tools read the fields before it
+      if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
+        size_t used = strlen(reply);
+        snprintf(reply + used, sizeof(reply) - used, " reason=%s", why);
       }
     }
     pushMeshcomodReply(reply);
@@ -4449,7 +4426,7 @@ void MyMesh::checkCLIRescueCmd() {
     len = 0;
   }
   while (Serial.available() && len < sizeof(cli_command)-1) {
-    if (Serial.peek() == '<') {
+    if (Serial.peek() == '<' && !(len > 0 && SerialCliRouting::isLiteralAngle(cli_command))) {
       cli_command[0] = 0;
       return;
     }
@@ -4576,6 +4553,10 @@ void MyMesh::checkCLIRescueCmd() {
       } else {
         Serial.println("  > connected=0");
       }
+      char why[48];
+      if (re && has_runtime && wifiConfigGetStatusReason(why, sizeof(why))) {
+        Serial.printf("  > reason=%s\n", why);
+      }
 #else
         Serial.println("  Error: WiFi config not enabled in this build");
 #endif
@@ -4596,6 +4577,10 @@ void MyMesh::checkCLIRescueCmd() {
         Serial.printf("  > connected=1 ip=%d.%d.%d.%d\n", ip[0], ip[1], ip[2], ip[3]);
       } else {
         Serial.println("  > connected=0");
+      }
+      char why[48];
+      if (re && has_runtime && wifiConfigGetStatusReason(why, sizeof(why))) {
+        Serial.printf("  > reason=%s\n", why);
       }
 #else
         Serial.println("  Error: WiFi config not enabled in this build");
@@ -4856,16 +4841,22 @@ void MyMesh::loop() {
 #if defined(ESP32)
     if (Serial.available() > 0) {
       int first = Serial.peek();
+      // A command can arrive in pieces, and its next byte may be a space, digit
+      // or line ending.
+      const bool pending = SerialCliRouting::continuesLine(cli_command, first);
       // Web consoles often send CRLF. Drop a leading line-ending byte so a
       // stale '\r'/'\n' cannot block the next plain-text command.
-      if (first == '\r' || first == '\n') {
+      if (!pending && (first == '\r' || first == '\n')) {
         Serial.read();
         if (Serial.available() > 0) {
           first = Serial.peek();
         }
       }
-      if (first == '<') {
+      if (pending) {
+        checkCLIRescueCmd();
+      } else if (first == '<') {
         // Companion frame marker: handled below by checkSerialInterface().
+        cli_command[0] = 0;   // drop an unfinished line so it cannot take frame bytes
       } else if ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
         checkCLIRescueCmd();
       }

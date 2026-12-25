@@ -146,6 +146,8 @@ wifi.status
 
 <img width="424" height="99" alt="console wifi setup" src="https://github.com/user-attachments/assets/ea127bb0-9f97-4f09-8538-31451bb9b939" />
 
+In a serial console, do not quote the SSID or password: `set wifi.ssid` and `set wifi.pwd` store everything after the space as typed, spaces included. An SSID can be up to 32 characters, a password up to 63.
+
 **3. Meshcomod chat** — open the built-in **Meshcomod** contact (favourited by default, near the bottom of the contact list) and send commands. **These are handled locally on the device and are *not* sent over the LoRa mesh.** Note your client may keep the password in local chat history.
 
 | Command | What it does |
@@ -155,7 +157,7 @@ wifi.status
 | `wifi set ssid "<v>"` | Set SSID (quote if it has spaces) |
 | `wifi set pwd "<v>"` | Set password (`""` for open) |
 | `wifi scan` / `wifi use <n>` | List nearby SSIDs, then pick one |
-| `wifi status` | SSID, runtime vs compile-time creds, link state |
+| `wifi status` | SSID, link state, IP, and why it is not connected |
 | `wifi apply` | Reconnect with stored credentials |
 | `wifi clear` | Clear runtime creds (fall back to compile-time on next boot) |
 | `tcp on` / `tcp off` / `tcp status` | Control/query the TCP server |
@@ -165,6 +167,20 @@ wifi.status
 | `ota update` | Install that build over Wi-Fi (see [Update over Wi-Fi](#update-over-wi-fi)) |
 
 > Disabling wireless access is guarded: `tcp off` and `ble off` ask you to confirm with `ok` (or `cancel`) first, since you could lock yourself out.
+
+### Wi-Fi does not connect
+
+`wifi status` in the Meshcomod chat adds `reason=...` at the end of its line, and `wifi.status` in a serial console prints it on a line of its own. The serial console also logs `[wifi] not connected: ...` when the reason changes, unless a companion app has been using USB since boot.
+
+| Reason | What to check |
+|---|---|
+| `network not found (201)` | SSID spelled exactly (case, spaces), network on 2.4 GHz and in range, and using WPA2 or WPA3 (open works too when the password is empty; WEP and WPA1 only networks are not joined) |
+| `wrong password (15)` or `(204)` | The password. A weak signal can cause this too |
+| `authentication failed, check password (202)` | The password, and router access rules such as a MAC filter or "allow new devices" |
+| `authentication expired (2)`, `association failed (203)`, `connection failed (205)` | Signal strength, and router access rules |
+| `signal lost (200)` | The link was up and the router stopped being heard |
+| `no IP address` | Joined the network but got no address: check the router's DHCP |
+| `code N` | Another ESP-IDF `wifi_err_reason_t` value |
 
 ---
 
