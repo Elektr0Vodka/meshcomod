@@ -15,6 +15,7 @@ struct TCPClientState {
   uint16_t rx_len;
   uint8_t rx_buf[MAX_FRAME_SIZE];
   bool in_use;
+  uint32_t conn_id;    // set on accept, never 0
 };
 
 // Multi-client TCP server for companion protocol. Same frame format as serial.
@@ -40,6 +41,8 @@ public:
 
   bool isClientConnected(int client_index) const;
   int connectedCount() const;
+  /** Id of the connection in this slot, new for every accepted client; 0 if not connected. */
+  uint32_t connectionId(int client_index) const;
   void disconnectClient(int client_index);
 
 private:
@@ -47,6 +50,7 @@ private:
   mutable TCPClientState _clients[TCP_COMPANION_MAX_CLIENTS];
   uint16_t _port;
   int _poll_start_idx;
+  uint32_t _next_conn_id;   // keeps counting across stop() and begin()
 
   void acceptNewClients();
   void pruneDisconnected();

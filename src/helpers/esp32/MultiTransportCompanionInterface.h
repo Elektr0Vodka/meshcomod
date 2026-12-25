@@ -2,6 +2,7 @@
 
 #include "../BaseSerialInterface.h"
 #include "../ArduinoSerialInterface.h"
+#include "../CompanionClientIds.h"
 #include "TCPCompanionServer.h"
 #include "WebSocketCompanionServer.h"
 #ifdef BLE_PIN_CODE
@@ -84,8 +85,20 @@ public:
   int getReplyTarget() const override { return _last_reply_target; }
   void setReplyTarget(int target) override { _last_reply_target = target; }
 
+  uint32_t getConnectionId(int target) const override;
+  bool isWriteBusyFor(int target) const override;
+  bool isClientIdConnected(const char* id) const override;
+
 private:
-  int _clientIdSlot() const;
+  static int _clientIdSlot(int target);   // -1 if the target does not exist
+  static void defaultClientId(int target, char* dest, size_t max_len);
+  // Id the client set on its current connection, else the default id of the target.
+  void _clientIdFor(int target, char* dest, size_t max_len) const;
+  bool _isConnectedAs(int target, const char* id) const;
+  void _onFrameFrom(int target);
+#ifdef BLE_PIN_CODE
+  void _trackBleConnection();
+#endif
   static const size_t _max_client_id_len = 32;
 
   ArduinoSerialInterface _usb;
@@ -113,6 +126,8 @@ private:
   char _ble_prefix[24];
   char _ble_name[48];
   uint32_t _ble_pin_code;
+  bool _ble_was_connected;   // state at the last _trackBleConnection()
+  uint32_t _ble_conn;        // id of the current or last BLE connection, 0 = none yet
 #endif
-  char _client_ids[2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS][_max_client_id_len];  // usb, [ble], tcp0.., ws0..
+  CompanionClientIds<2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS, _max_client_id_len> _client_ids;  // usb, ble, tcp0.., ws0..
 };

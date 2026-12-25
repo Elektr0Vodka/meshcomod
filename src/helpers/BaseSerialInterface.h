@@ -60,6 +60,14 @@ public:
   virtual int getReplyTarget() const { return -1; }
   virtual void setReplyTarget(int target) { (void)target; }
 
+  // Id of the connection now on this target, 0 = not connected. A new connection gets a new id,
+  // so a late reply is not sent to the next client in the same slot. Single transport: always 1.
+  virtual uint32_t getConnectionId(int target) const { (void)target; return 1; }
+  /** Like isWriteBusy(), but only for the transport of this target. */
+  virtual bool isWriteBusyFor(int target) const { (void)target; return isWriteBusy(); }
+  /** True if a connected client has this id (the one getCurrentClientId() reports for it). */
+  virtual bool isClientIdConnected(const char* id) const { (void)id; return true; }
+
   /** If false, writeFrameToAll may only reach the reply-target client; callers must not advance all sync cursors after a push. */
   virtual bool companionUnsolicitedPushesBroadcastToAll() const { return true; }
 };

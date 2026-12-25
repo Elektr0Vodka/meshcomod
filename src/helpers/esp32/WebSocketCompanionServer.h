@@ -20,6 +20,7 @@ struct WSClientState {
   mutable WiFiClient client;
   bool in_use;
   uint32_t accept_ms;
+  uint32_t conn_id;    // set on accept, never 0
 
   bool handshake_done;
   uint16_t handshake_len;
@@ -58,6 +59,8 @@ public:
 
   bool isClientConnected(int client_index) const;
   int connectedCount() const;
+  /** Id of the connection in this slot, new for every accepted client; 0 if not connected or handshake not done. */
+  uint32_t connectionId(int client_index) const;
   void disconnectClient(int client_index);
 
 private:
@@ -66,6 +69,7 @@ private:
   uint16_t _port;
   bool _listening;
   int _poll_start_idx;
+  uint32_t _next_conn_id;   // keeps counting across stop() and begin()
 
   void acceptNewClients();
   void pruneDisconnected();

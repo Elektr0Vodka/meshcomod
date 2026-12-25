@@ -64,10 +64,11 @@ static bool writeAllBytes(WiFiClient& client, const uint8_t* buf, size_t len, ui
 }
 
 WebSocketCompanionServer::WebSocketCompanionServer()
-  : _server(WiFiServer()), _port(0), _listening(false), _poll_start_idx(0) {
+  : _server(WiFiServer()), _port(0), _listening(false), _poll_start_idx(0), _next_conn_id(1) {
   for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++) {
     _clients[i].in_use = false;
     _clients[i].accept_ms = 0;
+    _clients[i].conn_id = 0;
     _clients[i].handshake_done = false;
     _clients[i].handshake_len = 0;
     _clients[i].ws_state = WS_STATE_HEADER_0;
@@ -138,6 +139,8 @@ void WebSocketCompanionServer::acceptNewClients() {
     _clients[slot].client = incoming;
     _clients[slot].in_use = true;
     _clients[slot].accept_ms = millis();
+    _clients[slot].conn_id = _next_conn_id++;
+    if (_next_conn_id == 0) _next_conn_id = 1;   // 0 means not connected
     _clients[slot].handshake_done = false;
     _clients[slot].handshake_len = 0;
     _clients[slot].ws_state = WS_STATE_HEADER_0;
@@ -337,6 +340,7 @@ size_t WebSocketCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index
 size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len) {
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
   if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
+  if (!_clients[client_index].handshake_done) return 0;   // a frame here would corrupt the HTTP upgrade
 
   WiFiClient* cl = &_clients[client_index].client;
   uint8_t hdr[4];
@@ -382,6 +386,10 @@ bool WebSocketCompanionServer::isClientConnected(int client_index) const {
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS) return false;
   const WSClientState* c = &_clients[client_index];
   return c->in_use && c->client.connected() && c->handshake_done;
+}
+
+uint32_t WebSocketCompanionServer::connectionId(int client_index) const {
+  return isClientConnected(client_index) ? _clients[client_index].conn_id : 0;
 }
 
 int WebSocketCompanionServer::connectedCount() const {

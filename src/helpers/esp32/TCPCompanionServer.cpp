@@ -22,10 +22,11 @@ static bool writeAllBytes(WiFiClient& client, const uint8_t* buf, size_t len, ui
   return true;
 }
 
-TCPCompanionServer::TCPCompanionServer() : _server(WiFiServer()), _port(0), _poll_start_idx(0) {
+TCPCompanionServer::TCPCompanionServer() : _server(WiFiServer()), _port(0), _poll_start_idx(0), _next_conn_id(1) {
   for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++) {
     _clients[i].state = RECV_STATE_IDLE;
     _clients[i].in_use = false;
+    _clients[i].conn_id = 0;
   }
 }
 
@@ -58,6 +59,8 @@ void TCPCompanionServer::acceptNewClients() {
     if (slot >= 0) {
       _clients[slot].client = incoming;
       _clients[slot].in_use = true;
+      _clients[slot].conn_id = _next_conn_id++;
+      if (_next_conn_id == 0) _next_conn_id = 1;   // 0 means not connected
       _clients[slot].state = RECV_STATE_IDLE;
       _clients[slot].rx_len = 0;
     } else {
@@ -87,6 +90,10 @@ void TCPCompanionServer::disconnectClient(int client_index) {
 bool TCPCompanionServer::isClientConnected(int client_index) const {
   if (client_index < 0 || client_index >= TCP_COMPANION_MAX_CLIENTS) return false;
   return _clients[client_index].in_use && _clients[client_index].client.connected();
+}
+
+uint32_t TCPCompanionServer::connectionId(int client_index) const {
+  return isClientConnected(client_index) ? _clients[client_index].conn_id : 0;
 }
 
 int TCPCompanionServer::connectedCount() const {
