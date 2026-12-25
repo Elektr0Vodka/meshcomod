@@ -51,6 +51,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
+- **Repeaters stay awake after a radio change until they receive again** (PR pending): since #42, changing the radio settings leaves the radio in standby until the next pass of the main loop. With power saving on, `tempradio`, its revert or a radio change over TCP could be followed directly by sleep, which left the node deaf for up to 30 seconds (30 minutes on the TCP repeater). The repeater now counts a retune as pending work until receive is running. The room server and sensor never sleep and are unchanged. Builds (Heltec V3 `repeater_tcp`), not tested on hardware. This change also adds native tests for two fixes from #42: the empty `setperm` key and the 63-hop limit for 1-byte path hashes.
 - **Eight fixes from MeshCore `dev`** (#42): picked from the unreleased `dev` branch (checked at `24dd9dcc`), not a full sync. Native tests pass and the Heltec V4 and V3 `usb_tcp` and RAK4631 BLE companions build; none of these fixes has its own unit test, and nothing was tested on hardware.
   - `sendFlood()` returns the packet to the pool when it refuses it (TRACE packet or invalid path hash size). Each refusal used to lose one packet from the pool (`033dd4e6`; its companion `path_hash_mode` clamp was already in this fork).
   - The SX1262 AGC lockup patch (register `0x8B5`) is now on for every SX1262 board instead of only those that set `SX126X_REGISTER_PATCH`. Build with `-D SX126X_REGISTER_PATCH=0` to turn it off (`5c2e3c09`).

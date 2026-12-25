@@ -1025,6 +1025,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   dirty_contacts_expiry = 0;
   last_read_time = 0;
   set_radio_at = revert_radio_at = 0;
+  retune_pending_rx = false;
   _logging = false;
   region_load_active = false;
   recv_pkt_region = NULL;
@@ -1487,6 +1488,7 @@ void MyMesh::loop() {
 #endif
 
   mesh::Mesh::loop();
+  if (_radio->isInRecvMode()) retune_pending_rx = false;   // receiving again after a retune
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet *pkt = createSelfAdvert();
@@ -1505,12 +1507,14 @@ void MyMesh::loop() {
   if (set_radio_at && millisHasNowPassed(set_radio_at)) { // apply pending (temporary) radio params
     set_radio_at = 0;                                     // clear timer
     radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
+    retune_pending_rx = true;
     MESH_DEBUG_PRINTLN("Temp radio params");
   }
 
   if (revert_radio_at && millisHasNowPassed(revert_radio_at)) { // revert radio params to orig
     revert_radio_at = 0;                                        // clear timer
     radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+    retune_pending_rx = true;
     MESH_DEBUG_PRINTLN("Radio params restored");
   }
 
@@ -1574,6 +1578,7 @@ bool MyMesh::hasPendingWork() const {
 #if defined(WITH_BRIDGE)
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
+  if (retune_pending_rx) return true;  // radio is in standby, sleeping now would leave the node deaf
   return _mgr->getOutboundTotal() > 0;
 }
 
@@ -2209,6 +2214,7 @@ size_t MyMesh::handleRepeaterTcpCompanionCommand(const uint8_t *cmd, size_t cmd_
       _prefs.bw = (float)bw_khz / 1000.0f;
       savePrefs();
       radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);   // 1.16: free fn removed
+      retune_pending_rx = true;
       return reply_ok();
     }
     return reply_err(ERR_CODE_ILLEGAL_ARG);

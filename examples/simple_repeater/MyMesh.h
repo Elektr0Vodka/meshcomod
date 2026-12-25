@@ -106,6 +106,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
 #endif
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
+  bool retune_pending_rx;   // radio was retuned and is in standby until the next recvRaw(), so don't sleep yet
   float pending_freq;
   float pending_bw;
   uint8_t pending_sf;
