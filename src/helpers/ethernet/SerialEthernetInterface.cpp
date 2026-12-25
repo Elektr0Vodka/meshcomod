@@ -45,6 +45,7 @@ bool SerialEthernetInterface::isWriteBusy() const {
 }
 
 void SerialEthernetInterface::onClientConnected() {
+  if (++_conn_id == 0) _conn_id = 1;   // 0 means not connected
   _state = RECV_STATE_IDLE;
   _frame_len = 0;
   _rx_len = 0;

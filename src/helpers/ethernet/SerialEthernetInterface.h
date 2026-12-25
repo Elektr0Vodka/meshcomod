@@ -14,6 +14,7 @@ class SerialEthernetInterface : public BaseSerialInterface {
   uint16_t _frame_len;
   uint16_t _rx_len;
   uint8_t _rx_buf[MAX_FRAME_SIZE];
+  uint32_t _conn_id;   // id of the current or last client, 0 = none yet
 
   struct Frame {
     uint8_t len;
@@ -41,6 +42,7 @@ class SerialEthernetInterface : public BaseSerialInterface {
         _state = 0;
         _frame_len = 0;
         _rx_len = 0;
+        _conn_id = 0;
     }
     bool begin();
 
@@ -48,6 +50,7 @@ class SerialEthernetInterface : public BaseSerialInterface {
     // Call after begin() so the interface exists, and before the link comes up so the lease carries it.
     virtual bool setHostname(const char* hostname) { (void)hostname; return false; }
 
+    // Drivers call this for every accepted client. Gives the connection a new id.
     void onClientConnected();
 
     // BaseSerialInterface methods
@@ -57,6 +60,7 @@ class SerialEthernetInterface : public BaseSerialInterface {
 
     bool isConnected() const override;
     bool isWriteBusy() const override;
+    uint32_t getConnectionId(int target) const override { (void)target; return isConnected() ? _conn_id : 0; }
 
     size_t writeFrame(const uint8_t src[], size_t len) override;
     size_t checkRecvFrame(uint8_t dest[]) override;

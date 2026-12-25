@@ -1,6 +1,8 @@
 #pragma once
 
 #include "BaseSerialInterface.h"
+#include "CompanionClientIds.h"
+#include <string.h>
 
 // Follows MAX_CLIENT_ID_LEN where the companion has already defined it.
 // Two independent limits let one side be raised while the other truncates a client id.
@@ -40,7 +42,7 @@ private:
 
   // Index of the interface that produced the last received frame, which is where a reply belongs.
   int _reply_idx = -1;
-  char _client_ids[MAX_INTERFACES][MULTI_SERIAL_CLIENT_ID_LEN + 1] = {};
+  CompanionClientIds<MAX_INTERFACES, MULTI_SERIAL_CLIENT_ID_LEN + 1> _client_ids;
 
   bool validIdx(int i) const {
     return i >= 0 && i < MAX_INTERFACES && _interfaces[i].instance != nullptr;
@@ -57,6 +59,13 @@ private:
       case InterfaceType::HardwareSerial: return "hwser";
       default:                            return "";
     }
+  }
+
+  // An id the app supplied on its current connection wins, otherwise the transport's own name keeps histories apart.
+  // The caller checks the index.
+  const char* clientIdFor(int i) const {
+    const char* id = _client_ids.get(i, getConnectionId(i));
+    return id[0] ? id : defaultClientId(_interfaces[i].type);
   }
 
 public:
@@ -90,7 +99,7 @@ public:
       if(_interfaces[i].instance == iface){
         _interfaces[i] = {};
         // The next addInterface() reuses this slot, so a stale id or pin would be inherited.
-        _client_ids[i][0] = 0;
+        _client_ids.set(i, nullptr);
         if(_reply_idx == i) _reply_idx = -1;
         return true;
       }
@@ -254,6 +263,7 @@ public:
         size_t frameSize = iface.instance->checkRecvFrame(dest);
         if(frameSize > 0){
           _reply_idx = i;
+          _client_ids.touch(i, getConnectionId(i));
           return frameSize;
         }
       }
@@ -273,16 +283,30 @@ public:
     }
   }
 
+  // 0 when the interface is absent, disabled or has no client. The interface itself numbers its connections.
+  uint32_t getConnectionId(int target) const override {
+    if(!_enabled || !validIdx(target)) return 0;
+    const BaseSerialInterface* iface = _interfaces[target].instance;
+    return iface->isEnabled() && iface->isConnected() ? iface->getConnectionId(target) : 0;
+  }
+
+  bool isWriteBusyFor(int target) const override {
+    if(!_enabled || !validIdx(target)) return false;
+    const BaseSerialInterface* iface = _interfaces[target].instance;
+    return iface->isEnabled() && iface->isWriteBusy();
+  }
+
+  bool isClientIdConnected(const char* id) const override {
+    if(id == nullptr || id[0] == 0) return false;
+    for(int i = 0; i < MAX_INTERFACES; i++){
+      if(getConnectionId(i) != 0 && strcmp(clientIdFor(i), id) == 0) return true;
+    }
+    return false;
+  }
+
   void setCurrentClientId(const char* id) override {
     if(!validIdx(_reply_idx)) return;
-    char* slot = _client_ids[_reply_idx];
-    if(id == nullptr){
-      slot[0] = 0;
-      return;
-    }
-    size_t i = 0;
-    while(id[i] && i < MULTI_SERIAL_CLIENT_ID_LEN){ slot[i] = id[i]; i++; }
-    slot[i] = 0;
+    _client_ids.set(_reply_idx, id);
   }
 
   void getCurrentClientId(char* dest, size_t max_len) const override {
@@ -290,9 +314,7 @@ public:
     dest[0] = 0;
     if(!validIdx(_reply_idx)) return;
 
-    // An id the app supplied wins, otherwise the transport's own name keeps histories apart.
-    const char* src = _client_ids[_reply_idx][0] ? _client_ids[_reply_idx]
-                                                 : defaultClientId(_interfaces[_reply_idx].type);
+    const char* src = clientIdFor(_reply_idx);
     size_t i = 0;
     while(src[i] && i + 1 < max_len){ dest[i] = src[i]; i++; }
     dest[i] = 0;

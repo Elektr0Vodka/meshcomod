@@ -414,6 +414,8 @@ void MultiTransportCompanionInterface::_clientIdFor(int target, char* dest, size
   if (slot < 0) return;
   // If app sent client_id in CMD_APP_START, use it; otherwise use connection-based id
   // so non-custom clients (HA, MeshCore app) still get per-connection history without sending anything.
+  // This looks at the connection as it is now: if the client drops while its command is
+  // handled, the answer changes from its own id to the default id.
   const char* id = _client_ids.get(slot, getConnectionId(target));
   if (id[0] != '\0')
     snprintf(dest, max_len, "%s", id);
