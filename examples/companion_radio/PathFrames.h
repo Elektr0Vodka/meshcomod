@@ -54,16 +54,23 @@ namespace PathFrames {
     return n == 0 ? 0 : 5 + n;
   }
 
-  // Build the hop list of a TRACE along `path`. TRACE does not use the path length
-  // encoding: `flags` holds log2 of the hash size (1, 2 or 4 bytes) and the hops are
-  // plain bytes. There is no 3-byte size, so 3-byte hops are cut to their first 2,
+  // TRACE does not use the path length encoding: its flags hold log2 of the hash size
+  // (1, 2 or 4 bytes) and the hops are plain bytes.
+  inline uint8_t traceHashSize(uint8_t flags) { return 1 << (flags & 0x03); }
+
+  // Flags of a one-hop TRACE to a node whose whole key is known, for path hash mode
+  // 0, 1 or 2 (1, 2 or 3 byte paths). Mode 2 traces with 4 bytes; an unknown mode
+  // with 1.
+  inline uint8_t pingTraceFlags(uint8_t path_hash_mode) { return path_hash_mode <= 2 ? path_hash_mode : 0; }
+
+  // Build the hop list of a TRACE along `path`, and its `flags`. There is no 3-byte size, so 3-byte hops are cut to their first 2,
   // which the repeaters still match. `dest` needs MAX_PATH_SIZE bytes. Returns the
   // byte count, or 0 when the path has no hops or is not valid.
   inline uint8_t buildTraceRoute(uint8_t* dest, const uint8_t* path, uint8_t path_len, uint8_t& flags) {
     if (!mesh::Packet::isValidPathLen(path_len)) return 0;
     const uint8_t hash_size = (path_len >> 6) + 1;
     flags = hash_size == 1 ? 0 : 1;
-    const uint8_t trace_size = 1 << flags;
+    const uint8_t trace_size = traceHashSize(flags);
     uint8_t n = 0;
     for (uint8_t hop = 0; hop < hopCount(path_len); hop++) {
       memcpy(&dest[n], &path[hop * hash_size], trace_size);

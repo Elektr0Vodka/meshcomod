@@ -124,6 +124,22 @@ TEST_P(HashSize, TraceRouteWithoutHopsIsEmpty) {
   EXPECT_EQ(0, PathFrames::buildTraceRoute(hops, none.bytes, none.len, flags));
 }
 
+TEST_P(HashSize, LongestTraceRouteStaysInTheBuffer) {
+  const uint8_t sz = GetParam();
+  const uint8_t max_hops = sz == 1 ? 63 : MAX_PATH_SIZE / sz;  // 63, 32 and 21
+  Path p(sz, max_hops, 1);
+  uint8_t dest[MAX_PATH_SIZE + 1];
+  memset(dest, kGuard, sizeof(dest));
+  uint8_t flags;
+  uint8_t n = PathFrames::buildTraceRoute(dest, p.bytes, p.len, flags);
+  const uint8_t trace_sz = PathFrames::traceHashSize(flags);
+  EXPECT_EQ(max_hops * trace_sz, n);
+  EXPECT_LE(n, MAX_PATH_SIZE);
+  EXPECT_EQ(0, memcmp(&dest[(max_hops - 1) * trace_sz], &p.bytes[(max_hops - 1) * sz], trace_sz));
+  EXPECT_EQ(kGuard, dest[n]);
+  EXPECT_EQ(kGuard, dest[MAX_PATH_SIZE]);
+}
+
 INSTANTIATE_TEST_SUITE_P(Sizes, HashSize, ::testing::Values(1, 2, 3));
 
 TEST(PathFrames, InvalidEncodingsAreRefused) {
@@ -140,6 +156,17 @@ TEST(PathFrames, InvalidEncodingsAreRefused) {
     EXPECT_EQ(0u, PathFrames::encodeAdvertPath(f.buf, kMaxFrame, 22, 0, bytes, len));
     EXPECT_EQ(0, PathFrames::buildTraceRoute(hops, bytes, len, flags));
   }
+}
+
+// The node compares 1 << flags bytes, so the ping has to send exactly that many.
+TEST(PathFrames, PingSendsTheBytesItsFlagsAnnounce) {
+  EXPECT_EQ(0, PathFrames::pingTraceFlags(0));
+  EXPECT_EQ(1, PathFrames::traceHashSize(PathFrames::pingTraceFlags(0)));
+  EXPECT_EQ(1, PathFrames::pingTraceFlags(1));
+  EXPECT_EQ(2, PathFrames::traceHashSize(PathFrames::pingTraceFlags(1)));
+  EXPECT_EQ(2, PathFrames::pingTraceFlags(2));
+  EXPECT_EQ(4, PathFrames::traceHashSize(PathFrames::pingTraceFlags(2)));
+  EXPECT_EQ(0, PathFrames::pingTraceFlags(3));  // unknown mode
 }
 
 }  // namespace

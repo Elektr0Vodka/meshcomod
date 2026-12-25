@@ -66,7 +66,8 @@ public:
   }
   /** Same as newMsgFromPub but carries the LoRa RX metadata so the touch UI
    *  can surface it in the per-message Info popup.
-   *  - path_len: hop count when is_flood is true, otherwise 0xFF (direct/routed).
+   *  - path_len: encoded path length when is_flood is true (hop count = path_len & 63,
+   *    see mesh::Packet::isValidPathLen), otherwise 0xFF (direct/routed).
    *  - is_flood: matches mesh::Packet::isRouteFlood() at receive time.
    *  - snr_q4 / rssi: same encoding the wire protocol uses (SNR × 4, RSSI dBm).
    *  Default delegates to newMsgFromPub so non-touch UIs ignore the metadata. */

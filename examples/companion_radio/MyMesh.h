@@ -542,8 +542,7 @@ public:
    *  Returns 0 on failure. */
   uint32_t uiSendTracePing(const uint8_t pub_key[32]) {
     if (!pub_key) return 0;
-    // TRACE flags hold log2 of the hash size, so mode 2 (3-byte paths) sends 4 bytes.
-    uint8_t flags = _prefs.path_hash_mode <= 2 ? _prefs.path_hash_mode : 0;
+    const uint8_t flags = PathFrames::pingTraceFlags(_prefs.path_hash_mode);
     uint32_t tag = 0;
     getRNG()->random((uint8_t*)&tag, sizeof(tag));
     if (tag == 0) tag = 1;
@@ -551,7 +550,7 @@ public:
     _ui_trace_ping_tag = tag;
     mesh::Packet* pkt = createTrace(tag, 0, flags);
     if (!pkt) { _ui_trace_ping_tag = 0; return 0; }
-    sendDirect(pkt, pub_key, 1 << flags);
+    sendDirect(pkt, pub_key, PathFrames::traceHashSize(flags));
     return tag;
   }
 
