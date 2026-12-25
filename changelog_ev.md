@@ -51,6 +51,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
+- **Companion clock takes the time only from a real NTP answer** (PR pending): 1.5 seconds after Wi-Fi connected, any plausible system time was treated as an NTP sync. ESP32 boards restore a saved time at boot, which passes that test, so on a board with an RTC chip that old time was written into the chip, the real NTP time never followed in that session, and SNMP reported NTP as synced. The clock and the SNMP flag now wait for the SNTP callback, and later syncs (hourly) also reach the RTC chip. Applies to the ESP32 `usb_tcp` companions; among the released boards the T-Beam S3 Supreme has an RTC chip, and others can have one attached over I2C. Unit tested (`test_ntp_clock_sync`), not tested on hardware.
 - **Eight fixes from MeshCore `dev`** (#42): picked from the unreleased `dev` branch (checked at `24dd9dcc`), not a full sync. Native tests pass and the Heltec V4 and V3 `usb_tcp` and RAK4631 BLE companions build; none of these fixes has its own unit test, and nothing was tested on hardware.
   - `sendFlood()` returns the packet to the pool when it refuses it (TRACE packet or invalid path hash size). Each refusal used to lose one packet from the pool (`033dd4e6`; its companion `path_hash_mode` clamp was already in this fork).
   - The SX1262 AGC lockup patch (register `0x8B5`) is now on for every SX1262 board instead of only those that set `SX126X_REGISTER_PATCH`. Build with `-D SX126X_REGISTER_PATCH=0` to turn it off (`5c2e3c09`).
