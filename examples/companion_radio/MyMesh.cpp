@@ -2248,7 +2248,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
   // Which clients wait for this reply? One that has left is dropped by writeFrameToClient().
   PendingKind kind;
   CompanionClientRef who[COMPANION_MAX_PENDING];
-  _pending.dropOldLogins(millis(), PENDING_LOGIN_MAX_AGE_MILLIS);
+  _pending.dropOldNodeMatches(millis(), PENDING_NODE_MATCH_MAX_AGE_MILLIS);
   int num_who = _pending.takeResponse(nodePrefix(contact), tag, len > 4, kind, who, COMPANION_MAX_PENDING);
   if (num_who == 1 && who[0].target == COMPANION_TARGET_UI_GUEST) return;   // nobody waits for this result
   auto reply = [&](size_t frame_len) {
@@ -3604,7 +3604,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        _pending.set(currentClient(), PendingKind::Status, nodePrefix(*recipient), tag); // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::Status, nodePrefix(*recipient), tag, millis()); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);

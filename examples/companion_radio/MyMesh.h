@@ -109,7 +109,7 @@ static const int COMPANION_MAX_SESSIONS = 10;       // USB, BLE, 3 TCP, 4 WebSoc
 static const int COMPANION_TARGET_UI = -100;        // touch screen, not a transport
 static const int COMPANION_TARGET_UI_GUEST = -101;  // guest login ahead of a touch screen request, its reply is ignored
 static const int COMPANION_MAX_PENDING = COMPANION_MAX_SESSIONS + 1;   // one more for that guest login
-static const uint32_t PENDING_LOGIN_MAX_AGE_MILLIS = 2 * 60 * 1000UL;
+static const uint32_t PENDING_NODE_MATCH_MAX_AGE_MILLIS = 2 * 60 * 1000UL;
 
 struct AdvertPath {
   uint8_t pubkey_prefix[7];
@@ -386,7 +386,8 @@ public:
   }
 
   /** Guest login that goes ahead of a touch UI request. Recorded, so that its
-   *  reply is not taken for the status reply an app waits for. */
+   *  reply is not taken for the status reply an app waits for. There is one
+   *  entry for all nodes: a guest login to another node replaces it. */
   void sendGuestLoginForUI(ContactInfo& recipient) {
     uint32_t est = 0;
     int r = sendLogin(recipient, "", est);

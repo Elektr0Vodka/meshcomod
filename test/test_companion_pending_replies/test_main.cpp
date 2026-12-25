@@ -100,8 +100,8 @@ TEST_F(PendingTest, GuestLoginReplyIsNotTakenForAStatus) {
 }
 TEST_F(PendingTest, ExpiredLoginDoesNotTakeAnotherClientsStatus) {
   p.set(WEB, PendingKind::Login, NODE, 0, 1000);
-  p.set(RTFM, PendingKind::Status, NODE, 5, 1000);
-  p.dropOldLogins(1000 + 501, 500);
+  p.set(RTFM, PendingKind::Status, NODE, 5, 1400);
+  p.dropOldNodeMatches(1000 + 501, 500);
   ASSERT_EQ(1, take(NODE, 1234));
   EXPECT_EQ(PendingKind::Status, kind);
   EXPECT_TRUE(sameClient(RTFM, who[0]));
@@ -109,7 +109,7 @@ TEST_F(PendingTest, ExpiredLoginDoesNotTakeAnotherClientsStatus) {
 }
 TEST_F(PendingTest, LoginJustInsideTheLimitStillMatches) {
   p.set(WEB, PendingKind::Login, NODE, 0, 1000);
-  p.dropOldLogins(1000 + 500, 500);
+  p.dropOldNodeMatches(1000 + 500, 500);
   ASSERT_EQ(1, take(NODE, 1234));
   EXPECT_EQ(PendingKind::Login, kind);
 }
@@ -117,17 +117,42 @@ TEST_F(PendingTest, LoginExpiryWorksAcrossTheClockRollover) {
   const uint32_t SET_AT = 0xFFFFFF00;
   p.set(WEB, PendingKind::Login, NODE, 0, SET_AT);
   p.set(RTFM, PendingKind::Login, OTHER, 0, SET_AT + 300);   // 44, after the rollover
-  p.dropOldLogins(SET_AT + 500, 500);
+  p.dropOldNodeMatches(SET_AT + 500, 500);
   EXPECT_EQ(1, take(OTHER, 1));
   p.set(RTFM, PendingKind::Login, OTHER, 0, SET_AT + 300);
-  p.dropOldLogins(SET_AT + 501, 500);
+  p.dropOldNodeMatches(SET_AT + 501, 500);
   EXPECT_EQ(0, take(NODE, 1));
   EXPECT_EQ(1, take(OTHER, 1));
 }
-TEST_F(PendingTest, OnlyLoginsExpire) {
-  p.set(WEB, PendingKind::Binary, NODE, 7, 1000);
-  p.dropOldLogins(1000 + 9999, 500);
+TEST_F(PendingTest, StaleStatusDoesNotTakeAnotherClientsUntaggedReply) {
+  p.set(PHONE, PendingKind::Status, NODE, 5, 1000);
+  p.set(WEB, PendingKind::Binary, NODE, 7, 1400);
+  p.dropOldNodeMatches(1000 + 501, 500);
+  EXPECT_EQ(0, take(NODE, 6));   // late reply to an earlier request of WEB
   EXPECT_EQ(1, take(NODE, 7));
+}
+TEST_F(PendingTest, StatusJustInsideTheLimitStillMatches) {
+  p.set(WEB, PendingKind::Status, NODE, 5, 1000);
+  p.dropOldNodeMatches(1000 + 500, 500);
+  ASSERT_EQ(1, take(NODE, 5));
+  EXPECT_EQ(PendingKind::Status, kind);
+  p.set(WEB, PendingKind::Status, NODE, 5, 1000);
+  p.dropOldNodeMatches(1000 + 500, 500);
+  ASSERT_EQ(1, take(NODE, 1234));
+  EXPECT_EQ(PendingKind::Status, kind);
+}
+TEST_F(PendingTest, KindsThatNeedATagDoNotExpire) {
+  CompanionClientRef r{};
+  p.set(WEB, PendingKind::Binary, NODE, 7, 1000);
+  p.set(RTFM, PendingKind::Telemetry, NODE, 8, 1000);
+  p.set(PHONE, PendingKind::PathDiscovery, NODE, 9, 1000);
+  p.dropOldNodeMatches(1000 + 9999, 500);
+  EXPECT_EQ(1, take(NODE, 7));
+  EXPECT_EQ(1, take(NODE, 8));
+  EXPECT_TRUE(p.takeByTag(PendingKind::PathDiscovery, 9, r));
+  p.set(WEB, PendingKind::Trace, 0, 10, 1000);
+  p.dropOldNodeMatches(1000 + 9999, 500);
+  EXPECT_TRUE(p.takeByTag(PendingKind::Trace, 10, r));
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

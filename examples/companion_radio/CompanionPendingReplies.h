@@ -42,7 +42,7 @@ public:
 
   // One entry per target: replaces whatever this target waited for. If the table is
   // full, reuses the entry that was set the longest time ago.
-  // `now` is a millisecond clock that may roll over. Only logins need it, see dropOldLogins().
+  // `now` is a millisecond clock that may roll over. Login and Status need it, see dropOldNodeMatches().
   void set(const CompanionClientRef& who, PendingKind kind, uint32_t node, uint32_t tag, uint32_t now = 0) {
     for (int i = 0; i < _count; i++) {
       if (_entries[i].who.target == who.target) {
@@ -59,11 +59,13 @@ public:
     e.set_at = now;
   }
 
-  // Forget logins that wait longer than `max_age`. A login matches any reply from its node, so an
-  // unanswered one would take a reply meant for another client. The other kinds match on tag and can stay.
-  void dropOldLogins(uint32_t now, uint32_t max_age) {
+  // Forget Login and Status requests that wait longer than `max_age`. Both can match on node alone, so an
+  // unanswered one would take a reply meant for another client. The other kinds always need the tag and can stay.
+  void dropOldNodeMatches(uint32_t now, uint32_t max_age) {
     for (int i = 0; i < _count; ) {
-      if (_entries[i].kind == PendingKind::Login && (uint32_t)(now - _entries[i].set_at) > max_age) {
+      const Entry& e = _entries[i];
+      bool by_node = e.kind == PendingKind::Login || e.kind == PendingKind::Status;
+      if (by_node && (uint32_t)(now - e.set_at) > max_age) {
         removeAt(i);
       } else {
         i++;
@@ -78,6 +80,8 @@ public:
     if (max <= 0) return 0;
 
     // An exact match goes first, so a status reply is not taken for the answer to a login.
+    // A login reply has the clock of the repeater in place of the tag. In a very small window that can
+    // equal the tag another client waits for, and then that client gets the login reply.
     if (has_payload) {
       for (int i = 0; i < _count; i++) {
         const Entry& e = _entries[i];
