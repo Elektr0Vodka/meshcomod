@@ -52,15 +52,15 @@ button.danger { border-color:currentColor }
 .danger, #danger h3, #loginError, .error, #notice.error { color:var(--danger) }
 .grow { flex:1 }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-#login, .panel {
+#login, #elsewhere, .panel {
   background:var(--card); padding:1rem; border-radius:.5rem; border:1px solid var(--rule);
   box-shadow:0 1px 3px var(--shadow);
 }
-#login { margin:clamp(1rem,15vh,10rem) auto 1rem; width:min(92%,27rem); padding:1.5rem }
-#login h1 { color:var(--blue); font-size:1.65rem; letter-spacing:-.03em }
+#login, #elsewhere { margin:clamp(1rem,15vh,10rem) auto 1rem; width:min(92%,27rem); padding:1.5rem }
+#login h1, #elsewhere h1 { color:var(--blue); font-size:1.65rem; letter-spacing:-.03em }
 #login code { white-space:nowrap }
-#login .primary { width:100% }
-#login > * + *, .panel > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
+#login .primary, #elsewhere .primary { width:100% }
+#login > * + *, #elsewhere > * + *, .panel > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
 main { height:100vh; height:100dvh; background:var(--bg) }
 @media (min-width:86rem) and (min-height:40rem) {
   body:has(main:not([hidden])) { background:var(--canvas); padding:1.5rem }
@@ -429,9 +429,9 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   nav button { font-size:.875rem; gap:.25rem }
   nav svg { display:none }
   #connection { max-width:calc(100% - 6rem) }
-  #login h1 { font-size:1.25rem }
+  #login h1, #elsewhere h1 { font-size:1.25rem }
   #jump { font-size:1rem; padding:.375rem }
-  #login, #nearby, #contactEditor, #channelEditor { padding:1rem }
+  #login, #elsewhere, #nearby, #contactEditor, #channelEditor { padding:1rem }
   #contactKey { height:5.5rem }
   #contactKey:read-only { height:4rem }
   #discoverTypes button { padding:.375rem }

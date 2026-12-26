@@ -540,6 +540,68 @@ const cases = {
     }
   },
 
+  async "one active tab"(page) {
+    await login(page);
+    const [id] = await radio();
+    const second = await page.context().newPage();
+    await second.addInitScript(tap);
+    await second.goto(url);
+    await elsewhere(second);
+    assert(await second.isHidden("#login"));
+    assert(await second.isHidden("main"));
+    assert.equal(await page.textContent("#status"), "Connected");
+
+    // Messages keep coming while the tabs change places. Each one is stored once.
+    const send = n => radio({messages:[{from:"01".repeat(6), text:"Switch " + n, time:1800000100 + n}]});
+    let n = 0;
+    for (const [to, from] of [[second, page], [page, second], [second, page]]) {
+      await send(n++);
+      await to.click("#elsewhere button");
+      await send(n++);
+      await elsewhere(from);
+      await connected(to);
+      assert(await from.isHidden("main"));
+      assert.deepEqual(await radio(), [id]);
+    }
+    await chat(second, "River");
+    await bubble(second, "Switch " + (n - 1)).waitFor();
+    for (let i = 0; i < n; i++) assert.equal(await bubble(second, "Switch " + i).count(), 1, "Switch " + i);
+    const rows = await second.evaluate(async () => {
+      const [{name}] = await indexedDB.databases();
+      const db = await new Promise(done => indexedDB.open(name).onsuccess = event => done(event.target.result));
+      const all = await new Promise(done => db.transaction("messages").objectStore("messages").getAll()
+        .onsuccess = event => done(event.target.result));
+      db.close();
+      return all.filter(row => row.body.startsWith("Switch ")).map(row => row.body);
+    });
+    assert.deepEqual(rows.sort(), Array.from({length:n}, (_, i) => "Switch " + i));
+    // Reloading the active tab keeps it active.
+    await second.reload();
+    await connected(second);
+    await elsewhere(page);
+  },
+
+  async "two tabs opened at the same moment"(page) {
+    const second = await page.context().newPage();
+    await Promise.all([page.goto(url), second.goto(url)]);
+    const waiting = tab => tab.isVisible("#elsewhere");
+    await until(async () => await waiting(page) || await waiting(second), "one tab gives way");
+    assert.notEqual(await waiting(page), await waiting(second));
+    const [winner, loser] = await waiting(page) ? [second, page] : [page, second];
+    await login(winner);
+    // A reload of the waiting tab does not change that.
+    await loser.reload();
+    await elsewhere(loser);
+    assert.equal(await winner.textContent("#status"), "Connected");
+  },
+
+  async "without BroadcastChannel"(page) {
+    await page.addInitScript(() => delete window.BroadcastChannel);
+    await login(page);
+    await page.reload();
+    await connected(page);
+  },
+
   // Keep this one last: it renames the node and adds a contact and a channel.
   async "names with markup stay text"(page) {
     const bad = "<img src=x onerror=self.p=1>";

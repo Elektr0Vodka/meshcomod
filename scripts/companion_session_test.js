@@ -1,8 +1,10 @@
 "use strict";
 
-// The client id, without a browser.
+// The client id and the choice of one active tab, without a browser.
 const assert = require("node:assert/strict");
-const {createClientId} = require("../webui/companion/session.js");
+const {createClientId, ActiveTab} = require("../webui/companion/session.js");
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function testClientId() {
   const store = value => ({value, getItem() { return this.value; }, setItem(key, next) {
@@ -31,5 +33,94 @@ function testClientId() {
   assert.equal(id(), kept);
 }
 
+async function testTabs() {
+  let name = 0, tabs = [];
+  const open = (number, leave = () => {}) => {
+    const tab = new ActiveTab("radio-" + name, () => {
+      tab.left = (tab.left || 0) + 1;
+      return leave();
+    }, number);
+    tabs.push(tab);
+    return tab;
+  };
+  const next = () => {
+    for (const tab of tabs) tab.channel?.close();
+    tabs = [];
+    name++;
+  };
+
+  for (const [first, second] of [[1, 2], [2, 1]]) {
+    for (const delay of [0, 100]) {
+      const a = open(first), one = a.claim();
+      if (delay) await wait(delay);
+      const b = open(second), two = b.claim();
+      assert.deepEqual(await Promise.all([one, two]), [first < second, second < first], "lower number, " + delay + " ms");
+      assert.deepEqual([a.active, b.active], [first < second, second < first]);
+      assert.deepEqual([a.left, b.left], first < second ? [undefined, 1] : [1, undefined]);
+      next();
+    }
+  }
+
+  const three = [open(3), open(1), open(2)];
+  assert.deepEqual(await Promise.all(three.map(tab => tab.claim())), [false, true, false]);
+  next();
+
+  // A tab that is active already keeps its place, whatever the numbers.
+  const old = open(9);
+  assert.equal(await old.claim(), true);
+  const fresh = open(1);
+  assert.equal(await fresh.claim(), false);
+  assert(old.active);
+  next();
+
+  // Taking over waits until the other tab has stopped, so that two tabs never write at once.
+  const events = [];
+  const holder = open(1, async () => {
+    await wait(150);
+    events.push("stopped");
+  });
+  await holder.claim();
+  const taker = open(2);
+  await taker.claim();
+  assert.equal(await taker.take(), true);
+  events.push("taken");
+  assert.deepEqual(events, ["stopped", "taken"]);
+  assert(taker.active && !holder.active);
+  assert.equal(await holder.take(), true);
+  assert(holder.active && !taker.active);
+  next();
+
+  // A frozen tab answers too late. The newer tab stays.
+  const frozen = open(1), listener = frozen.channel;
+  await frozen.claim();
+  const receive = listener.onmessage, held = [];
+  listener.onmessage = event => held.push(event);
+  const newer = open(2);
+  assert.equal(await newer.claim(), true);
+  await wait(50);
+  held.forEach(receive);
+  await wait(50);
+  assert(newer.active && !frozen.active);
+  next();
+
+  // The other tab is gone: take over without an answer.
+  assert.equal(await open(1).take(), true);
+  next();
+
+  const {BroadcastChannel} = globalThis;
+  for (const missing of [undefined, class { constructor() { throw Error("blocked"); } }]) {
+    globalThis.BroadcastChannel = missing;
+    const alone = [open(1), open(2)];
+    assert.deepEqual(await Promise.all(alone.map(tab => tab.claim())), [true, true]);
+  }
+  globalThis.BroadcastChannel = BroadcastChannel;
+}
+
 testClientId();
-console.log("Companion session tests passed");
+testTabs().then(() => {
+  console.log("Companion session tests passed");
+  process.exit();
+}, error => {
+  console.error(error);
+  process.exit(1);
+});

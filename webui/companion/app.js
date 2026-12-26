@@ -354,8 +354,10 @@
       if (this.draining) this.waiting = true;
       if (this.draining || !this.ready) return;
       this.draining = true;
+      let done;
+      this.drained = new Promise(resolve => done = resolve);
       try {
-        for (;;) {
+        while (!this.leaving) {
           this.waiting = false;
           const message = await this.request(cmd.next(), 7, 8, 10, 16, 17, 27);
           if (message.code === 10) {
@@ -380,6 +382,7 @@
         this.fail(error);
       } finally {
         this.draining = false;
+        done();
       }
     }
 
@@ -531,10 +534,37 @@
     else showError("Could not open a WebSocket to the radio.");
   }
 
+  // Another tab uses the radio now. Resolves when this one has stopped.
+  async function leave() {
+    const current = link;
+    generation++;
+    clearTimeout(reconnect);
+    offline();
+    main.hidden = $("login").hidden = true;
+    $("elsewhere").hidden = false;
+    if (!current) return;
+    // The radio counts the message it is sending as read. Store it before the other tab reads the history.
+    current.leaving = true;
+    await Promise.race([current.drained, new Promise(resolve => setTimeout(resolve,1000))]);
+    current.abort?.(Error("Radio disconnected."));
+    current.socket.close();
+    pending.clear();
+    if (link === current) link = null;
+  }
+
+  const tabs = new ActiveTab("meshcore-" + location.host, leave);
+  $("elsewhere").querySelector("button").onclick = async event => {
+    const button = event.target;
+    button.disabled = true;
+    const mine = await tabs.take();
+    button.disabled = false;
+    if (mine) connect(false, true);
+  };
+
   async function connect(retried = false, resume = false) {
     const attempt = ++generation;
     clearTimeout(reconnect);
-    $("login").hidden = true;
+    $("login").hidden = $("elsewhere").hidden = true;
     main.hidden = false;
     offline();
     $("status").textContent = "Connecting…";
@@ -591,10 +621,12 @@
       return;
     }
     $("loginError").textContent = "";
+    await claimed;
+    if (!tabs.active) return;
     try {
       await api("login", new URLSearchParams({password:$("password").value}));
       $("password").value = "";
-      connect();
+      if (tabs.active) connect();
     } catch (error) {
       $("loginError").textContent = error.message;
       $("password").focus();
@@ -2149,7 +2181,13 @@
     return "Message history cleared.";
   }
 
-  if (location.protocol === "http:" && performance.getEntriesByType("navigation")[0]?.type === "reload") {
-    connect(false, true);
+  const resume = location.protocol === "http:" && performance.getEntriesByType("navigation")[0]?.type === "reload";
+  if (resume) {
+    $("login").hidden = true;
+    main.hidden = false;
+    $("status").textContent = "Connecting…";
   }
+  const claimed = tabs.claim().then(mine => {
+    if (mine && resume) connect(false, true);
+  });
 })();
