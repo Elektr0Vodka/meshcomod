@@ -17,8 +17,10 @@ settings. There is nothing to install and nothing is loaded from the internet.
   two other WebSocket apps, one on USB and one on Bluetooth). A third browser is
   told that there is no place. Nobody is pushed out to make room for it.
 
-> Hardware testing note: verified to build, and the page is tested in a browser
-> against a simulated radio. Nothing has been tested on hardware.
+> Hardware testing note: on one Heltec V4, from Windows, the page opens, logs in and
+> sends messages next to a phone on Bluetooth and RTFM-EV on TCP. The other functions
+> are tested in a browser against a simulated radio only. Phones, other browsers and
+> two such radios on one network were not tried.
 
 ---
 
