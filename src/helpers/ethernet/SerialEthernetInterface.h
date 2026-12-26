@@ -24,9 +24,10 @@ class SerialEthernetInterface : public BaseSerialInterface {
   #define FRAME_QUEUE_SIZE 4
   int send_queue_len;
   Frame send_queue[FRAME_QUEUE_SIZE];
+  uint16_t _tx_sent;   // bytes of send_queue[0], with its header, that the client already has
 
   void clearBuffers() {
-    send_queue_len = 0;
+    send_queue_len = _tx_sent > 0 ? 1 : 0;   // the client is still waiting for the rest of a begun frame
     _state = 0;
     _frame_len = 0;
     _rx_len = 0;
@@ -39,6 +40,7 @@ class SerialEthernetInterface : public BaseSerialInterface {
         _isEnabled = false;
         _last_write = 0;
         send_queue_len = 0;
+        _tx_sent = 0;
         _state = 0;
         _frame_len = 0;
         _rx_len = 0;

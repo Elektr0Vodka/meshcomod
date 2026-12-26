@@ -47,6 +47,7 @@ bool SerialEthernetInterface::isWriteBusy() const {
 void SerialEthernetInterface::onClientConnected() {
   if (++_conn_id == 0) _conn_id = 1;   // 0 means not connected
   send_queue_len = 0;   // frames still queued were for the previous client
+  _tx_sent = 0;
   _state = RECV_STATE_IDLE;
   _frame_len = 0;
   _rx_len = 0;
@@ -61,9 +62,11 @@ size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
       int len = send_queue[0].len;
 
 #if ETHERNET_RAW_LINE
+      uint8_t pkt[len+2];
+      memcpy(pkt, send_queue[0].buf, len);
+      pkt[len] = '\r';
+      pkt[len + 1] = '\n';
       ETHERNET_DEBUG_PRINTLN("TX line len=%d", len);
-      client.write(send_queue[0].buf, len);
-      client.write("\r\n", 2);
 #else
       uint8_t pkt[3+len]; // use same header as serial interface so client can delimit frames
       pkt[0] = '>';
@@ -74,8 +77,11 @@ size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
       #if ETHERNET_DEBUG_LOGGING && ARDUINO
       ETHERNET_DEBUG_PRINTLN("TX frame len=%d", len);
       #endif
-      write(pkt, 3 + len);
 #endif
+      // The socket can take less than all of it. Keep the rest for the next poll, before anything else.
+      _tx_sent += write(&pkt[_tx_sent], sizeof(pkt) - _tx_sent);
+      if (_tx_sent < sizeof(pkt)) return 0;
+      _tx_sent = 0;
       send_queue_len--;
       for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue
         send_queue[i] = send_queue[i + 1];
