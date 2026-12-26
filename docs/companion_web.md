@@ -168,6 +168,9 @@ own login and its own copy of your messages.
 * Chat: direct messages, channels and room servers.
 * Contacts: add by public key, find nodes nearby, favorites, permissions, paths,
   remove.
+* Map: your radio and the contacts that share a position, with distance and
+  direction. It has no streets or terrain and needs no internet. The link
+  "OpenStreetMap" opens one position there, and that site then sees it.
 * Channels: join by hashtag or shared key, share a key, remove, restore Public.
 * Repeaters and rooms: log in, status, telemetry, neighbors, ACL, console.
 * Settings: name and position, adverts, radio, tuning, contact settings,

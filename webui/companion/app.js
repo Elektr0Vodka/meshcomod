@@ -48,7 +48,8 @@
     moon:"M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z",
     search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
     back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
-    plus:"M4 12h16M12 4v16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+    pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+    plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
     refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
     star:"m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z",
     person:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0Z",
@@ -1738,7 +1739,8 @@
       }
     } else actions.append(control("addHeard","Add contact",name,() => addHeard(contact),"primary"));
     box.append(actions,element("h3","Identity"),element("small","Public key"),element("code",key));
-    if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon));
+    if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon + fromHere(contact)));
+    if (hasPosition(contact)) box.append(container("actions", control("showOnMap","Show on map",name,() => openMap(key)), mapAnchor(contact)));
     // Meshcomod is a chat only: nothing to route, permit, share or remove.
     if (own) return box;
     box.append(element("small","Last advert · " + (contact.advert ? stamp(contact.advert) : "Unknown")));
@@ -1855,7 +1857,54 @@
     info.replaceChildren(selected ? contactDetails(selected,contacts.has(selection.contacts)) :
       emptyRecord("contact","Select a name to see routes and permissions."));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
+    if ($("map").open) updateMap();
   }
+
+  const fromHere = contact => hasPosition(self) && hasPosition(contact) ? " · " + distanceFrom(self,contact) : "";
+  function mapAnchor(contact) {
+    const link = element("a","OpenStreetMap");
+    link.href = mapLink(contact);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "Opens openstreetmap.org, which then sees this position";
+    return link;
+  }
+  const located = () => [...contacts.values(),...discovered.values()].filter(c => !isMeshcomod(c.key));
+  const map = createMap($("mapView"), () => {
+    const points = located().filter(hasPosition).map(c => ({key:c.key, name:contactNameOf(c), type:c.type,
+      lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)}));
+    if (hasPosition(self)) points.push({key:self.key, name:self.name, lat:self.lat, lon:self.lon, own:true});
+    return points;
+  }, key => {
+    const contact = contacts.get(key) || discovered.get(key), box = $("mapInfo");
+    box.replaceChildren();
+    if (key === self.key) box.append(container("grow",element("strong",self.name),element("small","This radio")),mapAnchor(self));
+    if (contact) box.append(container("grow",element("strong",contactNameOf(contact)),
+      element("small",(types[contact.type] || types[0]) + fromHere(contact) + " · " + age(contact.advert))),
+      control("mapContact","Contact info",contactNameOf(contact),() => {
+        $("map").close();
+        viewRecord("contacts",key);
+      }),mapAnchor(contact));
+  });
+  function updateMap() {
+    const all = located(), shown = all.filter(hasPosition).length;
+    $("mapCount").textContent = countLabel(shown,"contact") + " on the map · " + (all.length - shown) + " without a position" +
+      (hasPosition(self) ? "" : ". Set the position of this radio in Settings to see distances.");
+    map.redraw();
+  }
+  function openMap(key) {
+    $("map").showModal();
+    map.fit();
+    map.select(key,true);
+    updateMap();
+    $("mapView").focus();
+  }
+  types.slice(1).forEach((type,i) => $("mapTypes").append(element("span",type,"role-" + (i + 1))));
+  $("mapTypes").append(element("span","Not saved","heard"));
+  $("openMap").onclick = () => openMap();
+  $("mapIn").onclick = () => map.zoom(1.6);
+  $("mapOut").onclick = () => map.zoom(1 / 1.6);
+  $("mapAll").onclick = () => map.fit(true);
 
   function filterContacts() {
     contactOrder = [];

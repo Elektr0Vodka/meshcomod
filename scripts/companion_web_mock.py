@@ -67,10 +67,10 @@ def now():
     return int(time.time())
 
 
-def contact(seed, name, kind, hops, flags=0, prefix=b""):
+def contact(seed, name, kind, hops, flags=0, prefix=b"", place=(47.5, -122.25)):
     key = prefix + bytes([seed]) * (32 - len(prefix))
     return struct.pack("<32sBBB64s32sIiiI", key, kind, flags, hops, b"\x12\x34", name.encode(),
-                       now() - 300, 47500000, -122250000, now())
+                       now() - 300, round(place[0] * 1e6), round(place[1] * 1e6), now())
 
 
 def channel(name, key):
@@ -189,8 +189,9 @@ class Radio:
         self.restarting = False
         self.slots = [channel("Public", bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")),
                       bytes(48), channel("#ridge", hashlib.sha256(b"#ridge").digest()), bytes(48)]
-        people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255),
-                  contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03")]
+        people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255, place=(47.56, -122.13)),
+                  contact(3, "Camp", 3, 1, 1, place=(47.47, -122.32)),
+                  contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03", place=(0, 0))]
         self.people = {row[:32]: row for row in people}
         # Last advert routes remain available independently of outbound resets.
         self.adverts = self.people.copy()
@@ -201,7 +202,7 @@ class Radio:
         self.remotes[ridge].values["name"] = "Ridge"
         self.nearby = [(people[1][:32], 2, -11, 7), (people[3][:32], 4, 22, 15),
                        (ridge, 2, -32, -25), (bytes.fromhex("6ba141d37c84ac02") * 4, 4, 5, -3)]
-        self.new = contact(4, "Lookout", 1, 0)
+        self.new = contact(4, "Lookout", 1, 0, place=(47.53, -122.28))
         self.adverts[self.new[:32]] = self.new
         # Numbered from 1. A cursor is the last number that a client id has read.
         self.history = deque(maxlen=128)
