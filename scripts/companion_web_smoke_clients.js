@@ -384,6 +384,39 @@ const cases = {
     }
   },
 
+  async "a value that the radio did not take"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=device]");
+    const wrote = code => page.evaluate(code => window.sent.some(data => data[0] === code), code);
+    // After the write: RX delay as firmware floats round it, and another airtime factor.
+    await page.evaluate(() => window.rewrite = data => {
+      if (data[0] !== 23 || !window.sent.some(sent => sent[0] === 21)) return;
+      return Uint8Array.of(23, ...new Uint8Array(new Uint32Array([1999, 1000]).buffer));
+    });
+    await page.fill("#rx", "2");
+    await page.fill("#airtime", "3");
+    await page.click("#tuning button.primary");
+    await page.locator("#tuning output.error").getByText(
+      "The radio did not take: Airtime Factor. The page shows what the radio has.", {exact:true}).waitFor();
+    assert(await wrote(21));
+    assert.equal(await page.inputValue("#airtime"), "1");
+    // Check boxes, a list and an optional number have a name too.
+    await page.evaluate(() => window.rewrite = data => data[0] === 25 ? Uint8Array.of(25, 0, 0) :
+      data[0] === 5 ? Uint8Array.from(data, (value, i) => i === 46 || i === 47 ? 0 : value) : undefined);
+    await page.selectOption("#base", "2");
+    await page.click("#other button.primary");
+    await page.locator("#other output.error").getByText(
+      "The radio did not take: Base telemetry. The page shows what the radio has.", {exact:true}).waitFor();
+    await page.check("#auto0");
+    await page.fill("#hops", "4");
+    await page.click("#adding button.primary");
+    const name = (await page.locator("#auto0").locator("..").textContent()).trim();
+    await page.locator("#adding output.error").getByText(
+      "The radio did not take: " + name + ", Maximum hops to auto-add. The page shows what the radio has.", {exact:true}).waitFor();
+    assert.equal(await page.inputValue("#hops"), "");
+  },
+
   async "a message that comes again shows once"(page) {
     await freshRadio(page);
     await login(page);

@@ -207,6 +207,12 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   // The name counts without outer spaces, as it is saved.
   const current = id => id === "name" ? shown(id).trim() : shown(id);
   const edited = id => chosen(id) !== current(id);
+  // The firmware keeps some numbers as floats, so the last digit can differ.
+  function same(id, value) {
+    const now = current(id);
+    return now === value || Math.abs(now - value) < 1.5 * $(id).step;
+  }
+  const label = id => [...$(id).parentElement.childNodes].find(node => node.nodeType === 3).textContent.trim();
   function fill(id) {
     const el = $(id), value = shown(id);
     if (el.type === "checkbox") el.checked = value;
@@ -257,14 +263,16 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     } catch {
       throw Error("Saved, but the radio did not return its settings.");
     }
+    const refused = edits.filter(([id,value]) => !same(id,value)).map(([id]) => label(id));
     for (const [id, value] of edits) if (chosen(id) === value) fill(id);
+    if (refused.length) throw Error("The radio did not take: " + refused.join(", ") + ". The page shows what the radio has.");
   }
   // The form checks what the user typed. This also covers values that another client set.
   function checkLimits(next, ...ids) {
     for (const id of ids) {
-      const {min, max, parentElement} = $(id), value = shown(id, next);
+      const {min, max} = $(id), value = shown(id, next);
       if (value === "" || (value >= Number(min) && value <= Number(max))) continue;
-      throw Error(parentElement.firstChild.textContent + " must be from " + min + " to " + max + ". The radio has " + value + ".");
+      throw Error(label(id) + " must be from " + min + " to " + max + ". The radio has " + value + ".");
     }
   }
   // CMD_SET_OTHER_PARAMS writes these fields in this order, up to the last one sent.
