@@ -12,6 +12,9 @@
 #ifdef WIFI_SSID
   #include <WiFi.h>
 #endif
+#ifdef MULTI_TRANSPORT_COMPANION
+  #include <helpers/esp32/RadioStart.h>
+#endif
 
 #ifndef AUTO_OFF_MILLIS
   #if defined(HAS_HELTEC_V4_CAP_TOUCH)
@@ -499,6 +502,12 @@ public:
         } else {
           display.setColor(UIColor::warning_txt);
           display.drawTextCentered(display.width() / 2, y, "BLE disabled");
+#ifdef MULTI_TRANSPORT_COMPANION
+          if (RadioStartPolicy::isRefusal(RadioStart::bleReason())) {
+            y += 11;
+            display.drawTextCentered(display.width() / 2, y, RadioStartPolicy::screenText(RadioStart::bleReason()));
+          }
+#endif
         }
         y = 64 - 11;
         display.setColor(UIColor::primary_txt);
@@ -542,13 +551,17 @@ public:
           String ssid = WiFi.SSID();
           wl_status_t ws = WiFi.status();
           display.setColor(UIColor::warning_txt);
-          if (ssid.length() == 0 || ws == WL_NO_SSID_AVAIL) {
+          const RadioStartPolicy::Reason reason = RadioStart::wifiReason();
+          const bool refused = RadioStartPolicy::isRefusal(reason);
+          if (refused || reason == RadioStartPolicy::Reason::Off) {
+            display.drawTextCentered(display.width() / 2, y, "WiFi off");
+          } else if (ssid.length() == 0 || ws == WL_NO_SSID_AVAIL) {
             display.drawTextCentered(display.width() / 2, y, "WiFi not configured");
           } else {
             display.drawTextCentered(display.width() / 2, y, "WiFi connecting...");
           }
           y += 11;
-          display.drawTextCentered(display.width() / 2, y, "IP: 0.0.0.0");
+          display.drawTextCentered(display.width() / 2, y, refused ? RadioStartPolicy::screenText(reason) : "IP: 0.0.0.0");
         }
 #else
         display.drawTextCentered(display.width() / 2, y, "WiFi not configured");
@@ -871,7 +884,7 @@ public:
         _task->showAlert("BLE disabled", 1500);
       } else {
         _task->enableBle();
-        // MQTT builds refuse when the broker connections hold the memory NimBLE needs.
+        // Refused when Wi-Fi or the MQTT connections hold the memory NimBLE needs.
         _task->showAlert(_task->isBleEnabled() ? "BLE enabled" : "BLE: low memory", 1500);
       }
       return true;
