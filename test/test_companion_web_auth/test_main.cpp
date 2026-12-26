@@ -503,6 +503,20 @@ TEST_F(WebLogin, RevokeDoesNotWaitForExpiry) {
   EXPECT_TRUE(gate.revoked(1));        // still, however late the main loop asks
 }
 
+// The body parser of the library crashes on some multipart bodies, so it must not see any.
+TEST(CompanionWebRequest, OnlyTheLoginFormMayHaveABody) {
+  using CompanionWebRequest::isLoginForm;
+  const char* const form = "application/x-www-form-urlencoded";
+  EXPECT_TRUE(isLoginForm(true, "/api/login", form, false));
+  EXPECT_FALSE(isLoginForm(false, "/api/login", form, false));   // a GET with a body
+  EXPECT_FALSE(isLoginForm(true, "/api/login", form, true));     // two Content-Type headers, multipart first
+  for (const char* path : {"", "/", "/api/logout", "/api/ws-ticket", "/api/login/", "/api/login/x", "/API/login", "/x"})
+    EXPECT_FALSE(isLoginForm(true, path, form, false)) << path;
+  for (const char* type : {"", "multipart/form-data", "Multipart/form-data", "text/plain", "application/json",
+                           "application/x-www-form-urlencodedx", "application/x-www-form-urlencode"})
+    EXPECT_FALSE(isLoginForm(true, "/api/login", type, false)) << type;
+}
+
 // --- Limits on a request ---
 
 using Limit = CompanionWebRequestLimit;

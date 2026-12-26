@@ -332,16 +332,30 @@ static void sendTooLarge(AsyncWebServerRequest* request) {
   sendJson(request, 413, "{\"ok\":false,\"error\":\"too_large\"}");
 }
 
-// Takes a request with too large a body away from the other handlers. The library keeps no body for a handler like
-// this one.
+static void sendNotFound(AsyncWebServerRequest* request) {
+  sendJson(request, 404, "{\"ok\":false,\"error\":\"not_found\"}");
+}
+
+// Takes every request with a body away from the other handlers, except a login of the right size. The library picks
+// the handler when the headers end, and parses no body for a handler like this one. That matters: its multipart
+// parser writes to a null pointer on some bodies, before any of our checks.
 class BodyLimit : public AsyncWebHandler {
 public:
-  bool canHandle(AsyncWebServerRequest* request) const override { return bodyTooLarge(request); }
-  void handleRequest(AsyncWebServerRequest* request) override { sendTooLarge(request); }
+  bool canHandle(AsyncWebServerRequest* request) const override {
+    return bodyTooLarge(request) ||
+           (request->contentLength() > 0 &&
+            !CompanionWebRequest::isLoginForm(request->method() == HTTP_POST, request->url().c_str(),
+                                              request->contentType().c_str(), request->multipart()));
+  }
+  void handleRequest(AsyncWebServerRequest* request) override {
+    if (bodyTooLarge(request)) sendTooLarge(request);
+    else sendNotFound(request);
+  }
 };
 
 void CompanionWebServer::receive(Connection& c, void* data, size_t len) {
   if (c.refused) return;   // answered, and the connection closes when the browser has the answer
+  if (len == 0) return;    // the library would write before the buffer
   c.received += len;
   // setRxTimeout() starts again with every packet, so it does not end a request that comes in byte by byte.
   if (c.received > MAX_REQUEST || !c.limit.take(static_cast<const char*>(data), len) ||
@@ -365,7 +379,7 @@ void CompanionWebServer::receive(Connection& c, void* data, size_t len) {
 // --- Requests, task of the library ---
 
 void CompanionWebServer::login(AsyncWebServerRequest* request) {
-  const auto* param = request->contentType() == "application/x-www-form-urlencoded"
+  const auto* param = request->contentType() == CompanionWebRequest::FormType
                       ? request->getParam("password", true) : nullptr;
   Token id;
   unsigned retry = 0;
@@ -443,11 +457,11 @@ void CompanionWebServer::addRoutes() {
   _routes->on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
     sendText(request, 200, "text/plain", "MeshCore companion. This version has no web page yet.\n");
   });
-  _routes->on("/api/login", HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
+  _routes->on(CompanionWebRequest::LoginPath, HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
   _routes->on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
   _routes->on(CompanionWebRequest::SessionPath, HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });
   _routes->on(CompanionWebRequest::TicketPath, HTTP_POST, [this](AsyncWebServerRequest* r) { session(r, true); });
-  _routes->onNotFound([](AsyncWebServerRequest* r) { sendJson(r, 404, "{\"ok\":false,\"error\":\"not_found\"}"); });
+  _routes->onNotFound(sendNotFound);
 }
 
 #endif
