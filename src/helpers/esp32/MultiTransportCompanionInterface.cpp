@@ -2,6 +2,9 @@
 #include <helpers/RepeaterTcpOtaEmit.h>
 #include "RadioStart.h"
 #include "WifiRuntimeStore.h"   // persist BLE on/off (ble_en) across reboots
+#ifdef WITH_COMPANION_WEB
+#include "../../../examples/companion_radio/CompanionBrowserPolicy.h"
+#endif
 #include <string.h>
 
 MultiTransportCompanionInterface::MultiTransportCompanionInterface()
@@ -390,8 +393,12 @@ size_t MultiTransportCompanionInterface::_writeToAll(const uint8_t src[], size_t
     if (_tcp.isClientConnected(i)) note(i, _tcp.writeToClient(i, src, len, kind) == len);
   for (int i = 0; _ws_started && i < WS_COMPANION_MAX_CLIENTS; i++)
     if (_ws.isClientConnected(i)) note(REPLY_TARGET_WS_0 + i, _ws.writeToClient(i, src, len, kind) == len);
+#ifdef WITH_COMPANION_WEB
   // A browser only has it in its queue, or not at all. It counts for nobody, see gotLastBroadcast().
-  for (int i = WS_COMPANION_MAX_CLIENTS; _ws_started && i < WS_ALL_CLIENTS; i++) _ws.writeToClient(i, src, len, kind);
+  if (len > 0 && browserGetsBroadcast(src[0])) {
+    for (int i = WS_COMPANION_MAX_CLIENTS; _ws_started && i < WS_ALL_CLIENTS; i++) _ws.writeToClient(i, src, len, kind);
+  }
+#endif
   return all_ok ? len : 0;
 }
 
@@ -437,11 +444,7 @@ void MultiTransportCompanionInterface::_clientIdFor(int target, char* dest, size
   // so non-custom clients (HA, MeshCore app) still get per-connection history without sending anything.
   // This looks at the connection as it is now: if the client drops while its command is
   // handled, the answer changes from its own id to the default id.
-  const char* id = _client_ids.get(slot, getConnectionId(target));
-  if (id[0] != '\0')
-    snprintf(dest, max_len, "%s", id);
-  else
-    Targets::defaultId(target, dest, max_len);
+  Targets::clientId(target, _client_ids.get(slot, getConnectionId(target)), dest, max_len);
 }
 
 void MultiTransportCompanionInterface::setCurrentClientId(const char* id) {
@@ -472,7 +475,7 @@ bool MultiTransportCompanionInterface::gotLastBroadcast(const char* id, bool all
   bool got = false;
   for (int slot = 0; slot < Targets::SLOTS; slot++) {
     const int target = Targets::targetOf(slot);
-    if (Targets::isBrowser(target)) continue;   // must not move or hold back the position of another client
+    if (Targets::isBrowser(target)) continue;   // it only has the frame in its queue, if at all
     if (!_isConnectedAs(target, id)) continue;
     if (!(_got_broadcast & (1u << slot))) return false;   // the same id twice: both must have it
     got = true;

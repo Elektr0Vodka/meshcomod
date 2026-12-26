@@ -222,6 +222,24 @@ void wifiConfigSetSnmpEnabled(bool enabled) {
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
 }
 
+#ifdef WITH_COMPANION_WEB
+static const char *WIFI_CONFIG_WS_TICKET_KEY = "ws_ticket";   // WebSocket for browsers with a ticket only (default off)
+
+bool wifiConfigGetWsTicket() {
+  if (!s_begun) wifiConfigBegin();
+  return s_prefs.getUChar(WIFI_CONFIG_WS_TICKET_KEY, 0) != 0;
+}
+
+bool wifiConfigSetWsTicket(bool on) {
+  if (!s_begun) wifiConfigBegin();
+  s_prefs.end();
+  const bool ok = s_prefs.begin(WIFI_CONFIG_NAMESPACE, false) && s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, on ? 1 : 0) > 0;
+  s_prefs.end();
+  s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
+  return ok;
+}
+#endif
+
 bool wifiConfigGetMqttBooted() {
   if (!s_begun) wifiConfigBegin();
   return s_prefs.getUChar(WIFI_CONFIG_MQTT_BOOTED_KEY, 0) != 0;

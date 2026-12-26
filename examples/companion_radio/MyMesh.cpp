@@ -381,7 +381,7 @@ bool MyMesh::isMeshcomodRecipient(const uint8_t* pub_key_prefix_6) const {
 static void (*s_terminal_sink)(const char*) = nullptr;
 void MyMesh::setTerminalSink(void (*cb)(const char*)) { s_terminal_sink = cb; }
 void MyMesh::runLocalCli(const char* cmd) {
-  if (cmd && *cmd) handleMeshcomodCommand(cmd, (int)strlen(cmd));
+  if (cmd && *cmd) handleMeshcomodCommand(cmd, (int)strlen(cmd), CliOrigin::Screen);
 }
 
 void MyMesh::pushMeshcomodReply(const char* text, bool immediate_current) {
@@ -529,7 +529,7 @@ static const char* wifiStateText(RadioStartPolicy::Reason reason) {
 }
 #endif
 
-bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
+bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin origin) {
   if (!text || text_len <= 0) {
     pushMeshcomodReply(kMeshcomodHelpMsg);
     return true;
@@ -575,6 +575,18 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     pushMeshcomodReply(kMeshcomodHelpMsg);
     return true;
   }
+
+#ifdef WITH_COMPANION_WEB
+  {
+    char r[48];
+    if (handleWebCommand(p, origin, r)) {   // before the "get" and "set" below, which take everything
+      pushMeshcomodReply(r);
+      return true;
+    }
+  }
+#else
+  (void)origin;
+#endif
 
   // ---- Native MeshCore CLI commands (on-device terminal) ----
   auto isCmd = [](const char* s, const char* name) -> bool {
@@ -1278,6 +1290,9 @@ void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq, bool all_ok) {
   // Until its CMD_APP_START a new connection counts under its default id. A client that names itself
   // therefore gets a message broadcast in that short time twice: better than losing one.
   companionHistoryAdvance(history_clients, history_num_clients, seq, [this, all_ok](const char* id) {
+#ifdef WITH_COMPANION_WEB
+    if (_serial->isBrowserClientId(id)) return false;   // got no live copy, see browserGetsBroadcast()
+#endif
     return shouldAdvanceClientAfterV3Broadcast(id) && _serial->gotLastBroadcast(id, all_ok);
   });
 }
@@ -2032,7 +2047,7 @@ void MyMesh::onCLICommandRecv(const ContactInfo &from, mesh::Packet *pkt, uint32
                                const char *text, char* reply) {
   markConnectionActive(from); // in case this is from a server, and we have a connection
   if (from.isRemoteCLIAllowed()) {
-    if (!handleCommand(text, sender_timestamp, reply)) {
+    if (!handleCommand(text, sender_timestamp, reply, nullptr)) {
       strcat(reply, "Unknown command");   // reply may have cmd prefix from 'text'
     }
   } else {
@@ -2721,6 +2736,9 @@ void MyMesh::startInterface(BaseSerialInterface &serial) {
 }
 
 void MyMesh::handleCmdFrame(size_t len) {
+  // Here the reply target still is the sender of this frame. A command can change it later on.
+  const CliOrigin origin = cliOriginOf(_serial->getReplyTarget(), isFromBrowser());
+
   // Minimum frame length for commands whose branch below reads fixed payload bytes without
   // checking len. cmd_frame is reused between frames, so a short frame would act on bytes left
   // over from the previous one (or, for channel text, hand a negative length to memcpy).
@@ -2801,6 +2819,9 @@ void MyMesh::handleCmdFrame(size_t len) {
     setClientAppName(client_id, app_name);
 
     _contact_lists.cancel(_serial->getReplyTarget()); // stop a left-over contact list of this client
+#ifdef WITH_COMPANION_WEB
+    _queued_syncs.take(currentClient());   // was sent for the id it had until now
+#endif
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
     out_frame[i++] = ADV_TYPE_CHAT; // what this node Advert identifies as (maybe node's pronouns too?? :-)
@@ -2844,7 +2865,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     text[tlen] = 0; // ensure null
 
     reply_buf[0] = 0;
-    if (!handleCommand(text, 0, reply_buf)) {
+    if (!handleCommand(text, 0, reply_buf, &origin)) {
       strcat(reply_buf, "Unknown command");   // reply_buf may have cmd prefix from 'text'
     }
     out_frame[0] = RESP_CODE_CLI_REPLY;
@@ -2881,7 +2902,7 @@ void MyMesh::handleCmdFrame(size_t len) {
         text[tlen] = 0;
         if (!isMeshcomodDuplicate(msg_timestamp, text)) {
           rememberMeshcomodCommand(msg_timestamp, text);
-          handleMeshcomodCommand(text, tlen);
+          handleMeshcomodCommand(text, tlen, origin);
         }
       } else {
         pushMeshcomodReply("usage: wifi help");
@@ -3230,6 +3251,8 @@ void MyMesh::handleCmdFrame(size_t len) {
     } else {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
+  } else if (cmd_frame[0] == CMD_SYNC_SINCE && isFromBrowser()) {
+    writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);   // all matches at once would overflow its queue. The page does not use it.
   } else if (cmd_frame[0] == CMD_SYNC_SINCE) {
     if (len >= 5) {
       uint32_t T;
@@ -3243,6 +3266,14 @@ void MyMesh::handleCmdFrame(size_t len) {
     _serial->getCurrentClientId(client_id, sizeof(client_id));
 #if COMPANION_SYNC_DEBUG
     g_sync_dbg.req++;
+#endif
+#ifdef WITH_COMPANION_WEB
+    const bool browser = isFromBrowser();
+    const CompanionClientRef who = currentClient();
+    // Asking for the next message shows that the last one arrived.
+    if (browser) commitHistoryForClient(client_id, _queued_syncs.take(who));
+#else
+    const bool browser = false;
 #endif
     uint32_t sent_seq = 0;
     int out_len = getNextFromHistoryForClient(client_id, out_frame, &sent_seq);
@@ -3265,7 +3296,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
     size_t to_send = (size_t)out_len;
     // Retry write so transient full buffers (TCP/BLE) don't cause client timeout
-    const int max_retries = 10;
+    const int max_retries = browser ? 1 : 10;   // a browser that does not take it is closed already
     bool sent_ok = false;
     for (int r = 0; r < max_retries; r++) {
       if (_serial->writeFrame(send_ptr, to_send) == to_send) {
@@ -3288,6 +3319,10 @@ void MyMesh::handleCmdFrame(size_t len) {
                              (unsigned long)g_sync_dbg.no_more, (unsigned long)g_sync_dbg.write_ok,
                              (unsigned long)g_sync_dbg.write_fail, (unsigned long)g_sync_dbg.retries);
         }
+#endif
+#ifdef WITH_COMPANION_WEB
+        if (had_history_frame && browser) _queued_syncs.put(who, sent_seq);
+        else
 #endif
         if (had_history_frame) commitHistoryForClient(client_id, sent_seq);
 #ifdef DISPLAY_CLASS
@@ -3417,6 +3452,8 @@ void MyMesh::handleCmdFrame(size_t len) {
     memcpy(&reply[i], &used, 4); i += 4;
     memcpy(&reply[i], &total, 4); i += 4;
     _serial->writeFrame(reply, i);
+  } else if ((cmd_frame[0] == CMD_EXPORT_PRIVATE_KEY || cmd_frame[0] == CMD_IMPORT_PRIVATE_KEY) && isFromBrowser()) {
+    writeDisabledFrame();
   } else if (cmd_frame[0] == CMD_EXPORT_PRIVATE_KEY) {
 #if ENABLE_PRIVATE_KEY_EXPORT
     uint8_t reply[65];
@@ -3489,7 +3526,7 @@ void MyMesh::handleCmdFrame(size_t len) {
           j += ll;
           _serial->writeFrame(out_frame, j);
           writeOKFrame();
-          handleMeshcomodCommand(cp, (int)strlen(cp));
+          handleMeshcomodCommand(cp, (int)strlen(cp), origin);
           return;
         }
       }
@@ -4013,7 +4050,7 @@ void MyMesh::enterCLIRescue() {
 // shared with the UI, and settings without a field here answer "unsupported".
 // sender_timestamp == 0 means a local caller (app over USB/BLE/Wi-Fi, or serial); remote CLI
 // requests carry the sender's timestamp.
-bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
+bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply, const CliOrigin* origin) {
   while (*command == ' ') command++; // skip leading spaces
 
   if (strlen(command) > 4 && command[2] == '|') { // optional prefix (for companion radio CLI)
@@ -4022,6 +4059,12 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     *reply = 0;
     command += 3;
   }
+
+#ifdef WITH_COMPANION_WEB
+  if (origin && handleWebCommand(command, *origin, reply)) return true;
+#else
+  (void)origin;
+#endif
 
   if (handleRadioCommand(command, reply)) return true;
 
@@ -4224,6 +4267,21 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   return false;  // not handled
 }
 
+#ifdef WITH_COMPANION_WEB
+// Settings of the web client, for local clients only.
+bool MyMesh::handleWebCommand(const char* command, CliOrigin origin, char* reply) {
+  const char* text;
+  if (!wsAuthCommand(command, origin, wifiConfigGetWsTicket,
+                     [this](bool ticket) {
+                       if (!wifiConfigSetWsTicket(ticket)) return false;
+                       _serial->setRequireTicket(ticket);
+                       return true;
+                     }, text)) return false;
+  strcpy(reply, text);
+  return true;
+}
+#endif
+
 // Upstream's radio command set (CommonRadioPrefs::handleCommand), same syntax and replies, on
 // meshcomod's NodePrefs. Settings that have no field here answer "unsupported" rather than an
 // "OK" that would not survive a reboot.
@@ -4407,7 +4465,8 @@ bool MyMesh::handleRadioCommand(const char* command, char* reply) {
 // sends also work over USB serial. Returns false when the command is not one of them.
 bool MyMesh::printSharedCliReply() {
   reply_buf[0] = 0;
-  if (!handleCommand(cli_command, 0, reply_buf)) return false;
+  const CliOrigin origin = CliOrigin::Usb;
+  if (!handleCommand(cli_command, 0, reply_buf, &origin)) return false;
   Serial.print("  "); Serial.println(reply_buf);
   return true;
 }

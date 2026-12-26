@@ -63,6 +63,12 @@ void wifiConfigSetSnmpEnabled(bool enabled);
 void wifiConfigGetSnmpCommunity(char *buf, size_t len);
 bool wifiConfigSetSnmpCommunity(const char *community);
 
+#ifdef WITH_COMPANION_WEB
+/* `ws.auth`: true if the WebSocket only takes browsers with a ticket (default false). */
+bool wifiConfigGetWsTicket();
+bool wifiConfigSetWsTicket(bool on);   // false if it could not be saved
+#endif
+
 /* MQTT observer builds (_mqtt envs): set after the first boot of such an image, so
  * the one-way Wi-Fi adopt from /mqtt.json happens on that boot only. */
 bool wifiConfigGetMqttBooted();

@@ -93,6 +93,36 @@ TEST(CompanionTargets, KnowsWhichTargetsAreBrowsers) {
   EXPECT_FALSE(Plain::isBrowser(REPLY_TARGET_WS_0 + 2));
 }
 
+template <class Targets>
+static std::string clientId(int target, const char* own) {
+  char id[32];
+  Targets::clientId(target, own, id, sizeof(id));
+  return id;
+}
+TEST(CompanionTargets, ABrowserSharesItsIdWithNoOtherClient) {
+  const int web0 = REPLY_TARGET_WS_0 + 2, ws0 = REPLY_TARGET_WS_0;
+  const std::string browser = clientId<Web>(web0, "same");
+  EXPECT_EQ("same", clientId<Web>(ws0, "same"));
+  EXPECT_NE("same", browser);
+  EXPECT_EQ(browser, clientId<Web>(web0 + 1, "same"));   // the same page on the other place
+  EXPECT_NE("web0", clientId<Web>(web0, ""));
+  EXPECT_NE(clientId<Web>(web0, ""), clientId<Web>(web0 + 1, ""));
+  EXPECT_TRUE(Web::isBrowserId(browser.c_str()));
+  EXPECT_TRUE(Web::isBrowserId(clientId<Web>(web0, "").c_str()));
+  EXPECT_FALSE(Web::isBrowserId("same"));
+  EXPECT_FALSE(Web::isBrowserId("web0"));
+  EXPECT_FALSE(Web::isBrowserId(""));
+  EXPECT_FALSE(Web::isBrowserId(nullptr));
+  // Another client that sends such an id does not get it.
+  EXPECT_EQ("tcp1", clientId<Web>(1, browser.c_str()));
+  EXPECT_EQ(31u, clientId<Web>(web0, std::string(31, 'x').c_str()).size());
+}
+TEST(CompanionTargets, IdsStayAsTheyAreWithoutBrowsers) {
+  EXPECT_EQ("tcp1", clientId<Plain>(1, ""));
+  EXPECT_EQ("\x01" "z", clientId<Plain>(1, "\x01" "z"));
+  EXPECT_FALSE(Plain::isBrowserId("\x01" "z"));
+}
+
 // Transport with one client, as USB and Ethernet have. conn 0 = no client.
 struct FakeTransport : BaseSerialInterface {
   bool enabled = false, busy = false;

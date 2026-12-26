@@ -64,6 +64,14 @@ public:
 
   void setBroadcastResponses(bool enable) { _broadcast = enable; }
 
+#ifdef WITH_COMPANION_WEB
+  /** Null: no browser is let in. */
+  void setBrowserGate(WebSocketBrowserGate* gate) { _ws.setBrowserGate(gate); }
+  void setRequireTicket(bool on) override { _ws.setRequireTicket(on); }
+  bool isBrowserTarget(int target) const override { return Targets::isBrowser(target); }
+  bool isBrowserClientId(const char* id) const override { return Targets::isBrowserId(id); }
+#endif
+
   void enable() override;
   void disable() override;
   bool isEnabled() const override { return _isEnabled; }

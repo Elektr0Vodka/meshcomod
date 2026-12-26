@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <helpers/CompanionClientRef.h>
 
 // Sequence number of the first history entry. 0 means "nothing delivered" and "not stored".
 static const uint32_t COMPANION_FIRST_HISTORY_SEQ = 1;
@@ -57,3 +58,48 @@ int companionHistoryCursor(Cursor* cursors, int& n, int max, const char* id, uin
   cursors[slot].last_delivered_seq = companionHistoryStart(next_seq, count);
   return slot;
 }
+
+// Messages that were sent to a browser as the answer to a sync request, one per connection. Writing to a browser only
+// puts the frame in its queue. That it arrived shows when the browser asks for the next one. If the connection is lost
+// before that, the message is sent again. N is at least the number of browser targets.
+template <int N>
+class CompanionQueuedSyncs {
+  struct Entry {
+    CompanionClientRef who;   // conn 0: free
+    uint32_t seq;
+  };
+  Entry _entries[N];
+
+public:
+  CompanionQueuedSyncs() : _entries() { }
+
+  // An entry of an older connection on the same target is replaced.
+  void put(const CompanionClientRef& who, uint32_t seq) {
+    if (who.conn == 0) return;
+    Entry* place = nullptr;
+    for (int i = 0; i < N; i++) {
+      Entry& e = _entries[i];
+      if (e.who.conn != 0 && e.who.target == who.target) {
+        place = &e;
+        break;
+      }
+      if (e.who.conn == 0 && !place) place = &e;
+    }
+    if (!place) return;
+    place->who = who;
+    place->seq = seq;
+  }
+
+  // Number of the message this connection was sent last, 0 if none. Forgets it, and also that of an older connection
+  // on the same target.
+  uint32_t take(const CompanionClientRef& who) {
+    for (int i = 0; i < N; i++) {
+      Entry& e = _entries[i];
+      if (e.who.conn == 0 || e.who.target != who.target) continue;
+      const bool same = e.who.conn == who.conn;
+      e.who.conn = 0;
+      return same ? e.seq : 0;
+    }
+    return 0;
+  }
+};

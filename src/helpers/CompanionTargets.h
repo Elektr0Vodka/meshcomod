@@ -43,4 +43,22 @@ struct CompanionTargets {
     else if (target >= REPLY_TARGET_WS_0) snprintf(dest, max_len, "ws%d", target - REPLY_TARGET_WS_0);
     else snprintf(dest, max_len, "tcp%d", target);
   }
+
+  // Every id of a browser starts with this, and no other id does. So whatever is kept per id (place in the history,
+  // protocol version) is never shared by a browser and another client that use the same name.
+  static constexpr char BROWSER_ID_MARK = '\x01';
+
+  static bool isBrowserId(const char* id) { return BROWSERS > 0 && id && id[0] == BROWSER_ID_MARK; }
+
+  // `own` is the id that the client gave itself, "" if none.
+  static void clientId(int target, const char* own, char* dest, size_t max_len) {
+    if (isBrowser(target) && max_len > 1) {
+      *dest++ = BROWSER_ID_MARK;
+      max_len--;
+    } else if (isBrowserId(own)) {
+      own = "";
+    }
+    if (own[0] != '\0') snprintf(dest, max_len, "%s", own);
+    else defaultId(target, dest, max_len);
+  }
 };
