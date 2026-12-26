@@ -2,6 +2,9 @@
 # Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
 """Loopback radio at http://127.0.0.1:8080. Web password meshcore, remote admin or guest.
 Requires the Python cryptography package for encrypted radio packets.
+
+It has two browser places, and a message history that each client id reads at its own pace.
+A test drives it with POST /mock and a JSON object, see Mock.control.
 """
 
 import argparse
@@ -25,6 +28,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from generate_companion_web import shipped_page, compress, etag
 
 PROTOCOL = "meshcore-companion-v1"
+BROWSER_PLACES = 2
+WAITING = bytes([0x83])
 OK = bytes([0])
 UNSUPPORTED = bytes([1, 1])
 MISSING = bytes([1, 2])
@@ -146,8 +151,10 @@ def pad(body):
 
 
 class Radio:
-    def __init__(self, password="meshcore"):
+    def __init__(self, password="meshcore", clients=None):
         self.password = password
+        # Writer of each connected browser to its client id.
+        self.clients = {} if clients is None else clients
         self.settings = {"af": "1", "dutycycle": "50.0%", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off", "web.enabled": "1"}
@@ -184,14 +191,45 @@ class Radio:
                        (ridge, 2, -32, -25), (bytes.fromhex("6ba141d37c84ac02") * 4, 4, 5, -3)]
         self.new = contact(4, "Lookout", 1, 0)
         self.adverts[self.new[:32]] = self.new
-        self.messages = deque([message(people[0], "Are you at the trailhead?", True),
-                               message(0, "River: Radio check, @[Trailhead] and @[Camp].", True), message(people[2], "Camp is open."),
-                               message(2, "River: Clear above the pass.")], maxlen=64)
+        # Numbered from 1. A cursor is the last number that a client id has read.
+        self.history = deque(maxlen=128)
+        self.stored = 0
+        self.updating = False
+        self.cursors = {}
+        for row in (message(people[0], "Are you at the trailhead?", True),
+                    message(0, "River: Radio check, @[Trailhead] and @[Camp].", True),
+                    message(people[2], "Camp is open."), message(2, "River: Clear above the pass.")):
+            self.store(row)
         self.sequence = 0
         self.echo_count = 0
         self.live_dm = people[0][:32]
 
-    def echoes(self, writer, data, peer=None):
+    def store(self, row):
+        self.stored += 1
+        self.history.append((self.stored, row))
+
+    def next_message(self, client):
+        # MyMesh::getNextFromHistoryForClient. A new id starts at the oldest message.
+        last = self.cursors.setdefault(client, 0)
+        for number, row in self.history:
+            if number > last:
+                self.cursors[client] = number
+                return row
+        return bytes([10])
+
+    def broadcast(self, frame, but=None):
+        # Nothing of the main loop gets out during an update.
+        for writer in () if self.updating else self.clients:
+            if writer is not but:
+                send_frame(writer, frame)
+
+    def start_app(self, arg, writer):
+        # CMD_APP_START: the length of a client id, the id, the app name. A blank id counts as none.
+        client = arg[1:1+arg[0]].strip()
+        if client and len(arg) > arg[0]:
+            self.clients[writer] = client[:31].decode(errors="replace")
+
+    def echoes(self, data, peer=None):
         # Cycle through 1, 2, 3, 0 repeats so quiet sends are reproducible.
         self.echo_count = (self.echo_count + 1) % 4
         timestamp = data[3:7]
@@ -217,7 +255,7 @@ class Radio:
                 header = 0x09 if peer else 0x15
             frame = struct.pack("<BbbB", 0x88, 15-i*13, -87-i*8, header) + path + payload
             if len(frame) <= 176:
-                asyncio.get_running_loop().call_later(0.35 + i*0.55, send_frame, writer, frame)
+                asyncio.get_running_loop().call_later(0.35 + i*0.55, self.broadcast, frame)
 
     def local_cli(self, data):
         data = data.lstrip(b" ")
@@ -382,11 +420,12 @@ class Radio:
         if code == 66 and len(arg) >= 2:
             return self.local_cli(arg)
         if code == 2 and data[7:13] == MESHCOMOD[:6]:
-            return self.meshcomod(data[3:7], data[13:].decode(errors="replace"))
+            return self.meshcomod(data[3:7], data[13:].decode(errors="replace"), writer)
         if code == 22 and len(arg) == 1:
             return [struct.pack("<4BI12s40s20sBB", 13, 27, 32, len(self.slots), self.pin,
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
+            self.start_app(arg, writer)
             return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
@@ -394,7 +433,7 @@ class Radio:
             return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows + [MESHCOMOD_CONTACT]),
                     struct.pack("<BI", 4, now())]
         if code == 10:
-            return [self.messages.popleft() if self.messages else bytes([10])]
+            return [self.next_message(self.clients[writer])]
         if code == 55 and len(arg) in (6, 10) and arg[0] in (0x80, 0x81):
             flags, mask, tag = struct.unpack_from("<BBI", arg)
             since = int.from_bytes(arg[6:], "little")
@@ -443,17 +482,17 @@ class Radio:
                 reply = remote.cli(command[len(tag):])
                 if reply:
                     def deliver():
-                        self.messages.append(message(key, tag + reply, path=255, kind=1))
-                        send_frame(writer, bytes([0x83]))
+                        self.store(message(key, tag + reply, path=255, kind=1))
+                        self.broadcast(WAITING)
                     asyncio.get_running_loop().call_later(0.25, deliver)
                 return [struct.pack("<BBII", 6, 0, 0, 3000)]
             self.sequence += 1
             ack = self.sequence
-            self.echoes(writer, data, self.people[key])
+            self.echoes(data, self.people[key])
             asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
             return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), ack, 3000)]
         if code == 3 and len(data) >= 7 and data[2] < len(self.slots):
-            self.echoes(writer, data)
+            self.echoes(data)
             return [OK]
         if code == 5:
             return [struct.pack("<BI", 9, now() + self.clock_offset)]
@@ -543,7 +582,7 @@ class Radio:
             self.override = arg
         elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
             if code == 51:
-                self.__init__(self.password)
+                self.__init__(self.password, self.clients)
             self.people = {key: row for key, row in self.people.items() if row[32]}
             self.anon_slots.clear()
             self.restarting = True
@@ -566,24 +605,31 @@ class Radio:
             return [INVALID if code in COMMANDS else UNSUPPORTED]
         return [OK]
 
-    def meshcomod(self, timestamp, text):
-        """Accepted and confirmed at once. Replies wait in the queue, one frame per 160 bytes."""
+    def meshcomod(self, timestamp, text, writer):
+        """Accepted and confirmed at once. Replies go into the history, one frame per 160 bytes."""
         reply = "wifi mac: AA:BB:CC:DD:EE:01\nble mac: AA:BB:CC:DD:EE:02" if text == "mac" else HELP
         while reply:
             take = len(reply) if len(reply) <= 160 else reply.rfind("\n", 0, 160) + 1
-            self.messages.append(message(MESHCOMOD, reply[:take], path=255))
+            self.store(message(MESHCOMOD, reply[:take], path=255))
             reply = reply[take:]
-        return [struct.pack("<BB4sI", 6, 0, timestamp, 1), bytes([130]) + timestamp + bytes(4), bytes([131])]
+        self.broadcast(WAITING, but=writer)
+        return [struct.pack("<BB4sI", 6, 0, timestamp, 1), bytes([130]) + timestamp + bytes(4), WAITING]
 
-    async def pushes(self, writer, interval):
-        await asyncio.sleep(1)
+    def announce(self, writer):
+        if writer not in self.clients or self.updating:
+            return
         if self.new[:32] not in self.people:
             if not (self.manual & 1) or self.auto[0] & (1 << self.new[32]):
                 self.people[self.new[:32]] = self.new
             send_frame(writer, bytes([138]) + self.new)
+
+    async def pushes(self, interval, ready):
+        """Radio traffic, once for all browsers, while at least one is connected."""
+        await asyncio.sleep(1)
         count = 0
         while True:
             await asyncio.sleep(interval)
+            await ready.wait()
             timestamp = now()
             stamp = struct.pack("<I", timestamp)
             loop = asyncio.get_running_loop()
@@ -596,21 +642,21 @@ class Radio:
                 body = "I can hear you from the ridge."
                 secret = hashlib.sha256(peer + bytes([99])*32).digest()
                 payload = bytes([99]) + peer[:1] + encrypted(secret, stamp + b"\0" + body.encode())
-                send_frame(writer, bytes.fromhex("88 f5 a1 09 02 02 12") + payload)
-                self.messages.append(message(peer, body, timestamp=timestamp))
-                send_frame(writer, bytes([131]))
-                loop.call_later(0.25, send_frame, writer, bytes.fromhex("88 07 a6 09 01 02") + payload)
+                self.broadcast(bytes.fromhex("88 f5 a1 09 02 02 12") + payload)
+                self.store(message(peer, body, timestamp=timestamp))
+                self.broadcast(WAITING)
+                loop.call_later(0.25, self.broadcast, bytes.fromhex("88 07 a6 09 01 02") + payload)
             if target is not None:
                 count += 1
                 body = f"River: Signal check {count}"
                 payload = group_payload(self.slots[target][32:], stamp, body.encode())
-                send_frame(writer, bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + payload)
-                self.messages.append(message(target, body, path=0x43, timestamp=timestamp))
-                send_frame(writer, bytes([131]))
-                loop.call_later(0.15, send_frame, writer, bytes.fromhex("88 09 a7 15 01 12") + payload)
+                self.broadcast(bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + payload)
+                self.store(message(target, body, path=0x43, timestamp=timestamp))
+                self.broadcast(WAITING)
+                loop.call_later(0.15, self.broadcast, bytes.fromhex("88 09 a7 15 01 12") + payload)
                 late = bytes.fromhex("88 e4 98 14 12340000 42 0202 3412") + payload
-                loop.call_later(0.50, send_frame, writer, late)
-                loop.call_later(0.60, send_frame, writer, late)  # same route, still one path
+                loop.call_later(0.50, self.broadcast, late)
+                loop.call_later(0.60, self.broadcast, late)  # same route, still one path
 
 
 def send_frame(writer, payload, opcode=2):
@@ -640,7 +686,11 @@ class Mock:
     def __init__(self, args):
         self.args = args
         self.radio = Radio(args.password)
-        self.owner = self.owner_sid = None
+        self.owners = {}  # writer of each browser to its session
+        self.pushes = None
+        self.ready = asyncio.Event()  # not set while an update keeps the main loop waiting
+        self.ready.set()
+        self.down_until = 0
         self.ws_running = False
         self.sessions = {}
         self.tickets = {}
@@ -650,10 +700,60 @@ class Mock:
     def revoke(self, sid):
         self.sessions.pop(sid, None)
         self.tickets = {key: value for key, value in self.tickets.items() if value[0] != sid}
-        if self.owner and self.owner_sid == sid:
-            send_frame(self.owner, struct.pack("!H", 1001), 8)
-            self.owner.close()
-            self.owner = self.owner_sid = None
+        for writer in [writer for writer, owner in self.owners.items() if owner == sid]:
+            self.close(writer, 1008, b"session ended")
+
+    def close(self, writer, code, reason=b""):
+        send_frame(writer, struct.pack("!H", code) + reason, 8)
+        writer.close()
+        self.leave(writer)
+
+    def leave(self, writer):
+        self.owners.pop(writer, None)
+        self.radio.clients.pop(writer, None)
+        if not self.owners and self.pushes:
+            self.pushes.cancel()
+            self.pushes = None
+
+    def restart(self, seconds=0):
+        """No close frame, no session left, and nothing listens for a while."""
+        self.radio.start = time.monotonic()
+        self.radio.restarting = self.radio.updating = False
+        self.sessions.clear()
+        self.tickets.clear()
+        for writer in list(self.owners):
+            writer.transport.abort()
+            self.leave(writer)
+        self.down_until = time.monotonic() + seconds
+        self.ready.set()
+
+    def control(self, order):
+        """What a test can make happen from outside. Returns the client ids that are connected."""
+        if "update" in order:
+            # An update that another client started: only its lines arrive, and no command is answered.
+            self.ready.clear()
+            self.radio.updating = True
+            for line in order["update"]:
+                for writer in self.owners:
+                    send_frame(writer, bytes([0x8c, 0]) + bytes(4) + line.encode()[:170])
+        if "resume" in order:
+            self.radio.updating = False  # the update failed
+            self.ready.set()
+        if "restart" in order:
+            self.restart(order["restart"])
+        if "rewind" in order:
+            # As if the last messages were never confirmed: they are sent again after a reconnect.
+            for client, last in self.radio.cursors.items():
+                self.radio.cursors[client] = max(0, last - order["rewind"])
+        for row in order.get("messages", []):
+            source = row["from"]
+            self.radio.store(message(bytes.fromhex(source) if isinstance(source, str) else source,
+                                     row["text"], timestamp=row["time"]))
+            self.radio.broadcast(WAITING)
+        if "close" in order:
+            for writer in list(self.owners):
+                self.close(writer, order["close"])
+        return {"clients": sorted(self.radio.clients.values())}
 
     def expire(self):
         t = time.monotonic()
@@ -674,6 +774,8 @@ class Mock:
         def reply(status, **fields):
             respond(writer, status, json.dumps({"ok": status == 200, **fields}).encode(), **extra)
 
+        if (method, path) == ("POST", "/mock"):
+            return reply(200, **self.control(json.loads(body)))
         host = checked_host(headers, self.args.port)
         if not host:
             return reply(421, error="invalid_request")
@@ -750,12 +852,15 @@ class Mock:
         accept = base64.b64encode(digest).decode()
         writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                       f"Sec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n").encode())
-        if self.owner:
+        if len(self.owners) >= BROWSER_PLACES:
             send_frame(writer, struct.pack("!H", 4001) + b"busy", 8)
             return
-        self.owner, self.owner_sid = writer, sid
-        self.radio.override = b""
-        pushes = asyncio.create_task(self.radio.pushes(writer, self.args.interval))
+        self.owners[writer] = sid
+        # The default id belongs to the place, until the browser sends its own.
+        self.radio.clients[writer] = next(f"ws-{i}" for i in range(BROWSER_PLACES)
+                                          if f"ws-{i}" not in self.radio.clients.values())
+        self.pushes = self.pushes or asyncio.create_task(self.radio.pushes(self.args.interval, self.ready))
+        asyncio.get_running_loop().call_later(1, self.radio.announce, writer)
         try:
             while True:
                 flags, length = await reader.readexactly(2)
@@ -771,7 +876,8 @@ class Mock:
                     return
                 mask = await reader.readexactly(4)
                 data = bytes(b ^ mask[i % 4] for i, b in enumerate(await reader.readexactly(size)))
-                if self.owner is not writer:
+                await self.ready.wait()
+                if writer not in self.owners:
                     return
                 if opcode == 8:
                     send_frame(writer, data, 8)
@@ -787,21 +893,16 @@ class Mock:
                     for frame in self.radio.command(data, writer):
                         send_frame(writer, frame)
                     if self.radio.restarting:
-                        self.radio.start = time.monotonic()
-                        self.radio.restarting = False
-                        for session in list(self.sessions):
-                            self.revoke(session)
+                        self.restart()
                         return
                 await writer.drain()
         finally:
-            if self.owner is writer:
-                self.owner = self.owner_sid = None
-            pushes.cancel()
-            with suppress(asyncio.CancelledError):
-                await pushes
+            self.leave(writer)
 
     async def handle(self, reader, writer):
         try:
+            if time.monotonic() < self.down_until:
+                return
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
             start, *lines = head.decode("latin1").strip().split("\r\n")
             method, path, _ = start.split()

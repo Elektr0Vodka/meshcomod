@@ -1357,16 +1357,10 @@ async function test(browser) {
       }
     };
   });
-  let attempts = 0;
-  second.on("websocket", () => attempts++);
-  await login(second);
-  await second.getByText("Another client is connected.").waitFor();
-  await second.waitForTimeout(2200);
-  assert.equal(attempts, 1);
   await button("Log out");
   await page.waitForSelector("#login");
-  // The busy page takes over by itself once the slot is free.
-  await second.getByText("Connected", {exact:true}).waitFor({timeout:20000});
+  await login(second);
+  await second.getByText("Connected", {exact:true}).waitFor();
   await second.getByText("Browser storage unavailable.").waitFor();
   await second.getByText("Signal check").first().waitFor();
   // River's route has been reset. Inferred flood repeats cannot confirm a DM.
