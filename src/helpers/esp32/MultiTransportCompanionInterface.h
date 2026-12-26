@@ -91,6 +91,7 @@ public:
   uint32_t getConnectionId(int target) const override;
   bool isWriteBusyFor(int target) const override;
   bool isClientIdConnected(const char* id) const override;
+  bool gotLastBroadcast(const char* id, bool all_ok) const override;
 
 private:
   static int _clientIdSlot(int target);   // -1 if the target does not exist
@@ -98,6 +99,8 @@ private:
   // Id the client set on its current connection, else the default id of the target.
   void _clientIdFor(int target, char* dest, size_t max_len) const;
   bool _isConnectedAs(int target, const char* id) const;
+  static const int _client_slots = 2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS;   // usb, ble, tcp0.., ws0..
+  static int _targetOfSlot(int slot);   // inverse of _clientIdSlot()
   void _onFrameFrom(int target);
 #ifdef BLE_PIN_CODE
   bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
@@ -132,5 +135,6 @@ private:
   uint32_t _ble_pin_code;
   CompanionConnectionCounter _ble_conn;   // see _trackBleConnection()
 #endif
-  CompanionClientIds<2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS, _max_client_id_len> _client_ids;  // usb, ble, tcp0.., ws0..
+  CompanionClientIds<_client_slots, _max_client_id_len> _client_ids;
+  uint32_t _got_broadcast = 0;   // bit per slot whose client took the last writeFrameToAll()
 };

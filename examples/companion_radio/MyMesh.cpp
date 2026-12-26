@@ -1235,12 +1235,12 @@ void MyMesh::commitHistoryForClient(const char* client_id, uint32_t seq) {
   }
 }
 
-void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq) {
-  // A client that is away did not get the broadcast, so it must get the message at its next sync.
+void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq, bool all_ok) {
+  // A client that is away or had no room did not get the broadcast, so it must get the message at its next sync.
   // Until its CMD_APP_START a new connection counts under its default id. A client that names itself
   // therefore gets a message broadcast in that short time twice: better than losing one.
-  companionHistoryAdvance(history_clients, history_num_clients, seq, [this](const char* id) {
-    return shouldAdvanceClientAfterV3Broadcast(id) && _serial->isClientIdConnected(id);
+  companionHistoryAdvance(history_clients, history_num_clients, seq, [this, all_ok](const char* id) {
+    return shouldAdvanceClientAfterV3Broadcast(id) && _serial->gotLastBroadcast(id, all_ok);
   });
 }
 
@@ -1878,9 +1878,9 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   uint32_t hist_seq = addToHistoryRing(out_frame, i);
 
   if (_serial->isConnected()) {
-    if (_serial->writeFrameToAll(out_frame, i) == (size_t)i && hist_seq != 0 &&
-        _serial->companionUnsolicitedPushesBroadcastToAll()) {
-      advanceHistoryClientsAfterV3Broadcast(hist_seq);
+    bool all_ok = _serial->writeFrameToAll(out_frame, i) == (size_t)i;
+    if (hist_seq != 0 && _serial->companionUnsolicitedPushesBroadcastToAll()) {
+      advanceHistoryClientsAfterV3Broadcast(hist_seq, all_ok);
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
@@ -2039,9 +2039,9 @@ void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packe
   i += tlen;
   uint32_t hist_seq = addToHistoryRing(out_frame, i);
   if (_serial->isConnected()) {
-    if (_serial->writeFrameToAll(out_frame, i) == (size_t)i && hist_seq != 0 &&
-        _serial->companionUnsolicitedPushesBroadcastToAll()) {
-      advanceHistoryClientsAfterV3Broadcast(hist_seq);
+    bool all_ok = _serial->writeFrameToAll(out_frame, i) == (size_t)i;
+    if (hist_seq != 0 && _serial->companionUnsolicitedPushesBroadcastToAll()) {
+      advanceHistoryClientsAfterV3Broadcast(hist_seq, all_ok);
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
@@ -2103,9 +2103,9 @@ void MyMesh::onChannelDataRecv(const mesh::GroupChannel &channel, mesh::Packet *
   // queued there would never reach any client.
   uint32_t hist_seq = addToHistoryRing(out_frame, i);
   if (_serial->isConnected()) {
-    if (_serial->writeFrameToAll(out_frame, i) == (size_t)i && hist_seq != 0 &&
-        _serial->companionUnsolicitedPushesBroadcastToAll()) {
-      advanceHistoryClientsAfterV3Broadcast(hist_seq);
+    bool all_ok = _serial->writeFrameToAll(out_frame, i) == (size_t)i;
+    if (hist_seq != 0 && _serial->companionUnsolicitedPushesBroadcastToAll()) {
+      advanceHistoryClientsAfterV3Broadcast(hist_seq, all_ok);
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'

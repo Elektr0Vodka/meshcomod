@@ -170,16 +170,3 @@ bool TCPCompanionServer::hasRoom(int client_index) const {
   else _clients[client_index].stall.noRoom(millis());
   return room;
 }
-
-size_t TCPCompanionServer::writeToAllClients(const uint8_t src[], size_t len) {
-  if (len == 0 || len > MAX_FRAME_SIZE) return 0;
-  int connected = 0;
-  int sent = 0;
-  for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++) {
-    if (_clients[i].in_use && _clients[i].client.connected()) {
-      connected++;
-      if (writeToClient(i, src, len) == len) sent++;
-    }
-  }
-  return (sent == connected) ? len : 0;
-}

@@ -361,20 +361,6 @@ size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t s
   return len;
 }
 
-size_t WebSocketCompanionServer::writeToAllClients(const uint8_t src[], size_t len) {
-  if (len == 0 || len > MAX_FRAME_SIZE) return 0;
-  int connected = 0;
-  int sent = 0;
-  for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++) {
-    bool ok = _clients[i].in_use && _clients[i].client.connected() && _clients[i].handshake_done;
-    if (ok) {
-      connected++;
-      if (writeToClient(i, src, len) == len) sent++;
-    }
-  }
-  return (sent == connected) ? len : 0;
-}
-
 bool WebSocketCompanionServer::isClientConnected(int client_index) const {
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS) return false;
   const WSClientState* c = &_clients[client_index];

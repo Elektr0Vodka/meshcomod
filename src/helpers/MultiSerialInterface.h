@@ -42,6 +42,7 @@ private:
 
   // Index of the interface that produced the last received frame, which is where a reply belongs.
   int _reply_idx = -1;
+  uint32_t _got_broadcast = 0;   // bit per interface that took the last writeFrameToAll()
   CompanionClientIds<MAX_INTERFACES, MULTI_SERIAL_CLIENT_ID_LEN + 1> _client_ids;
 
   bool validIdx(int i) const {
@@ -237,9 +238,13 @@ public:
     // Callers treat 0 as failure and retry, which would re-send the same frame to the transports that did succeed.
     // With nothing connected this reports success for a frame that went nowhere, matching MultiTransportCompanionInterface::writeFrameToAll().
     bool allSuccessful = true;
-    for(auto iface : _interfaces){
+    _got_broadcast = 0;
+    for(int i = 0; i < MAX_INTERFACES; i++){
+      auto& iface = _interfaces[i];
       if(iface.instance && iface.instance->isEnabled() && iface.instance->isConnected()){
-        if(iface.instance->writeFrame(src, len) != len){
+        if(iface.instance->writeFrame(src, len) == len){
+          _got_broadcast |= 1u << i;
+        } else {
           allSuccessful = false;
         }
       }
@@ -302,6 +307,17 @@ public:
       if(getConnectionId(i) != 0 && strcmp(clientIdFor(i), id) == 0) return true;
     }
     return false;
+  }
+
+  bool gotLastBroadcast(const char* id, bool) const override {
+    if(id == nullptr || id[0] == 0) return false;
+    bool got = false;
+    for(int i = 0; i < MAX_INTERFACES; i++){
+      if(getConnectionId(i) == 0 || strcmp(clientIdFor(i), id) != 0) continue;
+      if(!(_got_broadcast & (1u << i))) return false;   // the same id twice: both must have it
+      got = true;
+    }
+    return got;
   }
 
   void setCurrentClientId(const char* id) override {

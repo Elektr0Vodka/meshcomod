@@ -58,7 +58,6 @@ public:
 
   /** Never waits: returns 0 if the client has no room now. Drops the client if only a part of the frame could be sent. */
   size_t writeToClient(int client_index, const uint8_t src[], size_t len);
-  size_t writeToAllClients(const uint8_t src[], size_t len);
 
   bool isClientConnected(int client_index) const;
   // Connected and able to take a frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.

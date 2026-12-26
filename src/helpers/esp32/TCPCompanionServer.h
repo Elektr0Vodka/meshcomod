@@ -37,11 +37,6 @@ public:
   // client has no room now. Drops the client if only a part of the frame could be sent.
   size_t writeToClient(int client_index, const uint8_t src[], size_t len);
 
-  // Send frame to all connected TCP clients.
-  // Returns len when all currently connected clients were written successfully,
-  // otherwise returns 0.
-  size_t writeToAllClients(const uint8_t src[], size_t len);
-
   bool isClientConnected(int client_index) const;
   // Connected and able to take a frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.
   bool hasRoom(int client_index) const;

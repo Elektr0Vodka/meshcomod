@@ -67,6 +67,9 @@ public:
   virtual bool isWriteBusyFor(int target) const { (void)target; return isWriteBusy(); }
   /** True if a connected client has this id (the one getCurrentClientId() reports for it). */
   virtual bool isClientIdConnected(const char* id) const { (void)id; return true; }
+  /** Right after writeFrameToAll(): true if the client with this id is connected and got that frame.
+   *  `all_ok`: writeFrameToAll() reported success, all that a single transport needs to know. */
+  virtual bool gotLastBroadcast(const char* id, bool all_ok) const { return all_ok && isClientIdConnected(id); }
 
   /** If false, writeFrameToAll may only reach the reply-target client; callers must not advance all sync cursors after a push. */
   virtual bool companionUnsolicitedPushesBroadcastToAll() const { return true; }

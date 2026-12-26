@@ -56,7 +56,8 @@ struct FakeTransport : BaseSerialInterface {
   bool isEnabled() const override { return enabled; }
   bool isConnected() const override { return conn != 0; }
   bool isWriteBusy() const override { return busy; }
-  size_t writeFrame(const uint8_t[], size_t len) override { return len; }
+  bool full = false;
+  size_t writeFrame(const uint8_t[], size_t len) override { return full ? 0 : len; }
   size_t checkRecvFrame(uint8_t dest[]) override {
     if (frames == 0) return 0;
     frames--;
@@ -86,6 +87,41 @@ struct MultiSerialTest : ::testing::Test {
   }
 };
 
+TEST_F(MultiSerialTest, FullClientDoesNotHideThatTheOtherGotTheBroadcast) {
+  const uint8_t frame[] = {1};
+  usb.conn = eth.conn = 1;
+  eth.full = true;
+  EXPECT_EQ(0u, multi.writeFrameToAll(frame, 1));
+  EXPECT_TRUE(multi.gotLastBroadcast("usb", false));
+  EXPECT_FALSE(multi.gotLastBroadcast("eth", false));
+  eth.full = false;
+  EXPECT_EQ(1u, multi.writeFrameToAll(frame, 1));
+  EXPECT_TRUE(multi.gotLastBroadcast("usb", true));
+  EXPECT_TRUE(multi.gotLastBroadcast("eth", true));
+}
+TEST_F(MultiSerialTest, AbsentClientDidNotGetTheBroadcast) {
+  const uint8_t frame[] = {1};
+  usb.conn = 1;
+  EXPECT_EQ(1u, multi.writeFrameToAll(frame, 1));
+  EXPECT_FALSE(multi.gotLastBroadcast("eth", true));
+  EXPECT_FALSE(multi.gotLastBroadcast("phone", true));
+  eth.conn = 1;   // connected after the broadcast
+  EXPECT_FALSE(multi.gotLastBroadcast("eth", true));
+}
+TEST_F(MultiSerialTest, SameIdTwiceNeedsBothToGetIt) {
+  const uint8_t frame[] = {1};
+  usb.conn = eth.conn = 1;
+  receiveFrom(usb); multi.setCurrentClientId("phone");
+  receiveFrom(eth); multi.setCurrentClientId("phone");
+  eth.full = true;
+  multi.writeFrameToAll(frame, 1);
+  EXPECT_FALSE(multi.gotLastBroadcast("phone", false));
+}
+TEST(BaseSerialInterface, SingleTransportGoesByTheResult) {
+  FakeTransport t;
+  EXPECT_TRUE(t.gotLastBroadcast("", true));
+  EXPECT_FALSE(t.gotLastBroadcast("", false));
+}
 TEST_F(MultiSerialTest, NewClientDoesNotInheritTheClientId) {
   eth.conn = 1;
   receiveFrom(eth);

@@ -342,16 +342,19 @@ size_t MultiTransportCompanionInterface::writeFrameToAll(const uint8_t src[], si
   if (!_broadcast)
     return writeFrame(src, len);
   bool all_ok = true;
-  if (_usb.isConnected() && _usb.writeFrame(src, len) != len)
-    all_ok = false;
+  _got_broadcast = 0;
+  auto note = [&](int target, bool ok) {
+    if (ok) _got_broadcast |= 1u << _clientIdSlot(target);
+    else all_ok = false;
+  };
+  if (_usb.isConnected()) note(REPLY_TARGET_USB, _usb.writeFrame(src, len) == len);
 #ifdef BLE_PIN_CODE
-  if (_ble_begun && _ble_enabled && _ble.isConnected() && _ble.writeFrame(src, len) != len)
-    all_ok = false;
+  if (_bleConnected()) note(REPLY_TARGET_BLE, _ble.writeFrame(src, len) == len);
 #endif
-  if (_tcp_started && _tcp.connectedCount() > 0 && _tcp.writeToAllClients(src, len) != len)
-    all_ok = false;
-  if (_ws_started && _ws.connectedCount() > 0 && _ws.writeToAllClients(src, len) != len)
-    all_ok = false;
+  for (int i = 0; _tcp_started && i < TCP_COMPANION_MAX_CLIENTS; i++)
+    if (_tcp.isClientConnected(i)) note(i, _tcp.writeToClient(i, src, len) == len);
+  for (int i = 0; _ws_started && i < WS_COMPANION_MAX_CLIENTS; i++)
+    if (_ws.isClientConnected(i)) note(REPLY_TARGET_WS_0 + i, _ws.writeToClient(i, src, len) == len);
   return all_ok ? len : 0;
 }
 
@@ -397,6 +400,13 @@ int MultiTransportCompanionInterface::_clientIdSlot(int target) {
   return -1;
 }
 
+int MultiTransportCompanionInterface::_targetOfSlot(int slot) {
+  if (slot == 0) return REPLY_TARGET_USB;
+  if (slot == 1) return REPLY_TARGET_BLE;
+  slot -= 2;
+  return slot < TCP_COMPANION_MAX_CLIENTS ? slot : REPLY_TARGET_WS_0 + (slot - TCP_COMPANION_MAX_CLIENTS);
+}
+
 void MultiTransportCompanionInterface::defaultClientId(int target, char* dest, size_t max_len) {
   if (target == REPLY_TARGET_USB) snprintf(dest, max_len, "usb");
   else if (target == REPLY_TARGET_BLE) snprintf(dest, max_len, "ble");
@@ -437,10 +447,19 @@ bool MultiTransportCompanionInterface::_isConnectedAs(int target, const char* id
 
 bool MultiTransportCompanionInterface::isClientIdConnected(const char* id) const {
   if (!id || id[0] == '\0') return false;
-  if (_isConnectedAs(REPLY_TARGET_USB, id) || _isConnectedAs(REPLY_TARGET_BLE, id)) return true;
-  for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++)
-    if (_isConnectedAs(i, id)) return true;
-  for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++)
-    if (_isConnectedAs(REPLY_TARGET_WS_0 + i, id)) return true;
+  for (int slot = 0; slot < _client_slots; slot++)
+    if (_isConnectedAs(_targetOfSlot(slot), id)) return true;
   return false;
+}
+
+bool MultiTransportCompanionInterface::gotLastBroadcast(const char* id, bool all_ok) const {
+  (void)all_ok;   // known per client here
+  if (!id || id[0] == '\0') return false;
+  bool got = false;
+  for (int slot = 0; slot < _client_slots; slot++) {
+    if (!_isConnectedAs(_targetOfSlot(slot), id)) continue;
+    if (!(_got_broadcast & (1u << slot))) return false;   // the same id twice: both must have it
+    got = true;
+  }
+  return got;
 }
