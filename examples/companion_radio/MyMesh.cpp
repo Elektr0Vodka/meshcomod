@@ -4789,7 +4789,9 @@ void MyMesh::checkSerialInterface() {
     size_t len = _serial->checkRecvFrame(cmd_frame);
     if (len == 0) break;
     handled_cmd = true;
+    const bool sync_since = cmd_frame[0] == CMD_SYNC_SINCE;
     handleCmdFrame(len);
+    if (sync_since) break;   // it can wait up to 1 second, only once per pass
   }
   if (handled_cmd) return;
 
