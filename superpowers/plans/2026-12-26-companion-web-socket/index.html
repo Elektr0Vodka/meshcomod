@@ -1,0 +1,2372 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for the Elektr0Vodka fork of meshcomod, the multi-transport MeshCore companion firmware">
+      
+      
+      
+        <link rel="canonical" href="https://elektr0vodka.github.io/meshcomod/superpowers/plans/2026-12-26-companion-web-socket/">
+      
+      
+        <link rel="prev" href="../2026-12-25-companion-session-isolation/">
+      
+      
+        <link rel="next" href="../../specs/2026-09-09-companion-cad-toggle-design/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Companion Web Socket (PR 2 of 5) Implementation Plan - meshcomod Docs (Elektr0Vodka fork)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../_stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#companion-web-socket-pr-2-of-5-implementation-plan" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="meshcomod Docs (Elektr0Vodka fork)" class="md-header__button md-logo" aria-label="meshcomod Docs (Elektr0Vodka fork)" data-md-component="logo">
+      
+  <img src="../../../_assets/meshcore.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            meshcomod Docs (Elektr0Vodka fork)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Companion Web Socket (PR 2 of 5) Implementation Plan
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark theme"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark theme" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light theme"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light theme" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Elektr0Vodka/meshcomod/" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elektr0Vodka/meshcomod
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="meshcomod Docs (Elektr0Vodka fork)" class="md-nav__button md-logo" aria-label="meshcomod Docs (Elektr0Vodka fork)" data-md-component="logo">
+      
+  <img src="../../../_assets/meshcore.svg" alt="logo">
+
+    </a>
+    meshcomod Docs (Elektr0Vodka fork)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Elektr0Vodka/meshcomod/" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elektr0Vodka/meshcomod
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../CI_RELEASES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI releases (GitHub Actions + GitHub Releases)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../COMPANION_OTA_MEMORY_ROOT_CAUSE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion OTA HTTPS Memory Root Cause
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../DEVICE_WEBSOCKET_WIFI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Device WebSocket over Wi‑Fi (plain WS)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../HARDWARE_TOUCH_PARITY_CHECKLIST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heltec V4 touch UI — hardware parity acceptance checklist
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../LOCAL_BUILD_M7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Elecrow ThinkNode M7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../RELEASE_PROCEDURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release procedure (companion firmware)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../REPEATER_MESHCOMOD_CLIENT_INTEGRATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Meshcomod / custom client ↔ Wi‑Fi repeater (TCP &amp; WebSocket)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../REPEATER_RELEASE_PROCEDURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TCP repeater release procedure (prebuilt / flasher)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../REPEATER_TCP_COMPANION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repeater TCP companion protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../V3_BOOT_DEBUG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heltec V3 boot-loop debug build
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../WEBCLIENT_TOUCH_PARITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web client ↔ Heltec V4 touch UI — functionality parity matrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli_commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_cad_toggle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CAD toggle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_manifest_ota/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion manifest OTA (ota check / ota update)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_mqtt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion MQTT observer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_receive_filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion receive filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_snmp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion SNMP agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../dmc_observer_vendor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendored Dutch-MeshCore observer code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local Documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frequently Asked Questions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../kiss_modem_protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MeshCore KISS Modem Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../mbedtls-tls-footprint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shrinking the per-connection TLS footprint on non-PSRAM observers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../nrf52_power_management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    nRF52 Power Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../number_allocations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Number Allocations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../packet_format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packet Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Payload Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../qr_codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    QR Codes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../radio_presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Radio Presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../stats_binary_frames/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stats Binary Frame Structures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../terminal_chat_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terminal Chat CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../touch-txt-trace-repro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Touch TXT send forensics — repro and decision tree
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_35" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_35" id="__nav_35_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Superpowers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_35_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_35">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Superpowers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dmc-observer-investigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Investigation: adding the DMC observer companion to meshcomod
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_35_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_35_2" id="__nav_35_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_35_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_35_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Plans
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../2026-11-23-companion-mqtt-observer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion MQTT Observer Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../2026-12-25-companion-session-isolation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Session Isolation (PR 1 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Web Socket (PR 2 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Web Socket (PR 2 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review Focus
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File Structure
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File Structure">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-1-login-state-and-request-checks-port" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 1: Login state and request checks (port)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-2-handshake-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 2: Handshake rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-3-frames-send-queue-and-places" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 3: Frames, send queue and places
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-4-browser-places-in-the-server-and-the-v4-env" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 4: Browser places in the server, and the V4 env
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-5-browsers-in-the-protocol-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 5: Browsers in the protocol code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-6-changelog-builds-and-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 6: Changelog, builds and size
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#to-check-on-hardware" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To check on hardware
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_35_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_35_3" id="__nav_35_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_35_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_35_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/2026-09-09-companion-cad-toggle-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CAD runtime toggle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/2026-12-25-companion-web-client-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in web client for the companion: design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review Focus
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File Structure
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File Structure">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-1-login-state-and-request-checks-port" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 1: Login state and request checks (port)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-2-handshake-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 2: Handshake rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-3-frames-send-queue-and-places" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 3: Frames, send queue and places
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-4-browser-places-in-the-server-and-the-v4-env" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 4: Browser places in the server, and the V4 env
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-5-browsers-in-the-protocol-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 5: Browsers in the protocol code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-6-changelog-builds-and-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 6: Changelog, builds and size
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#to-check-on-hardware" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To check on hardware
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/Elektr0Vodka/meshcomod/edit/main/docs/superpowers/plans/2026-12-26-companion-web-socket.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="companion-web-socket-pr-2-of-5-implementation-plan">Companion Web Socket (PR 2 of 5) Implementation Plan</h1>
+<blockquote>
+<p><strong>For agentic workers:</strong> REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (<code>- [ ]</code>) syntax for tracking.</p>
+</blockquote>
+<p><strong>Goal:</strong> The WebSocket server on 8765 can also serve browser sessions: with a one time ticket, places of their own, and sending that never holds up the radio.</p>
+<p><strong>Architecture:</strong> All rules (what a request may do, which place it gets, how frames are checked, what is queued or dropped) live in small headers without Arduino code and run in the native tests. <code>WebSocketCompanionServer</code> only connects them to sockets. Login state sits behind a small interface, so the server knows nothing about HTTP. The page and the login routes come in PR 3 and 4: until then no ticket can be issued, so every browser handshake ends in 401.</p>
+<p><strong>Tech Stack:</strong> C++17, Arduino ESP32 core 2.0.17, PlatformIO, googletest (<code>env:native</code>).</p>
+<p><strong>Spec:</strong> <code>docs/superpowers/specs/2026-12-25-companion-web-client-design.md</code>, sections 2.2, 4.1 to 4.3, 5.1, 7 and 9.</p>
+<p><strong>Source:</strong> agessaman/MeshCore <code>observer-firmware-dev</code> at <code>28a57bb2</code>, copy in <code>G:/mcw/agess</code>. Read only: never push or open anything there.</p>
+<h2 id="global-constraints">Global Constraints</h2>
+<ul>
+<li>One flag: <code>WITH_COMPANION_WEB=1</code>, set only in new envs. Without it nothing changes: no new setting, command, table size or behavior.</li>
+<li>Existing clients keep working without a ticket by default (<code>ws.auth open</code>), also in web builds.</li>
+<li>Pure headers include only standard C++ headers. No <code>Arduino.h</code>, no heap allocation.</li>
+<li><code>heltec_v4_companion_radio_usb_tcp</code> may differ from <code>main</code> by at most 64 bytes of static RAM and 512 bytes of flash. <code>FIRMWARE_VER_CODE</code> stays 27.</li>
+<li>Ported files name agessaman, the repository and the commit in their header. <code>license.txt</code> is not touched.</li>
+<li>Branch <code>Feat/companion-web-socket</code>. Conventional commits, imperative, subject under 72 characters. No em or en dashes. No co-author trailers or generated footers. PRs only to Elektr0Vodka/meshcomod.</li>
+<li>Never two <code>pio</code> commands in the same project folder at once. Work only on <code>G:</code>. Set <code>PYTHONUTF8=1</code>.</li>
+<li>Only the companion. No repeater, room server or sensor work.</li>
+<li>Do not claim hardware results.</li>
+</ul>
+<h2 id="review-focus">Review Focus</h2>
+<ul>
+<li>A message arrives while the page is connected but has not synced: the page gets it at its next sync, because a browser never counts as having received the live copy. (Task 5)</li>
+<li>A laptop goes to sleep with the page open: the radio keeps serving the other clients without a pause, and the place is free again after about 40 s. (Task 4)</li>
+<li>The page opens while both other WebSocket places are in use: nobody is disconnected. (Task 4)</li>
+<li>The connection drops while a message is waiting to be sent to the page: the page gets that message after it reconnects. (Task 5)</li>
+<li>The page loads 350 contacts over slow Wi-Fi: the list pauses and goes on, the session is not closed for a full queue. (Task 5)</li>
+<li>An old client sends a subprotocol header we do not know: it is accepted as today, not refused. (Task 2)</li>
+</ul>
+<h2 id="agents">Agents</h2>
+<table>
+<thead>
+<tr>
+<th>Work</th>
+<th>Model</th>
+<th>Effort</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Task 1, build</td>
+<td>Sonnet</td>
+<td>medium</td>
+<td>Port with a small, tested change</td>
+</tr>
+<tr>
+<td>Task 2 and 3, build</td>
+<td>Sonnet</td>
+<td>high</td>
+<td>Pure logic, but exact rules</td>
+</tr>
+<tr>
+<td>Task 4, build</td>
+<td>Opus</td>
+<td>high</td>
+<td>Sockets, timing, two parsers in one server</td>
+</tr>
+<tr>
+<td>Task 5, build</td>
+<td>Opus</td>
+<td>medium</td>
+<td>Reply paths in <code>MyMesh</code></td>
+</tr>
+<tr>
+<td>Task 6, builds and changelog</td>
+<td>Sonnet</td>
+<td>low</td>
+<td>Fixed steps</td>
+</tr>
+<tr>
+<td>Review of tasks 1 to 3</td>
+<td>Opus</td>
+<td>medium</td>
+<td>Login and input from the network</td>
+</tr>
+<tr>
+<td>Review of tasks 4 and 5</td>
+<td>Opus</td>
+<td>high</td>
+<td>A mistake costs other clients messages</td>
+</tr>
+<tr>
+<td>Final review of the branch</td>
+<td>Opus</td>
+<td>high</td>
+<td>Looks across all tasks</td>
+</tr>
+</tbody>
+</table>
+<h2 id="file-structure">File Structure</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Create <code>examples/companion_radio/CompanionWebAuth.h</code></td>
+<td>Port. Sessions, tickets, lockout, sockets per session</td>
+</tr>
+<tr>
+<td>Create <code>examples/companion_radio/CompanionWebRequest.h</code></td>
+<td>Port. Host and Origin checks</td>
+</tr>
+<tr>
+<td>Create <code>src/helpers/esp32/WebSocketHandshake.h</code></td>
+<td>Parses an HTTP request, decides what it may do</td>
+</tr>
+<tr>
+<td>Create <code>src/helpers/esp32/WebSocketFrames.h</code></td>
+<td>Checks and joins the frames of a browser</td>
+</tr>
+<tr>
+<td>Create <code>src/helpers/esp32/WebSocketSendQueue.h</code></td>
+<td>What waits, what is dropped, when to close</td>
+</tr>
+<tr>
+<td>Create <code>src/helpers/esp32/WebSocketSlots.h</code></td>
+<td>Which place a connection gets</td>
+</tr>
+<tr>
+<td>Create <code>src/helpers/esp32/WebSocketBrowserGate.h</code></td>
+<td>Interface between the server and the login</td>
+</tr>
+<tr>
+<td>Modify <code>src/helpers/esp32/WebSocketCompanionServer.{h,cpp}</code></td>
+<td>Uses them</td>
+</tr>
+<tr>
+<td>Modify <code>src/helpers/esp32/MultiTransportCompanionInterface.{h,cpp}</code></td>
+<td>Browser places, pacing, OTA</td>
+</tr>
+<tr>
+<td>Modify <code>src/helpers/BaseSerialInterface.h</code></td>
+<td>Two virtual methods with safe defaults</td>
+</tr>
+<tr>
+<td>Modify <code>examples/companion_radio/MyMesh.{h,cpp}</code></td>
+<td>Mesh object in PSRAM, live copies, table sizes, private key, <code>ws.auth</code></td>
+</tr>
+<tr>
+<td>Modify <code>variants/heltec_v4/platformio.ini</code>, <code>companion_boards.ini</code></td>
+<td>New env, compiled by CI, not released</td>
+</tr>
+</tbody>
+</table>
+<p>The branch starts from <code>main</code>. Tasks 1 to 3 only add files and can run before PR 1 is merged. Merge <code>main</code> with PR 1 before task 4.</p>
+<hr />
+<h3 id="task-1-login-state-and-request-checks-port">Task 1: Login state and request checks (port)</h3>
+<p><strong>Files:</strong>
+- Create: <code>examples/companion_radio/CompanionWebAuth.h</code>, <code>examples/companion_radio/CompanionWebRequest.h</code>
+- Test: <code>test/test_companion_web_auth/test_main.cpp</code> (from his file, without the Wi-Fi setup and password cases)</p>
+<p><strong>Interfaces, produced:</strong></p>
+<pre><code class="language-cpp">class CompanionWebAuth {   // as his, except the socket part
+public:
+  static constexpr int MaxSockets = 2;
+  bool bindSocket(const Token&amp; owner, uint32_t conn);    // false if owner is no session or all places are taken
+  void refreshSocket(uint32_t now, uint32_t conn);       // activity: keeps the owner's session alive
+  bool socketRevoked(uint32_t conn) const;               // true if conn is bound and its session is gone
+  void releaseSocket(uint32_t conn);
+};
+namespace CompanionWebRequest {
+  // As his, without mDNS and Ethernet. Returns 0, 401, 403 or 421.
+  int check(const char* host, const char* ip, const char* hostname, unsigned port, unsigned httpPort,
+            bool post, bool upgrade, const char* origin, const char* protocol);
+}
+</code></pre>
+<p><code>conn</code> is <code>connectionId()</code> of our server: never 0 and never reused, so it takes the place of his generation.</p>
+<ul>
+<li>[ ] <strong>Step 1: Bring over his test cases that apply, and add these</strong></li>
+</ul>
+<pre><code class="language-cpp">TEST(WebAuthSockets, LogoutClosesEverySocketOfThatSessionOnly) {
+  // Two logins, a and b. bindSocket(a, 11), bindSocket(b, 12), then logout(a).
+  EXPECT_TRUE(auth.socketRevoked(11));
+  EXPECT_FALSE(auth.socketRevoked(12));
+}
+TEST(WebAuthSockets, ResetRevokesAllAndReleaseFreesThePlace) {
+  // One login a. bindSocket(a, 11) and bindSocket(a, 12), so both places are taken.
+  EXPECT_FALSE(auth.bindSocket(a, 13));
+  auth.releaseSocket(11);
+  EXPECT_TRUE(auth.bindSocket(a, 13));
+  auth.reset();
+  EXPECT_TRUE(auth.socketRevoked(12));
+  EXPECT_TRUE(auth.socketRevoked(13));
+}
+TEST(WebAuthSockets, OpenSocketKeepsItsSessionForMoreThanADay) {
+  // refresh every hour for 25 h: session still Ok; stop refreshing for 24 h: Denied
+}
+TEST(WebAuthTickets, TicketWorksOnceAndNotAfter30Seconds) {
+  EXPECT_TRUE(auth.consume(now, ticket, owner));
+  EXPECT_FALSE(auth.consume(now, ticket, owner));
+  // new ticket, now + 30000
+  EXPECT_FALSE(auth.consume(now + 30000, ticket2, owner));
+}
+TEST(WebRequest, HostAndOrigin) {
+  using CompanionWebRequest::check;
+  const char* P = &quot;meshcore-companion-v1&quot;;
+  EXPECT_EQ(0,   check(&quot;192.168.1.5:8765&quot;, &quot;192.168.1.5&quot;, &quot;radio&quot;, 8765, 80, false, true, &quot;http://192.168.1.5&quot;, P));
+  EXPECT_EQ(0,   check(&quot;RADIO:8765&quot;, &quot;192.168.1.5&quot;, &quot;radio&quot;, 8765, 80, false, true, &quot;http://radio&quot;, P));
+  EXPECT_EQ(421, check(&quot;evil.example:8765&quot;, &quot;192.168.1.5&quot;, &quot;radio&quot;, 8765, 80, false, true, &quot;http://evil.example&quot;, P));
+  EXPECT_EQ(401, check(&quot;192.168.1.5:8765&quot;, &quot;192.168.1.5&quot;, &quot;radio&quot;, 8765, 80, false, true, &quot;http://evil.example&quot;, P));
+  EXPECT_EQ(401, check(&quot;192.168.1.5:8765&quot;, &quot;192.168.1.5&quot;, &quot;radio&quot;, 8765, 80, false, true, &quot;null&quot;, P));
+  EXPECT_EQ(403, check(&quot;192.168.1.5&quot;, &quot;192.168.1.5&quot;, &quot;radio&quot;, 80, 80, true, false, nullptr, nullptr));
+}
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 2: Run</strong> <code>pio test -e native -f test_companion_web_auth</code>. Expected: does not compile, the headers are missing.</li>
+<li>[ ] <strong>Step 3: Port both headers.</strong> Replace <code>_owner</code>, <code>_generation</code> and <code>_bound</code> by an array of <code>MaxSockets</code> entries <code>{ uint32_t conn; Token owner; }</code>, <code>conn</code> 0 meaning free. Everything else stays as he wrote it.</li>
+<li>[ ] <strong>Step 4: Run the test again.</strong> Expected: PASS.</li>
+<li>[ ] <strong>Step 5: Commit</strong> <code>feat(companion): port the web login state from agessaman</code></li>
+</ul>
+<hr />
+<h3 id="task-2-handshake-rules">Task 2: Handshake rules</h3>
+<p><strong>Files:</strong>
+- Create: <code>src/helpers/esp32/WebSocketHandshake.h</code>
+- Test: <code>test/test_websocket_handshake/test_main.cpp</code></p>
+<p><strong>Interfaces, produced:</strong></p>
+<pre><code class="language-cpp">struct WsRequest {
+  bool complete;            // the empty line was found
+  bool valid;               // GET, HTTP/1.1, no header repeated that must be unique
+  bool upgrade;             // has a Sec-WebSocket-Key
+  bool offers_browser;      // some Sec-WebSocket-Protocol value contains meshcore-companion-v1
+  bool exact_protocol;      // exactly one such header with exactly that value
+  char key[129], version[4], host[64], origin[80], ticket[33];
+};
+void wsParseRequest(const char* text, size_t len, WsRequest&amp; out);
+
+enum class WsVerdict : uint8_t { InfoPage, Legacy, Browser, Unauthorized };
+// `gate_ok` is called at most once, and only when everything else is right.
+template &lt;class Gate&gt; WsVerdict wsDecide(const WsRequest&amp; r, bool require_ticket, bool web_build, Gate gate_ok);
+</code></pre>
+<p>A value that does not fit its field counts as missing, so a cut value can never pass a check. <code>ticket</code> is only filled for the path <code>/companion?t=&lt;32 hex digits&gt;</code>.</p>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing tests</strong>, one per row, with the request texts of a current Chrome, Firefox and Home Assistant client:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th><code>require_ticket</code> false</th>
+<th>true</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Plain GET</td>
+<td>InfoPage</td>
+<td>InfoPage</td>
+</tr>
+<tr>
+<td>Upgrade, no protocol header</td>
+<td>Legacy</td>
+<td>Unauthorized</td>
+</tr>
+<tr>
+<td>Upgrade, unknown protocol <code>chat</code></td>
+<td>Legacy</td>
+<td>Unauthorized</td>
+</tr>
+<tr>
+<td>Upgrade, <code>meshcore-companion-v1</code>, all right, gate yes</td>
+<td>Browser</td>
+<td>Browser</td>
+</tr>
+<tr>
+<td>Same, gate no</td>
+<td>Unauthorized</td>
+<td>Unauthorized</td>
+</tr>
+<tr>
+<td>Same, no Origin, no Host, version 8, no ticket, wrong path, ticket of 31 characters</td>
+<td>Unauthorized, gate not called</td>
+<td>Unauthorized, gate not called</td>
+</tr>
+<tr>
+<td><code>meshcore-companion-v1, chat</code>, or the header twice</td>
+<td>Unauthorized, gate not called</td>
+<td>Unauthorized, gate not called</td>
+</tr>
+<tr>
+<td><code>web_build</code> false, any upgrade</td>
+<td>Legacy</td>
+<td>Legacy</td>
+</tr>
+</tbody>
+</table>
+<p>Also: header names in any case, spaces and tabs after the colon, two Host headers (<code>valid</code> false, Unauthorized for a browser), a request cut at every length (never <code>complete</code>, no read past <code>len</code>), and a 1535 byte request.</p>
+<ul>
+<li>[ ] <strong>Step 2: Run</strong> <code>pio test -e native -f test_websocket_handshake</code>. Expected: does not compile.</li>
+<li>[ ] <strong>Step 3: Implement.</strong> A request that is not <code>valid</code> but does not offer the browser protocol keeps today's outcome: Legacy if it has a key, else InfoPage.</li>
+<li>[ ] <strong>Step 4: Run again.</strong> Expected: PASS.</li>
+<li>[ ] <strong>Step 5: Commit</strong> <code>feat(companion): decide what a WebSocket request may do</code></li>
+</ul>
+<hr />
+<h3 id="task-3-frames-send-queue-and-places">Task 3: Frames, send queue and places</h3>
+<p><strong>Files:</strong>
+- Create: <code>src/helpers/esp32/WebSocketFrames.h</code>, <code>WebSocketSendQueue.h</code>, <code>WebSocketSlots.h</code>
+- Test: <code>test/test_websocket_browser/test_main.cpp</code></p>
+<p><strong>Interfaces, produced:</strong></p>
+<pre><code class="language-cpp">enum class WsEvent : uint8_t { None, Frame, Ping, Closed, Fail };
+template &lt;int MAX_FRAME&gt; class WsBrowserReader {
+public:
+  void reset();
+  WsEvent feed(uint8_t b);            // one byte from the socket
+  const uint8_t* data() const;        // Frame: the joined frame. Ping: the data to send back
+  size_t len() const;
+  uint16_t closeCode() const;         // Fail: 1002, 1003 or 1009. Closed: the code to answer with
+};
+
+enum class WsPush : uint8_t { Queued, Dropped, Overflow };
+template &lt;int FRAMES, int MAX_FRAME&gt; class WsSendQueue {
+public:
+  void reset();
+  WsPush push(const uint8_t* frame, size_t len);
+  WsPush pushControl(uint8_t opcode, const uint8_t* data, size_t len);   // pong and close, own place
+  bool nearlyFull() const;                          // more than half in use: contact lists wait
+  // Hands bytes to send(const uint8_t*, size_t) -&gt; int (sent, 0 = no room, -1 = broken).
+  // Keeps the position after a short write. Returns false if broken.
+  template &lt;class Send&gt; bool flush(Send send);
+};
+
+struct WsSlotView { bool in_use; uint32_t accept_ms; };
+int wsLegacySlot(const WsSlotView* s, int n, uint32_t now);   // a free one, else the oldest
+int wsBrowserSlot(const WsSlotView* s, int n);                // a free one, else -1 (close with 4001)
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing tests</strong></li>
+</ul>
+<p>Reader:
+- A masked binary frame of 1, 125, 126 and 176 bytes gives <code>Frame</code> with the same bytes. 177 bytes gives <code>Fail</code> 1009 at the length, before the data.
+- Three parts (binary, continuation, continuation with FIN) give one <code>Frame</code>. A ping between the parts gives <code>Ping</code> and does not disturb the joined frame.
+- <code>Fail</code> 1002: no mask, a reserved bit, an unknown opcode, a continuation without a start, a new binary frame inside a split one, a control frame that is split or longer than 125.
+- <code>Fail</code> 1003: a text frame, and an empty binary message. <code>Fail</code> 1009: 64 bit length, and parts that are too long together.
+- A close frame with code 1000 gives <code>Closed</code> with 1000. An empty one gives 1000. One data byte, or code 1005, gives <code>Fail</code> 1002.
+- All of this again with the input cut at every byte.</p>
+<p>Queue:
+- Eight frames are <code>Queued</code>, the ninth is <code>Overflow</code>. Order and headers (<code>0x82</code>, length, no mask) are right for 125 and 126 bytes.
+- <code>PUSH_CODE_LOG_RX_DATA</code> (0x88) is <code>Dropped</code> when four or more frames wait, and <code>Queued</code> below that.
+- <code>nearlyFull()</code> is false at four and true at five.
+- <code>flush</code> with a sender that takes 1, 3 or 200 bytes at a time gives the same stream. After 0 it goes on where it stopped. A pong goes between frames, never inside one.</p>
+<p>Places: a free place first; the oldest legacy place with <code>millis()</code> rollover; -1 when both browser places are taken.</p>
+<ul>
+<li>[ ] <strong>Step 2: Run</strong> <code>pio test -e native -f test_websocket_browser</code>. Expected: does not compile.</li>
+<li>[ ] <strong>Step 3: Implement the three headers.</strong> Fixed buffers only: one frame in the reader plus 125 bytes for control data, eight frames plus one control frame in the queue.</li>
+<li>[ ] <strong>Step 4: Run again.</strong> Expected: PASS.</li>
+<li>[ ] <strong>Step 5: Commit</strong> <code>feat(companion): add frames, send queue and places for browsers</code></li>
+</ul>
+<hr />
+<h3 id="task-4-browser-places-in-the-server-and-the-v4-env">Task 4: Browser places in the server, and the V4 env</h3>
+<p><strong>Files:</strong>
+- Create: <code>src/helpers/esp32/WebSocketBrowserGate.h</code>
+- Modify: <code>src/helpers/esp32/WebSocketCompanionServer.{h,cpp}</code>, <code>src/helpers/esp32/MultiTransportCompanionInterface.{h,cpp}</code>, <code>variants/heltec_v4/platformio.ini</code>, <code>companion_boards.ini</code>, <code>examples/companion_radio/MyMesh.h</code>
+- Test: <code>test/test_companion_client_ids/test_main.cpp</code> (default ids of the new places)</p>
+<p><strong>Interfaces, produced:</strong></p>
+<pre><code class="language-cpp">class WebSocketBrowserGate {          // implemented in examples/companion_radio, called from the main loop
+public:
+  virtual ~WebSocketBrowserGate() {}
+  virtual bool admit(const WsRequest&amp; r, uint32_t conn) = 0;   // Host, Origin, then the ticket; binds conn
+  virtual bool revoked(uint32_t conn) = 0;                     // also counts as activity
+  virtual void closed(uint32_t conn) = 0;
+};
+// WebSocketCompanionServer, web builds only
+void setBrowserGate(WebSocketBrowserGate* gate);   // null: every browser gets 401
+void setRequireTicket(bool on);                    // on: also closes connected legacy clients
+bool isBrowser(int client_index) const;
+void setDirectWrites(bool on);                     // during an HTTPS update the queue is not emptied by the loop
+</code></pre>
+<p><strong>Rules:</strong>
+- Indexes 0 and 1 stay the places for other WebSocket clients. Browsers get <code>WS_COMPANION_MAX_CLIENTS</code> and up, <code>WS_BROWSER_MAX_CLIENTS</code> of them (default 2). Reply targets stay <code>REPLY_TARGET_WS_0 + index</code>, and the default ids for the new places are <code>web0</code> and <code>web1</code>.
+- A new connection first waits in one of two handshake places, which hold the only request buffers. That is why the places themselves need none in web builds, and why opening a page pushes nobody out. When both are busy, new connections wait in the listen queue. The 5 s limit stays.
+- <code>Browser</code>: 101 with <code>Sec-WebSocket-Protocol: meshcore-companion-v1</code>. If no place is free, answer 101 and close with 4001 <code>busy</code>, because a browser cannot read the reason from a refused handshake.
+- A browser socket is never written directly from a caller: <code>writeToClient</code> puts the frame in its queue and returns <code>len</code>. The poll loop empties the queues without waiting, using the helper from PR 1 (<code>SocketSendNow.h</code>). <code>Overflow</code> closes with 1013 <code>queue full</code>.
+- <code>setDirectWrites(true)</code> from <code>prepareForHttpOta</code>, <code>false</code> from <code>restoreAfterHttpOta</code>. In between, a write tries to empty the queue at once, for 120 ms at most.
+- <code>writeToAllClients</code> counts only legacy clients in its result.
+- Keepalive for browsers: idle 10 s, interval 10 s, 3 probes. After every accepted browser, <code>TCP_NODELAY</code>.
+- A revoked session closes its socket with 1008. The gate is asked once a second per browser, not on every pass.
+- Without <code>WITH_COMPANION_WEB</code> the code compiles to today's server.</p>
+<p><strong>Env:</strong></p>
+<pre><code class="language-ini">; The usb_tcp companion plus the built-in web client (docs/companion_web.md from PR 5).
+[env:heltec_v4_companion_radio_usb_tcp_web]
+extends = env:heltec_v4_companion_radio_usb_tcp
+build_flags =
+  ${env:heltec_v4_companion_radio_usb_tcp.build_flags}
+  -D WITH_COMPANION_WEB=1
+</code></pre>
+<p><code>COMPANION_MESH_IN_PSRAM</code> is set at the end of <code>MyMesh.h</code> for MQTT builds on boards with PSRAM. Extend that condition to <code>WITH_COMPANION_WEB</code>, and check that nothing else in the code takes the macro as a sign of an MQTT build. Add the env to <code>pr_check_extra</code>, not to the board section, so that it is not released.</p>
+<p><strong>From the reviews of tasks 2 and 3, first:</strong>
+- <code>WebSocketHandshake.h</code>: the key ends at the first NUL or CR, as in today's server. A protocol header with blanks before the colon makes <code>valid</code> false and sets <code>offers_browser</code>; <code>Key :</code> stays no key. The comment on <code>valid</code> also names folded lines. Tests for each.
+- <code>WebSocketSendQueue.h</code>: add <code>bool empty() const</code>. A closing browser keeps its socket until the queue is empty, for at most 2 s, so that 1008, 1013 and 4001 arrive.
+- <code>WebSocketFrames.h</code>: a control frame with a 64 bit length stays 1002. Say so in a comment.
+- Ask <code>wsDecide</code> only when <code>r.complete</code> is true. Read <code>millis()</code> at the moment a place is chosen.
+- Close the socket when <code>bindSocket</code> fails, and call <code>releaseSocket</code> on every close.</p>
+<ul>
+<li>[ ] <strong>Step 1: Add failing tests</strong> for the default ids <code>web0</code> and <code>web1</code>, and that ids of legacy places do not change.</li>
+<li>[ ] <strong>Step 2: Implement.</strong> Keep the legacy parser as it is, in its own branch.</li>
+<li>[ ] <strong>Step 3: Run</strong> the native tests of tasks 2 to 4. Expected: PASS.</li>
+<li>[ ] <strong>Step 4: Build</strong> <code>heltec_v4_companion_radio_usb_tcp_web</code>, then <code>heltec_v4_companion_radio_usb_tcp</code>. Note both sizes. Run <code>python scripts/companion_boards.py check</code>. Expected: OK.</li>
+<li>[ ] <strong>Step 5: Commit</strong> <code>feat(companion): give browsers their own places on the WebSocket</code></li>
+</ul>
+<hr />
+<h3 id="task-5-browsers-in-the-protocol-code">Task 5: Browsers in the protocol code</h3>
+<p><strong>Files:</strong>
+- Create: <code>examples/companion_radio/CompanionBrowserPolicy.h</code>
+- Modify: <code>src/helpers/BaseSerialInterface.h</code>, <code>src/helpers/esp32/MultiTransportCompanionInterface.{h,cpp}</code>, <code>examples/companion_radio/MyMesh.{h,cpp}</code>, <code>examples/companion_radio/main.cpp</code>
+- Test: <code>test/test_companion_browser_policy/test_main.cpp</code>, <code>test/test_companion_history_cursor/</code></p>
+<p><strong>Interfaces, produced:</strong></p>
+<pre><code class="language-cpp">// BaseSerialInterface.h
+virtual bool isBrowserTarget(int target) const { (void)target; return false; }
+virtual bool isBrowserClientId(const char* id) const { (void)id; return false; }
+
+// CompanionBrowserPolicy.h
+bool browserGetsBroadcast(uint8_t code);     // false for 7, 8, 16, 17 and 27, true for the rest
+enum class CliOrigin : uint8_t { Usb, Ble, Tcp, WebSocket, Browser, Screen };
+bool mayChangeWebSecurity(CliOrigin o);      // only Usb and Ble
+</code></pre>
+<p><strong>Rules:</strong>
+- A browser gets no live copy of a message, only the "message waiting" push. So <code>advanceHistoryClientsAfterV3Broadcast</code> must skip clients for which <code>isBrowserClientId</code> is true. Otherwise the page would lose exactly the messages that arrive while it is open.
+- Web builds: <code>MAX_HISTORY_CLIENTS</code> 16. The protocol table has the same size: with browsers up to 9 clients can be connected at once, more than the 8 places of today.
+- <code>CMD_EXPORT_PRIVATE_KEY</code> and <code>CMD_IMPORT_PRIVATE_KEY</code> answer <code>RESP_CODE_DISABLED</code> to a browser.
+- A reply to <code>CMD_SYNC_NEXT_MESSAGE</code> for a browser is only queued when <code>writeFrame</code> returns, so it does not count as delivered yet. Remember its history number per connection, and commit it when the next <code>CMD_SYNC_NEXT_MESSAGE</code> comes in on the same connection. Forget it when the connection changes. After a lost connection the page then gets the message again, and it filters duplicates. Other clients keep today's rule.
+- <code>CMD_SYNC_SINCE</code> writes all matches in one loop. For a browser that would overflow the queue, so it answers <code>RESP_CODE_ERR</code> with <code>ERR_CODE_UNSUPPORTED_CMD</code> there. Check first that his page does not use it.
+- The gate reads <code>millis()</code> after it has taken the mutex, never before. An older value wraps and would log out live sessions.
+- Contact lists wait while <code>isWriteBusyFor(target)</code>, which for a browser is <code>nearlyFull()</code>.
+- <code>ws.auth</code>: NVS value, default open. <code>get ws.auth</code> for every local client. <code>set ws.auth open</code> and <code>set ws.auth ticket</code> only for <code>Usb</code> and <code>Ble</code>, others get <code>ERR: only over USB or Bluetooth</code>. Works at once. The origin is worked out where a command frame comes in and passed to <code>handleMeshcomodCommand</code>, never read back from the last reply target. There are two command paths, and <code>ws.auth</code> must work in both: the Meshcomod chat (<code>handleMeshcomodCommand</code>) and the local console, command 66 (<code>handleCommand</code>), which the page uses.
+- The gate in <code>main.cpp</code> joins <code>CompanionWebRequest::check</code> and <code>CompanionWebAuth</code> under one mutex, because PR 3 calls the login from another task. The address is the current Wi-Fi address, the name is <code>WiFi.getHostname()</code>.</p>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing tests:</strong> the code list above for all 256 values; the origin table for all six origins; a browser cursor that stays at 10 while broadcast 11 moves a normal client from 10 to 11, and then delivers 11 at its sync; a reply that was queued when the connection closed is delivered again to the same id on a new connection, and is not repeated on the same one. Add the missing cases to <code>test_companion_web_auth</code>: hosts <code>rad</code> and <code>192.0.2.1</code>, origin <code>http://rad</code>, and an empty hostname.</li>
+<li>[ ] <strong>Step 2: Implement.</strong></li>
+<li>[ ] <strong>Step 3: Run</strong> all native suites of the companion. Expected: PASS.</li>
+<li>[ ] <strong>Step 4: Build</strong> the web env. Expected: SUCCESS.</li>
+<li>[ ] <strong>Step 5: Commit</strong> <code>feat(companion): treat browsers as their own kind of client</code></li>
+</ul>
+<hr />
+<h3 id="task-6-changelog-builds-and-size">Task 6: Changelog, builds and size</h3>
+<ul>
+<li>[ ] <strong>Step 1:</strong> Add under <strong>Unreleased</strong> in <code>changelog_ev.md</code>: what the web env can do so far, that no ticket can be issued yet, <code>ws.auth</code>, credit to agessaman, and the test status.</li>
+<li>[ ] <strong>Step 2:</strong> Run the full native suite.</li>
+<li>[ ] <strong>Step 3:</strong> Build, one after the other: <code>heltec_v4_companion_radio_usb_tcp_web</code>, <code>heltec_v4_companion_radio_usb_tcp</code>, <code>Heltec_v3_companion_radio_usb_tcp</code>, <code>heltec_v4_tft_companion_radio_usb_tcp_touch</code> (short build paths on Windows).</li>
+<li>[ ] <strong>Step 4:</strong> Table with flash and static RAM of each env against <code>main</code>. Check the limit in Global Constraints.</li>
+<li>[ ] <strong>Step 5: Commit</strong> <code>docs: add the browser WebSocket to the changelog</code></li>
+</ul>
+<h2 id="to-check-on-hardware">To check on hardware</h2>
+<ul>
+<li>With the web env: the meshcomod web app, Home Assistant, RTFM-EV and the phone work as before.</li>
+<li><code>set ws.auth ticket</code> over USB refuses the web app, and is refused over TCP. Back to <code>open</code>: it works again.</li>
+<li>A WebSocket client that offers <code>meshcore-companion-v1</code> gets 401 and disconnects nobody.</li>
+<li>Free heap and largest block with the web env, next to the numbers of the normal env.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["content.action.edit", "content.code.copy", "search.highlight", "search.suggest"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
