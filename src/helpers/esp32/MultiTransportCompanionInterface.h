@@ -43,6 +43,8 @@ public:
   void enableBle() override;
   void disableBle() override;
   bool isBleEnabled() const override { return _ble_enabled; }
+  // A companion app has sent a frame on USB, so text there would mix with the protocol.
+  bool isUsbClientSeen() const { return _usb.isConnected(); }
   bool hasBleCapability() const override { return true; }
   bool getBlePeerAddress(char* buf, size_t len) const override;
 #ifdef WITH_MQTT_BRIDGE

@@ -350,7 +350,7 @@ public:
   void enableBle() { if (_serial) _serial->enableBle(); }
   void disableBle() { if (_serial) _serial->disableBle(); }
   int getWsConnectedCount() const { return _serial ? _serial->getWsConnectedCount() : 0; }
-  void setDeviceTimeFromSystemClock();
+  bool setDeviceTimeFromSystemClock();   // false: no NTP answer yet, clock unchanged
   /** Mark recent user input — call when touch / hw button is detected. */
   void noteUserInput();
   /** Get / set the screen-off-after-idle timeout (0 = never). Persists in NVS. */

@@ -9,6 +9,13 @@ inline void lr11x0ResetAGC(LR11x0* radio, float freqMHz, bool rx_boost_gain) {
   radio->sleep(true, 0);
   radio->standby(RADIOLIB_LR11X0_STANDBY_RC, true);
 
+#ifdef LR11X0_RESET_REAPPLY_TCXO
+  // Opt-in per board: set the DIO3 TCXO supply and the DC/DC regulator again after the
+  // warm sleep, so the calibration below runs with both in place.
+  radio->setTCXO(LR11X0_DIO3_TCXO_VOLTAGE);
+  radio->setRegulatorDCDC();
+#endif
+
   radio->calibrate(RADIOLIB_LR11X0_CALIBRATE_ALL);
 
   // calibrate(0x3F) defaults image calibration to 902-928MHz band.

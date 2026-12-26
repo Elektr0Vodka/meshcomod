@@ -15,7 +15,7 @@
 #define I2C_SDA 7
 
 /*LED*/
-#define PIN_LED 13
+// GPIO13 is the battery ADC (PIN_VBAT_READ), not an LED
 #define KB_LED 46
 
 /*BUZZER*/
