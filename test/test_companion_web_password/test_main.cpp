@@ -289,9 +289,9 @@ static void expectPassword(const string& password) {
   EXPECT_EQ(password, parsed.arg);
 }
 
-static void expectInvalid(const string& text, const char* reply) {
+static void expectInvalid(const string& text, const char* reply, WebCommand cmd = WebCommand::InvalidPassword) {
   const WebCommandParsed parsed = parseWebCommand(text.c_str());
-  ASSERT_EQ(WebCommand::Invalid, parsed.cmd) << text;
+  ASSERT_EQ(cmd, parsed.cmd) << text;
   EXPECT_STREQ(reply, parsed.arg) << text;
 }
 
@@ -343,7 +343,7 @@ TEST(WebCommands, AnswersWhatIsWrong) {
   }
   for (const char* text : {"set web.enabled", "set web.enabled 2", "set web.enabled 10", "set web.enabled on",
                            "set web.enabled 1 0"}) {
-    expectInvalid(text, "ERR: use 0 or 1");
+    expectInvalid(text, "ERR: use 0 or 1", WebCommand::Invalid);
   }
 }
 
@@ -356,15 +356,28 @@ TEST(WebCommands, EnablesAndDisables) {
   EXPECT_TRUE(on.on);
 }
 
+TEST(WebCommands, AMalformedPasswordCommandNeedsPermissionFirst) {
+  for (const char* text : {"set web.password", "set web.password short", "set web.password  blank first",
+                           "set web.password secret123\n", "web.password", "web.password now"}) {
+    for (const CliOrigin origin : ORIGINS) {
+      const bool local = origin == CliOrigin::Usb || origin == CliOrigin::Ble;
+      EXPECT_EQ(local, webCommandAllowed(parseWebCommand(text).cmd, origin)) << text << " " << (int)origin;
+    }
+  }
+  for (const CliOrigin origin : ORIGINS) {
+    EXPECT_TRUE(webCommandAllowed(parseWebCommand("set web.enabled 2").cmd, origin)) << (int)origin;
+  }
+}
+
 TEST(WebCommands, OnlyUsbAndBluetoothReachThePassword) {
   const WebCommand all[] = {WebCommand::None,       WebCommand::GetPassword, WebCommand::SetPassword,
                             WebCommand::ResetPassword, WebCommand::GetEnabled, WebCommand::SetEnabled,
-                            WebCommand::GetStatus,  WebCommand::Invalid};
+                            WebCommand::GetStatus,  WebCommand::Invalid,     WebCommand::InvalidPassword};
   for (const WebCommand cmd : all) {
     for (const CliOrigin origin : ORIGINS) {
       const bool local = origin == CliOrigin::Usb || origin == CliOrigin::Ble;
       const bool password = cmd == WebCommand::GetPassword || cmd == WebCommand::SetPassword ||
-                            cmd == WebCommand::ResetPassword;
+                            cmd == WebCommand::ResetPassword || cmd == WebCommand::InvalidPassword;
       const bool expected = cmd != WebCommand::None && (!password || local);
       EXPECT_EQ(expected, webCommandAllowed(cmd, origin)) << (int)cmd << " " << (int)origin;
     }

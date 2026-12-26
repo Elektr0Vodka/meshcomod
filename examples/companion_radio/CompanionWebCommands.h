@@ -14,24 +14,25 @@ enum class WebCommand : uint8_t {
   GetEnabled,      // get web.enabled
   SetEnabled,      // set web.enabled 0|1
   GetStatus,       // get web.status
-  Invalid          // one of these, written wrong
+  Invalid,         // set web.enabled with a wrong value
+  InvalidPassword  // a password command written wrong: permission as for the others, checked first
 };
 
 struct WebCommandParsed {
   WebCommand cmd;
-  const char* arg;   // SetPassword: the new password, inside `text`. Invalid: the reply.
+  const char* arg;   // SetPassword: the new password, inside `text`. Invalid and InvalidPassword: the reply.
   bool on;           // SetEnabled
 };
 
-// An Invalid `text` can hold a password too: keep it out of logs and histories, as SetPassword.
+// The `text` of an InvalidPassword can hold a password too: keep it out of logs and histories, as SetPassword.
 inline WebCommandParsed parseWebCommand(const char* text) {
   const auto parsed = [](WebCommand cmd) { return WebCommandParsed{cmd, nullptr, false}; };
-  const auto invalid = [](const char* reply) { return WebCommandParsed{WebCommand::Invalid, reply, false}; };
+  const auto wrong = [](const char* reply) { return WebCommandParsed{WebCommand::InvalidPassword, reply, false}; };
 
   const char* p = text;
   if (takeCliWord(p, "web.password")) {
     if (takeCliWord(p, "reset") && !*p) return parsed(WebCommand::ResetPassword);
-    return invalid("ERR: use web.password reset");
+    return wrong("ERR: use web.password reset");
   }
   const bool read = takeCliWord(p, "get");
   if (!read && !takeCliWord(p, "set")) return parsed(WebCommand::None);
@@ -39,25 +40,25 @@ inline WebCommandParsed parseWebCommand(const char* text) {
   const char* const name = p;
   if (takeCliWord(p, "web.password")) {
     if (read) return parsed(WebCommand::GetPassword);
-    if (!*p) return invalid("ERR: use set web.password <new password>");
+    if (!*p) return wrong("ERR: use set web.password <new password>");
     // One blank or tab separates the password from the name. All that follows is the password, nothing is cut off.
     const char* const password = name + strlen("web.password") + 1;
     const size_t len = strlen(password);
     // A password field on a web page cannot take control characters, so nobody could log in with them.
     for (size_t i = 0; i < len; ++i) {
       const unsigned char byte = password[i];
-      if (byte < 0x20 || byte == 0x7F) return invalid("ERR: password has a control character");
+      if (byte < 0x20 || byte == 0x7F) return wrong("ERR: password has a control character");
     }
     if (password[0] == ' ' || password[len - 1] == ' ') {
-      return invalid("ERR: password must not start or end with a blank");
+      return wrong("ERR: password must not start or end with a blank");
     }
-    if (len < 8 || len > CompanionWebAuth::MaxPassword) return invalid("ERR: password must be 8 to 64 bytes");
+    if (len < 8 || len > CompanionWebAuth::MaxPassword) return wrong("ERR: password must be 8 to 64 bytes");
     return WebCommandParsed{WebCommand::SetPassword, password, false};
   }
   if (takeCliWord(p, "web.enabled")) {
     if (read) return parsed(WebCommand::GetEnabled);
     const bool on = takeCliWord(p, "1");
-    if ((!on && !takeCliWord(p, "0")) || *p) return invalid("ERR: use 0 or 1");
+    if ((!on && !takeCliWord(p, "0")) || *p) return WebCommandParsed{WebCommand::Invalid, "ERR: use 0 or 1", false};
     return WebCommandParsed{WebCommand::SetEnabled, nullptr, on};
   }
   if (read && takeCliWord(p, "web.status")) return parsed(WebCommand::GetStatus);
@@ -70,6 +71,7 @@ inline bool webCommandAllowed(WebCommand cmd, CliOrigin origin) {
     case WebCommand::GetPassword:
     case WebCommand::SetPassword:
     case WebCommand::ResetPassword:
+    case WebCommand::InvalidPassword:
       return mayChangeWebSecurity(origin);
     case WebCommand::None:
       return false;
