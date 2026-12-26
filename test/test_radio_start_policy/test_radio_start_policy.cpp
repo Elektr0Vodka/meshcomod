@@ -77,6 +77,45 @@ TEST(RadioStart, DriverThatHoldsItsMemoryMayRestart) {
   EXPECT_EQ(Reason::Running, decideWifi(in, kLimits));
 }
 
+// ---- the default limits against a Heltec Wireless Tracker V1 -------------------
+// Heap measured on the board with Wi-Fi saved, BLE on and no client connected.
+
+namespace measured {
+const Heap kAfterWifi = {90788, 81908};      // where the BLE start is decided
+const uint32_t kBleCost = 90788 - 41024;
+const uint32_t kWifiCost = 142400 - 90788;
+const uint32_t kTakenLater = 41024 - 32748;  // Wi-Fi association and the servers
+const uint32_t kOldQueue = 42480;            // 240 more queue entries: the board that froze
+const uint32_t kMargin = 16 * 1024;          // boards and settings differ, so stay clear of both
+}  // namespace measured
+
+TEST(MeasuredHeap, BleStartsNextToWifiWithRoomToSpare) {
+  Heap heap = measured::kAfterWifi;
+  heap.free_bytes -= measured::kMargin;
+  EXPECT_EQ(Reason::Running, decideBle(bleWanted(heap), kBleLimits));
+}
+
+TEST(MeasuredHeap, BleIsRefusedWhereTheBoardFroze) {
+  Heap heap = measured::kAfterWifi;
+  heap.free_bytes += measured::kMargin - measured::kOldQueue;
+  heap.largest_block -= measured::kOldQueue;
+  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(heap), kBleLimits));
+}
+
+TEST(MeasuredHeap, WifiStartsNextToBleButNotWhereItFailed) {
+  const uint32_t with_ble = 142400 - measured::kBleCost;
+  const Heap now = {with_ble - measured::kMargin, 60 * 1024};
+  const Heap failed = {with_ble - measured::kOldQueue + measured::kMargin, 30 * 1024};
+  EXPECT_EQ(Reason::Running, decideWifi(wifiWithNetwork(now), kWifiLimits));
+  EXPECT_EQ(Reason::LowMemory, decideWifi(wifiWithNetwork(failed), kWifiLimits));
+}
+
+TEST(MeasuredHeap, AStartAtTheLimitLeavesMemoryToRunOn) {
+  const uint32_t least = 8 * 1024;
+  EXPECT_GE(kBleLimits.min_free, measured::kBleCost + measured::kTakenLater + least);
+  EXPECT_GE(kWifiLimits.min_free, measured::kWifiCost + measured::kTakenLater + least);
+}
+
 // ---- what the user asked for --------------------------------------------------
 
 TEST(RadioStart, NoNetworkMeansBleOnly) {

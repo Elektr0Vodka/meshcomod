@@ -49,7 +49,7 @@ Reason checkWifi() {
   in.driver_ready = s_wifi_driver_ready || WiFi.getMode() != WIFI_MODE_NULL;
   in.check_memory = checksMemory();
   in.heap = heapNow();
-  return RadioStartPolicy::decideWifi(in, kWifiLimits);
+  return RadioStartPolicy::decideWifi(in, RadioStartPolicy::kWifiLimits);
 }
 
 bool startWifiSta() {

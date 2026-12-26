@@ -2,6 +2,29 @@
 
 #include <stdint.h>
 
+// Memory a radio needs before it may start on a board without PSRAM. Set from a Heltec
+// Wireless Tracker V1: each start takes about 50 KB, and Wi-Fi another 8 KB once it is
+// connected. BLE next to Wi-Fi works with 89 KB free. By calculation it had 47 KB where
+// it froze.
+// Tune per board with the `[boot] heap` lines (-D in platformio.ini).
+#ifndef BLE_START_MIN_FREE
+#ifdef WITH_MQTT_BRIDGE
+// Not measured with brokers connected, and checked with PSRAM too: the limit they had.
+#define BLE_START_MIN_FREE (50 * 1024)
+#else
+#define BLE_START_MIN_FREE (68 * 1024)
+#endif
+#endif
+#ifndef BLE_START_MIN_BLOCK
+#define BLE_START_MIN_BLOCK (20 * 1024)
+#endif
+#ifndef WIFI_START_MIN_FREE
+#define WIFI_START_MIN_FREE (68 * 1024)
+#endif
+#ifndef WIFI_START_MIN_BLOCK
+#define WIFI_START_MIN_BLOCK (20 * 1024)
+#endif
+
 // Whether Wi-Fi and BLE may start, and what to tell the user when one may not.
 //
 // On an ESP32-S3 without PSRAM both drivers share about 200 KB of heap. Neither fails
@@ -31,6 +54,9 @@ namespace RadioStartPolicy {
     uint32_t min_free;
     uint32_t min_block;
   };
+
+  static const Limits kBleLimits = {BLE_START_MIN_FREE, BLE_START_MIN_BLOCK};
+  static const Limits kWifiLimits = {WIFI_START_MIN_FREE, WIFI_START_MIN_BLOCK};
 
   inline bool fits(const Heap& heap, const Limits& limits) {
     return heap.free_bytes >= limits.min_free && heap.largest_block >= limits.min_block;
