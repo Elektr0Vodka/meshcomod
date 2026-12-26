@@ -297,6 +297,7 @@ static void expectInvalid(const string& text, const char* reply) {
 
 static const char LENGTH[] = "ERR: password must be 8 to 64 bytes";
 static const char BLANK[] = "ERR: password must not start or end with a blank";
+static const char CONTROL[] = "ERR: password has a control character";
 
 TEST(WebCommands, ThePasswordHasEightToSixtyFourBytes) {
   expectInvalid("set web.password " + string(7, 'x'), LENGTH);
@@ -307,16 +308,30 @@ TEST(WebCommands, ThePasswordHasEightToSixtyFourBytes) {
 }
 
 TEST(WebCommands, ThePasswordKeepsItsCaseAndBlanksInside) {
-  expectPassword("Ab  cd\t EF");
+  expectPassword("Ab  cd  EF");
   const WebCommandParsed parsed = parseWebCommand("SET  Web.Password\tSecret Words");
   EXPECT_EQ(WebCommand::SetPassword, parsed.cmd);
   EXPECT_STREQ("Secret Words", parsed.arg);
 }
 
 TEST(WebCommands, APasswordDoesNotStartOrEndWithABlank) {
-  for (const char* password : {"password ", "password\t", " password", "\tpassword", "  password  "}) {
+  for (const char* password : {"password ", " password", "  password  "}) {
     expectInvalid(string("set web.password ") + password, BLANK);
   }
+}
+
+TEST(WebCommands, RefusesControlCharactersAnywhere) {
+  std::string bytes = "\x7f";
+  for (char byte = 1; byte < 0x20; ++byte) bytes += byte;
+  for (const char byte : bytes) {
+    SCOPED_TRACE((int)byte);
+    expectInvalid(string("set web.password secret123") + byte, CONTROL);
+    expectInvalid(string("set web.password secret") + byte + "123", CONTROL);
+    if (byte != '\t') expectInvalid(string("set web.password ") + byte + "secret123", CONTROL);
+  }
+  expectInvalid("set web.password \tsecret123", CONTROL);   // one blank or tab separates, the next one does not
+  expectInvalid("set web.password secret123\r\n", CONTROL);
+  expectPassword("!~ \x80\xff pass");                       // the bytes next to the refused ones, and UTF-8
 }
 
 TEST(WebCommands, AnswersWhatIsWrong) {

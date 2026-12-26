@@ -39,14 +39,20 @@ inline WebCommandParsed parseWebCommand(const char* text) {
   const char* const name = p;
   if (takeCliWord(p, "web.password")) {
     if (read) return parsed(WebCommand::GetPassword);
-    const size_t len = strlen(p);
-    if (!len) return invalid("ERR: use set web.password <new password>");
-    // One blank separates the password from the name. A second one would be its first byte.
-    if (p - name > (int)strlen("web.password") + 1 || p[len - 1] == ' ' || p[len - 1] == '\t') {
+    if (!*p) return invalid("ERR: use set web.password <new password>");
+    // One blank or tab separates the password from the name. All that follows is the password, nothing is cut off.
+    const char* const password = name + strlen("web.password") + 1;
+    const size_t len = strlen(password);
+    // A password field on a web page cannot take control characters, so nobody could log in with them.
+    for (size_t i = 0; i < len; ++i) {
+      const unsigned char byte = password[i];
+      if (byte < 0x20 || byte == 0x7F) return invalid("ERR: password has a control character");
+    }
+    if (password[0] == ' ' || password[len - 1] == ' ') {
       return invalid("ERR: password must not start or end with a blank");
     }
     if (len < 8 || len > CompanionWebAuth::MaxPassword) return invalid("ERR: password must be 8 to 64 bytes");
-    return WebCommandParsed{WebCommand::SetPassword, p, false};
+    return WebCommandParsed{WebCommand::SetPassword, password, false};
   }
   if (takeCliWord(p, "web.enabled")) {
     if (read) return parsed(WebCommand::GetEnabled);
