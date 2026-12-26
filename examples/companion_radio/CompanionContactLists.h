@@ -25,7 +25,7 @@ struct CompanionContactList {
     return failed_passes < COMPANION_LIST_MAX_FAILED_PASSES ? COMPANION_LIST_WRITE_ATTEMPTS : 1;
   }
 
-  void writeSucceeded() { failed_passes = 0; }
+  void resetFailures() { failed_passes = 0; }
 
   // Call when all attempts of a pass failed. True: send the same frame again in the next pass, false: skip it.
   bool retryAfterFailure() {
@@ -33,6 +33,37 @@ struct CompanionContactList {
     return failed_passes < COMPANION_LIST_MAX_FAILED_PASSES;
   }
 };
+
+// Sends the next frame of a list: a contact, or at the end our own contact and the end frame.
+//   next(Iter&, uint32_t& lastmod)   steps to the next contact, false if there is none
+//   send_contact()                   sends that contact, true if the client took it
+//   send_own_contact()
+//   send_end(uint32_t most_recent)   true if the client took it
+// The send functions try writeAttempts() times.
+template <class Iter, class Next, class SendContact, class SendOwnContact, class SendEnd>
+void sendNextOfContactList(CompanionContactList<Iter>& list, Next next, SendContact send_contact,
+                           SendOwnContact send_own_contact, SendEnd send_end) {
+  const Iter before = list.iter;
+  uint32_t lastmod;
+  if (next(list.iter, lastmod)) {
+    if (lastmod <= list.since) return;   // the 'since' filter
+    if (send_contact()) {
+      list.resetFailures();
+    } else if (list.retryAfterFailure()) {
+      list.iter = before;   // same contact again in the next pass
+      return;
+    }
+    if (lastmod > list.most_recent) list.most_recent = lastmod;
+    return;
+  }
+
+  if (!list.own_contact_done) {   // not again when only the end frame is repeated
+    send_own_contact();
+    list.own_contact_done = true;
+  }
+  if (!send_end(list.most_recent) && list.retryAfterFailure()) return;
+  list.active = false;
+}
 
 // The contact lists in progress, at most one per target.
 template <class Iter, int N>

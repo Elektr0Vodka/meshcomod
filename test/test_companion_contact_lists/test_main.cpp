@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <string>
+#include <vector>
 #include "../../examples/companion_radio/CompanionContactLists.h"
 
 using Lists = CompanionContactLists<int, 2>;
@@ -92,7 +94,7 @@ TEST(CompanionContactLists, SuccessResetsTheFailures) {
   auto* a = l.next(yes, yes);
   ASSERT_TRUE(a);
   for (int i = 0; i < 5; i++) a->retryAfterFailure();
-  a->writeSucceeded();
+  a->resetFailures();
   EXPECT_EQ(COMPANION_LIST_WRITE_ATTEMPTS, a->writeAttempts());
   EXPECT_TRUE(a->retryAfterFailure());
   EXPECT_TRUE(a->retryAfterFailure());
@@ -110,6 +112,84 @@ TEST(CompanionContactLists, NewListStartsWithoutFailuresAndOwnContact) {
   ASSERT_TRUE(a);
   EXPECT_FALSE(a->own_contact_done);
   EXPECT_EQ(COMPANION_LIST_WRITE_ATTEMPTS, a->writeAttempts());
+}
+
+// Client that takes only the frames while `room` is above 0. Contact n has lastmod times[n].
+struct FakeClient {
+  std::vector<uint32_t> times;
+  int room = 1000;
+  std::string got;
+  std::vector<int> attempts;   // allowed for each frame
+  uint32_t end_time = 0;
+
+  bool take(CompanionContactList<int>& l, const std::string& what) {
+    attempts.push_back(l.writeAttempts());
+    if (room <= 0) return false;
+    room--;
+    got += what;
+    return true;
+  }
+  void pass(CompanionContactList<int>& l) {
+    int at = 0;
+    sendNextOfContactList(l,
+        [&](int& iter, uint32_t& lastmod) {
+          if (iter >= (int)times.size()) return false;
+          at = iter++;
+          lastmod = times[at];
+          return true;
+        },
+        [&] { return take(l, std::to_string(at)); },
+        [&] { take(l, "M"); },
+        [&](uint32_t most_recent) { end_time = most_recent; return take(l, "E"); });
+  }
+  void run(CompanionContactList<int>& l, int passes) { while (passes-- > 0 && l.active) pass(l); }
+};
+static CompanionContactList<int>& started(Lists& l, uint32_t since = 0) {
+  l.start(PHONE, 0, since);
+  return *l.next(yes, yes);
+}
+
+TEST(CompanionContactListFlow, ContactsThenOwnContactThenEnd) {
+  Lists l; auto& a = started(l);
+  FakeClient c; c.times = {5, 9, 7};
+  c.run(a, 100);
+  EXPECT_EQ("012ME", c.got);
+  EXPECT_EQ(9u, c.end_time);
+  EXPECT_FALSE(a.active);
+}
+TEST(CompanionContactListFlow, OnlyContactsChangedSince) {
+  Lists l; auto& a = started(l, 6);
+  FakeClient c; c.times = {5, 9, 6, 7};
+  c.run(a, 100);
+  EXPECT_EQ("13ME", c.got);
+  EXPECT_EQ(9u, c.end_time);
+}
+TEST(CompanionContactListFlow, ContactIsSentAgainAfterAFailedPass) {
+  Lists l; auto& a = started(l);
+  FakeClient c; c.times = {1, 2};
+  c.room = 0;
+  c.run(a, 2);
+  c.room = 1000;
+  c.run(a, 100);
+  EXPECT_EQ("01ME", c.got);
+}
+TEST(CompanionContactListFlow, EndIsRepeatedWithoutTheOwnContact) {
+  Lists l; auto& a = started(l);
+  FakeClient c;
+  c.room = 1;
+  c.run(a, 2);
+  EXPECT_TRUE(a.active);
+  c.room = 1000;
+  c.run(a, 100);
+  EXPECT_EQ("ME", c.got);
+}
+TEST(CompanionContactListFlow, ListEndsForAClientThatTakesNothing) {
+  Lists l; auto& a = started(l);
+  FakeClient c; c.times = {1, 2, 3};
+  c.room = 0;
+  c.run(a, 100);
+  EXPECT_FALSE(a.active);
+  EXPECT_EQ("", c.got);
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

@@ -4773,48 +4773,31 @@ size_t MyMesh::writeContactWithRetry(const CompanionContactList<ContactsIterator
 // Expects the reply target to be the client of this list.
 void MyMesh::sendNextContact(CompanionContactList<ContactsIterator>& list) {
   ContactInfo contact;
-  bool found = false;
-  ContactsIterator before = list.iter;
-  while (list.iter.hasNext(this, contact)) {
-    if (contact.type != ADV_TYPE_NONE) {
-      found = true;
-      break;
-    }
-    before = list.iter;
-  }
-
-  if (found) {
-    if (contact.lastmod > list.since) { // apply the 'since' filter
-      if (writeContactWithRetry(list, contact) > 0) {
-        list.writeSucceeded();
-      } else if (list.retryAfterFailure()) {
-        list.iter = before;   // same contact again in the next pass
-        return;
-      }
-      if (contact.lastmod > list.most_recent) {
-        list.most_recent = contact.lastmod; // save for the RESP_CODE_END_OF_CONTACTS frame
-      }
-    }
-  } else { // EOF
-    // Retry meshcomod CONTACT and END so WiFi/WebSocket get full sequence
-    if (!list.own_contact_done) {   // not again when only END is repeated
-      ContactInfo meshcomod;
-      getMeshcomodContact(meshcomod);
-      if (writeContactWithRetry(list, meshcomod) > 0) list.writeSucceeded();
-      list.own_contact_done = true;
-    }
-    out_frame[0] = RESP_CODE_END_OF_CONTACTS;
-    memcpy(&out_frame[1], &list.most_recent,
-           4); // include the most recent lastmod, so app can update their 'since'
-    size_t sent = 0;
-    for (int r = 0; r < list.writeAttempts() && sent != 5; r++) {
-      if (r > 0) delay(5);
-      if (!isClientConnected(list.who)) break;
-      sent = _serial->writeFrame(out_frame, 5);
-    }
-    if (sent != 5 && list.retryAfterFailure()) return;   // END again in the next pass
-    list.active = false;
-  }
+  sendNextOfContactList(list,
+      [&](ContactsIterator& iter, uint32_t& lastmod) {
+        while (iter.hasNext(this, contact)) {
+          if (contact.type == ADV_TYPE_NONE) continue;
+          lastmod = contact.lastmod;
+          return true;
+        }
+        return false;
+      },
+      [&]() { return writeContactWithRetry(list, contact) > 0; },
+      [&]() {
+        getMeshcomodContact(contact);
+        writeContactWithRetry(list, contact);
+      },
+      [&](uint32_t most_recent) {
+        out_frame[0] = RESP_CODE_END_OF_CONTACTS;
+        memcpy(&out_frame[1], &most_recent, 4); // the most recent lastmod, so app can update their 'since'
+        size_t sent = 0;
+        for (int r = 0; r < list.writeAttempts() && sent != 5; r++) {
+          if (r > 0) delay(5);
+          if (!isClientConnected(list.who)) break;
+          sent = _serial->writeFrame(out_frame, 5);
+        }
+        return sent == 5;
+      });
 }
 
 void MyMesh::loop() {
