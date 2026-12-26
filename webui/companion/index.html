@@ -96,6 +96,7 @@ try {
         <output id="remoteResult" aria-live="polite"></output>
       </div>
       <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+      <div id="names" class="actions" role="group" aria-label="Names to mention"></div>
       <form id="compose" hidden>
         <input id="body" aria-label="Message" autocomplete="off" required placeholder="Message">
         <button class="primary" data-icon="send">Send</button>
@@ -121,7 +122,12 @@ try {
           <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
         </div>
       </div>
-      <small role="status" id="resultCount"></small>
+      <div class="bar" id="sorting">
+        <small role="status" id="resultCount" class="grow"></small>
+        <select id="order" aria-label="Sort contacts">
+          <option value="heard">Last heard</option><option value="name">Name</option><option value="near">Nearest</option>
+        </select>
+      </div>
       <ul id="people" aria-label="Saved contacts"></ul>
       <h3 id="heardHeading" hidden></h3>
       <ul id="heard" aria-labelledby="heardHeading"></ul>

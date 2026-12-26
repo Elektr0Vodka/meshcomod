@@ -565,6 +565,115 @@ const cases = {
     }
   },
 
+  async "chats with the newest message first"(page) {
+    await freshRadio(page);
+    await login(page);
+    const chats = () => page.locator("#threads strong").allTextContents();
+    const time = Math.floor(Date.now() / 1000);
+    await radio({messages:[{from:2, text:"River: first", time}]});
+    await until(async () => (await chats())[0] === "#ridge", "the channel with a new message on top");
+    // A sender with a wrong clock does not stay on top.
+    await radio({messages:[{from:0, text:"River: from the future", time:time + 90000}]});
+    await until(async () => (await chats())[0] === "Public", "the other channel on top");
+    await radio({messages:[{from:2, text:"River: second", time:time - 90000}]});
+    await until(async () => (await chats())[0] === "#ridge", "the newest arrival on top");
+    await radio({messages:[{from:"05".repeat(6), text:"-", time}, {from:"02".repeat(6), text:"Summit here", time}]});
+    await until(async () => (await chats()).slice(2)[0] === "Summit", "a contact with a new message before a favorite");
+  },
+
+  async "contacts by time, name and distance"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=contacts]");
+    const node = (byte, name, ago, lat, lon) => {
+      const frame = Buffer.alloc(148);
+      frame[0] = 0x8a;
+      frame.fill(byte, 1, 33);
+      frame[33] = 1;
+      frame.write(name, 100);
+      frame.writeUInt32LE(Math.floor(Date.now() / 1000) - ago, 132);
+      frame.writeInt32LE(Math.round(lat * 1e6), 136);
+      frame.writeInt32LE(Math.round(lon * 1e6), 140);
+      return radio({push:frame.toString("hex")});
+    };
+    await node(0xb1, "alpha old", 9000, 47.51, -122.25);
+    await node(0xb2, "Bravo new", 10, 48.5, -122.25);
+    await node(0xb3, "Charlie ahead", -90000, 47.6, -122.25);
+    await node(0xb4, "Delta nowhere", 100, 0, 0);
+    await page.locator("#heard").getByText("Delta nowhere", {exact:true}).waitFor();
+    const heard = async () => (await page.locator("#heard strong").allTextContents()).filter(name => /^(alpha|Bravo|Charlie|Delta)/.test(name));
+    const saved = () => page.locator("#people strong").allTextContents();
+    // Leaving the page and coming back sorts again, not each new advert.
+    await page.click("[data-view=chats]");
+    await page.click("[data-view=contacts]");
+    assert.equal(await page.inputValue("#order"), "heard");
+    assert.deepEqual(await heard(), ["Bravo new","Delta nowhere","alpha old","Charlie ahead"]);
+    await page.selectOption("#order", "name");
+    assert.deepEqual(await heard(), ["alpha old","Bravo new","Charlie ahead","Delta nowhere"]);
+    // Camp is a favorite.
+    assert.deepEqual(await saved(), ["Camp","Meshcomod","River","Summit","Weather Station"]);
+    await page.selectOption("#order", "near");
+    assert.deepEqual(await heard(), ["alpha old","Charlie ahead","Bravo new","Delta nowhere"]);
+    assert.match(await page.locator("#heard li").filter({hasText:"alpha old"}).locator("small").textContent(), / · 1\.1 km N$/);
+    assert.match(await page.locator("#heard li").filter({hasText:"Delta nowhere"}).locator("small").textContent(), / · No distance$/);
+    await page.reload();
+    await connected(page);
+    await page.click("[data-view=contacts]");
+    assert.equal(await page.inputValue("#order"), "near");
+  },
+
+  async "reply and names after an @"(page) {
+    await freshRadio(page);
+    await login(page);
+    const time = Math.floor(Date.now() / 1000);
+    await radio({messages:[{from:2, text:"Zoë 🚲: anyone there?", time}, {from:2, text:"Rob: yes", time}, {from:2, text:"Bad]name: hi", time}]});
+    await page.click("#threads strong:text-is('#ridge')");
+    const row = page.locator("#log .message").filter({hasText:"anyone there?"});
+    await row.getByText("Reply", {exact:true}).click();
+    assert.equal(await page.inputValue("#body"), "@[Zoë 🚲] ");
+    await page.keyboard.type("yes!");
+    await page.keyboard.press("Enter");
+    const mine = page.locator("#log .mine").filter({hasText:"yes!"});
+    await mine.locator(".mention").getByText("@Zoë 🚲", {exact:true}).waitFor();
+    assert.equal(await mine.locator(".reply").count(), 0);
+
+    const names = () => page.locator("#names button").allTextContents();
+    await page.focus("#body");
+    await page.keyboard.type("Hi @");
+    // Who wrote last comes first. A name that would break the tag is left out, and so is this radio.
+    assert.deepEqual(await names(), ["Rob","Zoë 🚲","River"]);
+    await page.keyboard.type("r");
+    assert.deepEqual(await names(), ["Rob","River"]);
+    await page.keyboard.type("i");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue("#body"), "Hi @[River] ");
+    assert(await page.isHidden("#names"));
+    assert(await page.locator("#body").evaluate(el => document.activeElement === el));
+    await page.keyboard.type("and @ro");
+    await page.click("#names button");
+    assert.equal(await page.inputValue("#body"), "Hi @[River] and @[Rob] ");
+    // An address is no tag. Escape closes the list, and Tab then leaves the field as always.
+    await page.fill("#body", "mail me@r");
+    assert(await page.isHidden("#names"));
+    await page.fill("#body", "@r");
+    await page.keyboard.press("Escape");
+    assert(await page.isHidden("#names"));
+    assert.equal(await page.inputValue("#body"), "@r");
+    await page.keyboard.press("Tab");
+    assert(!await page.locator("#body").evaluate(el => document.activeElement === el));
+    // Enter sends what is there, also with the list open.
+    await page.fill("#body", "at 5 @ro");
+    await page.press("#body", "Enter");
+    await page.locator("#log .mine").filter({hasText:"at 5 @ro"}).waitFor();
+    assert(await page.isHidden("#names"));
+    // Only in channels.
+    await page.click("#threads strong:text-is('River')");
+    await page.fill("#body", "@r");
+    assert(await page.isHidden("#names"));
+    assert.equal(await page.locator("#log .reply").count(), 0);
+    await page.fill("#body", "");
+  },
+
   async "map math"(page) {
     await page.goto(url);
     const result = await page.evaluate(() => {
@@ -729,9 +838,9 @@ const cases = {
 
     // A long zoom asks for the pictures at its end, not for all the ones on the way.
     const before = asked.length;
-    for (let i = 0; i < 12; i++) await page.click("#mapIn");
+    await page.evaluate(() => { for (let i = 0; i < 12; i++) document.getElementById("mapIn").click(); });
     await page.waitForTimeout(500);
-    assert(new Set(asked.slice(before).map(row => row.url.split("/")[3])).size <= 2);
+    assert.equal(new Set(asked.slice(before).map(row => row.url.split("/")[3])).size, 1);
     for (const row of asked) {
       assert.match(row.url, /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
       assert.equal(row.referer, new URL(url).origin + "/");

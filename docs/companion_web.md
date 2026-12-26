@@ -17,8 +17,10 @@ settings. There is nothing to install and nothing is loaded from the internet.
   two other WebSocket apps, one on USB and one on Bluetooth). A third browser is
   told that there is no place. Nobody is pushed out to make room for it.
 
-> Hardware testing note: verified to build, and the page is tested in a browser
-> against a simulated radio. Nothing has been tested on hardware.
+> Hardware testing note: on one Heltec V4, from Windows, the page opens, logs in and
+> sends messages next to a phone on Bluetooth and RTFM-EV on TCP. The other functions
+> are tested in a browser against a simulated radio only. Phones, other browsers and
+> two such radios on one network were not tried.
 
 ---
 
@@ -165,9 +167,12 @@ own login and its own copy of your messages.
 
 # What the page can do
 
-* Chat: direct messages, channels and room servers.
+* Chat: direct messages, channels and room servers. The newest message is on top.
+  In a channel, "Reply" or `@` and a name tags someone, as in the MeshCore app. Tab
+  takes the first name.
 * Contacts: add by public key, find nodes nearby, favorites, permissions, paths,
-  remove.
+  remove. Sorted by last heard, name or distance, favorites first. The time is the
+  clock of the node, so one whose clock is ahead comes last.
 * Map: your radio and the contacts that share a position, with distance and
   direction. It needs no internet. "Background from openstreetmap.org" adds
   streets and terrain, see [Safety](#safety). It is off until you turn it on. The

@@ -816,7 +816,7 @@
   function targets() {
     const entries = new Map();
     for (const slot of slots.filter(channelUsed)) entries.set(slot.index, slot.name || "Channel " + slot.index);
-    for (const contact of [...contacts.values()].sort(byFavorite)) entries.set(prefix(contact), contactNameOf(contact));
+    for (const contact of [...contacts.values()].sort((a,b) => byFavorite(a,b) || byName(a,b))) entries.set(prefix(contact), contactNameOf(contact));
     return entries;
   }
 
@@ -834,6 +834,7 @@
   const countLabel = (count, noun) => count + " " + noun + (count === 1 ? "" : "s");
   const favorite = contact => !!(contact.flags & 1);
   const byFavorite = (a,b) => Number(favorite(b)) - Number(favorite(a));
+  const byName = (a,b) => contactNameOf(a).localeCompare(contactNameOf(b));
   const timeFormat = new Intl.DateTimeFormat([], {hour:"numeric", minute:"2-digit"});
   const dateFormat = new Intl.DateTimeFormat([], {month:"short", day:"numeric", year:"numeric"});
   const timeOnly = time => timeFormat.format(time*1000);
@@ -871,6 +872,9 @@
     for (const group of [true,false]) {
       const rows = [...entries].filter(([id,name]) => (typeof id === "number") === group && name.toLowerCase().includes(filter));
       if (!rows.length) continue;
+      // By arrival, because sender clocks can disagree.
+      const latest = ([id]) => archive.chats.get(id)?.messages.at(-1)?.seq || 0;
+      rows.sort((a,b) => latest(b) - latest(a));
       const heading = element("h3", group ? "Channels" : "Contacts");
       heading.append(element("span", rows.length));
       list.append(heading);
@@ -919,6 +923,7 @@
     $("back").setAttribute("aria-label",origin ? "Back to " + origin.page : "All chats");
     roomChat = !manage;
     $("body").value = id === undefined ? "" : archive.chat(id).draft;
+    $("names").replaceChildren();
     show("chats");
     if (!matchMedia("(pointer:coarse)").matches) {
       if (!$("admin").hidden) {
@@ -928,20 +933,35 @@
     }
   }
 
-  function mention(name, style) {
-    const button = element("button", name, "inline " + style);
-    button.title = "Mention " + name;
+  function tag(name, start = $("body").selectionStart) {
+    const input = $("body"), end = input.selectionEnd;
+    const before = start && !/\s/.test(input.value[start-1]) ? " " : "";
+    const after = /[\s.,!?:;)]/.test(input.value[end] || "") ? "" : " ";
+    input.setRangeText(before + "@[" + name + "]" + after,start,end,"end");
+    input.oninput();
+    input.focus();
+  }
+  function mention(name, style, text) {
+    const button = element("button", text || name, "inline " + style);
+    button.title = (text ? text + " to " : "Mention ") + name;
     button.setAttribute("aria-label", button.title);
-    button.onclick = () => {
-      const input = $("body");
-      const start = input.selectionStart, end = input.selectionEnd;
-      const before = start && !/\s/.test(input.value[start-1]) ? " " : "";
-      const after = /[\s.,!?:;)]/.test(input.value[end] || "") ? "" : " ";
-      input.setRangeText(before + "@[" + name + "]" + after,start,end,"end");
-      input.oninput();
-      input.focus();
-    };
+    button.onclick = () => tag(name);
     return button;
+  }
+
+  // Channel messages start with the name of their sender.
+  const senderEnd = message => typeof message.id === "number" && !message.mine ? message.body.indexOf(": ") : -1;
+  // Names for the @ before the cursor: who wrote here last, then the contacts.
+  function suggestNames() {
+    const input = $("body"), box = $("names");
+    box.replaceChildren();
+    const typed = typeof active === "number" && input.value.slice(0,input.selectionEnd).match(/(?:^|\s)(@\[?([^\]@]*))$/);
+    if (!typed) return;
+    const writers = archive.chat(active).messages.filter(m => senderEnd(m) > 0).map(m => m.body.slice(0,senderEnd(m))).reverse();
+    const people = [...contacts.values()].filter(c => c.type === 1 && !isMeshcomod(c.key)).sort(byName).map(contactNameOf);
+    const found = [...new Set([...writers,...people])].filter(name => name !== self.name && !/[\]\r\n]/.test(name) &&
+      name.toLowerCase().startsWith(typed[2].toLowerCase())).slice(0,6);
+    for (const name of found) box.append(action(name,() => tag(name,input.selectionEnd - typed[1].length)));
   }
 
   function messageText(text) {
@@ -1210,7 +1230,7 @@
         }
         const row = element("div", "", message.mine ? "message mine" : "message");
         row.dataset.seq = message.seq;
-        const split = group && !message.mine ? message.body.indexOf(": ") : -1;
+        const split = senderEnd(message);
         const sender = split > 0 ? message.body.slice(0,split) : message.sender;
         if (sender) row.append(split > 0 && target ? mention(sender,"sender") : element("strong",sender));
         row.append(messageText(split > 0 ? message.body.slice(split+2) : message.body));
@@ -1224,9 +1244,11 @@
           meta.append(" · ",path);
         }
         if (message.snr != null && !own) meta.append(" · SNR " + message.snr + " dB");
+        if (split > 0 && target) meta.append(" · ",mention(sender,"reply","Reply"));
         row.append(meta);
         log.append(row);
-        if (row.dataset.seq === messageFocus) row.querySelector(focused.classList.contains("sender") ? ".sender" : ".path, .resend")?.focus({preventScroll:true});
+        const kind = ["sender","reply"].find(name => focused.classList.contains(name));
+        if (row.dataset.seq === messageFocus) row.querySelector(kind ? "." + kind : ".path, .resend")?.focus({preventScroll:true});
       }
       if (!thread.messages.length) log.append(element("p", "No messages yet."));
     } else {
@@ -1252,12 +1274,26 @@
   }
   bindSearch($("filter"), $("clearFilter"), renderThreads);
   $("back").onclick = () => chatOrigin ? returnToDirectory(chatOrigin) : openChat(undefined);
-  $("body").oninput = () => archive.chat(active).draft = $("body").value;
+  $("body").oninput = () => {
+    archive.chat(active).draft = $("body").value;
+    suggestNames();
+  };
+  $("body").onkeydown = event => {
+    const first = $("names").firstChild;
+    if (!first || event.isComposing) return;
+    if (event.key === "Tab" && !event.shiftKey) first.click();
+    else if (event.key === "Escape") $("names").replaceChildren();
+    else return;
+    event.preventDefault();
+  };
   document.onvisibilitychange = () => {
     if (!document.hidden && !main.hidden && !$("chats").hidden) renderChat();
   };
 
-  submit("compose", () => compose(active,$("body").value));
+  submit("compose", () => {
+    $("names").replaceChildren();
+    return compose(active,$("body").value);
+  });
 
   // The field is free for the next message at once. A send that fails before its bubble shows puts its text back in
   // front of that. After that the bubble keeps the text and has Resend.
@@ -1810,10 +1846,16 @@
       (!query || c.name?.toLowerCase().includes(query) || c.key.startsWith(query));
     // Hold the current order until the user leaves the directory or changes filters.
     const order = new Map(contactOrder.map((key,i) => [key,i]));
-    const all = [...contacts.values()].sort((a,b) =>
-      (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || byFavorite(a,b));
-    contactOrder = all.map(c => c.key);
-    const saved = all.filter(matches), heard = [...discovered.values()].filter(matches);
+    const by = $("order").value;
+    // The time is the node's own. One that is ahead would stay on top forever.
+    const time = c => c.advert > now() + 60 ? 0 : c.advert || 0;
+    const away = c => hasPosition(self) && hasPosition(c) ? kilometers(self,c) : 1e9;
+    const sort = list => list.sort((a,b) =>
+      (order.get(a.key) ?? 1e9) - (order.get(b.key) ?? 1e9) || byFavorite(a,b) ||
+      (by === "heard" ? time(b) - time(a) : by === "near" ? away(a) - away(b) : 0) || byName(a,b));
+    const all = sort([...contacts.values()]), found = sort([...discovered.values()]);
+    contactOrder = [...all,...found].map(c => c.key);
+    const saved = all.filter(matches), heard = found.filter(matches);
     const count = saved.length + heard.length;
     const filtered = filter || query;
     // Meshcomod is listed with the saved contacts but is not one.
@@ -1841,7 +1883,8 @@
         const ageText = age(contact.advert);
         const label = name + " · " + (types[contact.type] || types[0]) + " · " + prefix(contact);
         const own = isMeshcomod(key);
-        const row = entry(id,label,badge(contact.type),name,own ? route(contact) : route(contact) + " · " + ageText,
+        const row = entry(id,label,badge(contact.type),name,own ? route(contact) :
+          route(contact) + (by === "near" ? fromHere(contact) || " · No distance" : " · " + ageText),
           {label:"Contact info",fn:() => viewRecord("contacts",key)}, key === selection.contacts);
         if (contact.advert) row.querySelector("small").title = "Last advert · " + stamp(contact.advert);
         const manage = contact.type === 2;
@@ -1924,6 +1967,11 @@
     renderContacts();
   }
   $("type").onchange = filterContacts;
+  try { $("order").value = localStorage.getItem("contactOrder") || "heard"; } catch {}
+  $("order").onchange = () => {
+    filterContacts();
+    try { localStorage.setItem("contactOrder",$("order").value); } catch {}
+  };
   bindSearch(contactSearch, $("clearContact"), filterContacts);
   $("showAll").onclick = () => {
     $("type").value = "";
