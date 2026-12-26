@@ -420,7 +420,8 @@ const Companion = (() => {
         return {code, rx:rxPath(b)};
       case 0x8c:
         need(6);
-        return {code, tag:u32(2), data:b.slice(6)};
+        // Tag 0 is a line about a firmware update (MyMesh::pushCompanionOtaProgressLine).
+        return {code, tag:u32(2), data:b.slice(6), ...(b[1] || u32(2) ? {} : {line:string(6)})};
       case 0x8e: {
         // Control pushes include unrelated traffic. Ignore malformed discovery payloads.
         if ((b[4] & 0xf0) !== 0x90 || (b.length !== 18 && b.length !== 42)) return {code};

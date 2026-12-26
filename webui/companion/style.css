@@ -86,7 +86,7 @@ nav { align-self:stretch; gap:0 }
 nav button { padding:0 1rem; height:100%; border-radius:0; font-size:.9375rem }
 nav [aria-current] { color:white; background:#343a40; box-shadow:inset 0 -3px #6ea8fe }
 .count { min-width:1.375rem; padding:.125rem .4rem; border-radius:999px; font-weight:650; font-size:.75rem; text-align:center }
-#notice, #volatile { padding:.5rem 1rem; background:var(--card); color:var(--blue); border-bottom:1px solid var(--rule) }
+#notice, #volatile, #update { padding:.5rem 1rem; background:var(--card); color:var(--blue); border-bottom:1px solid var(--rule) }
 section, article, aside, #log, #panels, #settingsIndex, #admin, .term-buffer { min-height:0; flex:1 }
 #chats, #device { display:grid; grid-template-rows:100%; grid-template-columns:clamp(19rem,29%,25rem) 1fr }
 main, article, aside, #remoteTools, .console, .term { display:flex; flex-direction:column }

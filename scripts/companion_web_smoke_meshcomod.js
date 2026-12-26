@@ -671,6 +671,67 @@ const cases = {
     assert.equal(await writes(), before);
   },
 
+  async "an update that fails"(page) {
+    await shorten(page, 10000, 600);
+    await login(page);
+    await page.click("[data-view=device]");
+    await radio({update:["OTA: connecting", "OTA: downloading 10%"]});
+    await page.locator("#update").getByText("Updating the radio").waitFor();
+    await page.locator("#update").getByText("OTA: downloading 10%", {exact:true}).waitFor();
+    // One request before the next line, longer than the request timeout.
+    await page.click("#refresh");
+    await page.waitForTimeout(400);
+    await radio({update:["OTA: downloading 60%"]});
+    await page.waitForTimeout(800);
+    await page.locator("#update").getByText("OTA: downloading 60%", {exact:true}).waitFor();
+    assert.equal(await page.textContent("#status"), "Connected");
+    await radio({resume:true});
+    await page.getByText("Stats updated.").waitFor();
+    assert(await page.isHidden("#update"));
+    // The timeout works again.
+    await page.evaluate(() => window.rewrite = data => data[0] === 12 ? false : undefined);
+    await page.click("#refresh");
+    await status(page, "Disconnected");
+  },
+
+  async "an update during a request"(page) {
+    await shorten(page, 10000, 600);
+    await login(page);
+    await page.click("[data-view=device]");
+    await page.evaluate(() => window.rewrite = data => data[0] === 12 ? false : undefined);
+    await page.click("#refresh");
+    await radio({update:["OTA: connecting"]});
+    await page.waitForTimeout(900);
+    assert.equal(await page.textContent("#status"), "Connected");
+    // The answer is lost for good, so the timeout runs after the update.
+    await radio({resume:true, messages:[{from:0, text:"River: back", time:1800000200}]});
+    await status(page, "Disconnected");
+  },
+
+  async "an update that restarts the radio"(page) {
+    await login(page);
+    await radio({update:["OTA: verifying"]});
+    await page.locator("#update").getByText("Updating the radio").waitFor();
+    await radio({restart:1.5});
+    await page.locator("#status").getByText("The radio is restarting", {exact:true}).waitFor();
+    assert(await page.isHidden("#update"));
+    // It stays that way while the radio does not answer. Its sessions are gone, so the login comes back.
+    await page.waitForTimeout(500);
+    assert.equal(await page.textContent("#status"), "The radio is restarting");
+    await page.locator("#login").waitFor();
+    await page.fill("#password", "meshcore");
+    await page.press("#password", "Enter");
+    await connected(page);
+  },
+
+  async "a restart without a close"(page) {
+    await shorten(page, 10000, 600);
+    await login(page);
+    // esp_restart() ends the connection without a word, right after a last push.
+    await radio({update:["OTA: rebooting"]});
+    await page.locator("#status").getByText("The radio is restarting", {exact:true}).waitFor();
+  },
+
   // Keep this one last: it renames the node and adds a contact and a channel.
   async "names with markup stay text"(page) {
     const bad = "<img src=x onerror=self.p=1>";
