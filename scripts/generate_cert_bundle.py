@@ -83,10 +83,9 @@ def download_cacert_file(source):
             f.write(response.text)
 
         status('Certificate bundle downloaded to: %s' % output_file)
-    elif os.path.exists(os.path.join(certs_dir, "cacert.pem")):
-        status('Using the certificate bundle of an earlier build.')
     else:
-        raise SystemExit('No certificate bundle: the download failed and there is none from an earlier build.')
+        # Not the file of an earlier build: that can be another env's source.
+        raise SystemExit('No certificate bundle: the download failed.')
 
 def status(msg):
     """ Print status message to stderr """
