@@ -303,8 +303,8 @@ Bytes 7+: Message Text (UTF-8, variable length)
 ```
 Byte 0:                         0x3E
 Byte 1:                         Channel Index (0 .. max_channels-1)
-Byte 2:                         Path Length (0xFF = flood, otherwise actual path length)
-Bytes 3 .. 2+path_len:          Path (omitted when path_len == 0xFF)
+Byte 2:                         Path Length (0xFF = flood, otherwise encoded: low 6 bits = hop count, top 2 bits = hash size - 1)
+Next hops * hash_size bytes:    Path (omitted when byte 2 is 0xFF)
 Next 2 bytes (little-endian):   Data Type (`data_type`, uint16)
 Remaining bytes:                Binary payload (variable length)
 ```
@@ -366,7 +366,7 @@ Byte 0:                 0x1B (packet type)
 Byte 1:                 SNR (signed int8, scaled ×4 — divide by 4.0 to recover dB)
 Bytes 2-3:              Reserved (clients MUST ignore)
 Byte 4:                 Channel Index (0 .. max_channels-1)
-Byte 5:                 Path Length (actual path length when flooded, otherwise 0xFF for direct)
+Byte 5:                 Path Length (encoded path_len of the packet when flooded, 0xFF for direct; no path bytes follow)
 Bytes 6-7:              Data Type (uint16 little-endian)
 Byte 8:                 Data Length
 Bytes 9 .. 8+data_len:  Payload
@@ -570,7 +570,7 @@ Messages are received via the TX characteristic (notifications). The device send
 ```
 Byte 0: 0x07 (packet type)
 Bytes 1-6: Public Key Prefix (6 bytes, hex)
-Byte 7: Path Length
+Byte 7: Path Length (0xFF = direct, otherwise encoded: low 6 bits = hop count, top 2 bits = hash size - 1; no path bytes follow)
 Byte 8: Text Type
 Bytes 9-12: Timestamp (32-bit little-endian)
 Bytes 13-16: Signature (4 bytes, only if txt_type == 2)
@@ -583,7 +583,7 @@ Byte 0: 0x10 (packet type)
 Byte 1: SNR (signed byte, multiplied by 4)
 Bytes 2-3: Reserved
 Bytes 4-9: Public Key Prefix (6 bytes, hex)
-Byte 10: Path Length
+Byte 10: Path Length (0xFF = direct, otherwise encoded: low 6 bits = hop count, top 2 bits = hash size - 1; no path bytes follow)
 Byte 11: Text Type
 Bytes 12-15: Timestamp (32-bit little-endian)
 Bytes 16-19: Signature (4 bytes, only if txt_type == 2)
@@ -634,7 +634,7 @@ def parse_contact_message(data):
 ```
 Byte 0: 0x08 (packet type)
 Byte 1: Channel Index (0 .. max_channels-1)
-Byte 2: Path Length
+Byte 2: Path Length (0xFF = direct, otherwise encoded: low 6 bits = hop count, top 2 bits = hash size - 1; no path bytes follow)
 Byte 3: Text Type
 Bytes 4-7: Timestamp (32-bit little-endian)
 Bytes 8+: Message Text (UTF-8)
@@ -646,7 +646,7 @@ Byte 0: 0x11 (packet type)
 Byte 1: SNR (signed byte, multiplied by 4)
 Bytes 2-3: Reserved
 Byte 4: Channel Index (0 .. max_channels-1)
-Byte 5: Path Length
+Byte 5: Path Length (0xFF = direct, otherwise encoded: low 6 bits = hop count, top 2 bits = hash size - 1; no path bytes follow)
 Byte 6: Text Type
 Bytes 7-10: Timestamp (32-bit little-endian)
 Bytes 11+: Message Text (UTF-8)
