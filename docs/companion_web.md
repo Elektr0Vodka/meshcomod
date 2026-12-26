@@ -18,8 +18,9 @@ settings. There is nothing to install and nothing is loaded from the internet.
   told that there is no place. Nobody is pushed out to make room for it.
 
 > Hardware testing note: on one Heltec V4, from Windows, the page opens, logs in and
-> sends messages next to a phone on Bluetooth and RTFM-EV on TCP. The other functions
-> are tested in a browser against a simulated radio only. Phones, other browsers and
+> sends messages next to a phone on Bluetooth and RTFM-EV on TCP. The map, sorting and
+> replies were tried there too. The other functions are tested in a browser against a
+> simulated radio only. Phones, other browsers and
 > two such radios on one network were not tried.
 
 ---
