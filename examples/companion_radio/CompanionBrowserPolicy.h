@@ -9,6 +9,8 @@
 
 // A browser gets no live copy of a message, only the "message waiting" push: its page takes a message as the answer
 // to an open sync request.
+// Messages come at the next sync, but channel data (27) does not: no sync sends it, to any client. So a browser does
+// not get channel data at all.
 inline bool browserGetsBroadcast(uint8_t code) {
   switch (code) {
     case 7:    // RESP_CODE_CONTACT_MSG_RECV

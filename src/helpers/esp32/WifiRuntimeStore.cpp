@@ -231,9 +231,18 @@ bool wifiConfigGetWsTicket() {
 }
 
 bool wifiConfigSetWsTicket(bool on) {
-  if (!s_begun) wifiConfigBegin();
+  const bool before = wifiConfigGetWsTicket();
   s_prefs.end();
-  const bool ok = s_prefs.begin(WIFI_CONFIG_NAMESPACE, false) && s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, on ? 1 : 0) > 0;
+  bool ok = false;
+  if (s_prefs.begin(WIFI_CONFIG_NAMESPACE, false)) {
+    s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, on ? 1 : 0);
+    // Without NVS and without an SD card the value is only kept in RAM, and still counts as written. A new object
+    // reads what is really stored.
+    SdNvsPrefs stored;
+    ok = stored.begin(WIFI_CONFIG_NAMESPACE, true) && stored.getUChar(WIFI_CONFIG_WS_TICKET_KEY, 2) == (on ? 1 : 0);
+    stored.end();
+    if (!ok) s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, before ? 1 : 0);
+  }
   s_prefs.end();
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
   return ok;
