@@ -503,7 +503,10 @@ void WebSocketCompanionServer::acceptNewClients() {
     // hasClient() already accepts, so it is only asked with a place free. The rest waits in the listen queue.
     if (h.in_use || !_server.hasClient()) continue;
     h.client = _server.accept();
-    if (!stillConnected(h.client)) continue;
+    if (!stillConnected(h.client)) {   // already gone: do not keep its socket until this place is used again
+      h.client.stop();
+      continue;
+    }
     h.in_use = true;
     h.waits_for_place = false;
     h.accept_ms = millis();

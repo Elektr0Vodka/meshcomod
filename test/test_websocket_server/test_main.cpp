@@ -200,6 +200,13 @@ TEST_F(ServerTest, ClosesATooLongRequest) {
   EXPECT_TRUE(s->closed);
 }
 
+TEST_F(ServerTest, AConnectionThatIsDeadOnArrivalIsClosedAtOnce) {
+  Socket s = dial("");
+  s->gone = true;
+  pass();
+  EXPECT_TRUE(s->closed);
+}
+
 TEST_F(ServerTest, OnlyTwoHandshakesAtATime) {
   Socket a = dial("GET"), b = dial("GET"), web = dial(BROWSER);
   pass();
