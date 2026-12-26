@@ -202,6 +202,121 @@ const cases = {
     assert.equal(await writes(), before);
   },
 
+  async "grouped settings of another app stay"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    const word = n => [...new Uint8Array(new Uint32Array([n]).buffer)];
+    const start = [1, ...Array(7).fill(0), ...text("Phone")];
+    const other = async (...frames) => (await ask(phone, frames)).map(rows => rows[0]);
+    const u32 = (row, i) => Buffer.from(row).readInt32LE(i);
+    const saved = async (panel, message) => {
+      await page.click(panel + " button.primary");
+      await page.locator(panel + " output").getByText(message, {exact:true}).waitFor();
+    };
+    await login(page);
+    await page.click("[data-view=device]");
+
+    // Radio: the phone changes the frequency, turns on repeat and changes the path mode. The page changes SF.
+    const radioFrame = (freq, bw, sf, cr, repeat) => [11, ...word(freq), ...word(bw), sf, cr, repeat];
+    await other(radioFrame(918000, 62500, 8, 5, 1), [61, 0, 2]);
+    await page.fill("#sf", "9");
+    await page.fill("#rx", "3");  // open edit in another panel
+    await saved("#radio", "Radio saved.");
+    let [self, info] = await other(start, [22, 3]);
+    assert.deepEqual([u32(self, 48), u32(self, 52), self[56], self[57], info[80], info[81]], [918000, 62500, 9, 5, 1, 2]);
+    assert.equal(await page.inputValue("#freq"), "918");
+    assert.equal(await page.inputValue("#pathMode"), "2");
+    assert(await page.isChecked("#repeat"));
+    assert.equal(await page.inputValue("#rx"), "3");
+
+    // Both change SF, the phone also changes CR. The user wins, and the CR stays.
+    await other(radioFrame(918000, 62500, 11, 7, 1));
+    await page.fill("#sf", "10");
+    await saved("#radio", "Radio saved.");
+    [self] = await other(start);
+    assert.deepEqual([self[56], self[57]], [10, 7]);
+
+    // The rules hold for the merged values: the phone turns repeat on, the page picks a frequency without it.
+    await other(radioFrame(918000, 62500, 11, 7, 0));
+    await page.fill("#sf", "9");
+    await saved("#radio", "Radio saved.");
+    assert.equal(await page.isChecked("#repeat"), false);
+    await other(radioFrame(918000, 62500, 10, 7, 1));
+    await page.fill("#freq", "915");
+    await saved("#radio", "Choose an allowed repeat frequency or turn off Client Repeat.");
+    assert.equal(await page.inputValue("#freq"), "915");
+    await page.fill("#freq", "918");
+    // The console of another app accepts 200 MHz, this command does not.
+    await other([11, ...word(918000), ...word(62500), 10, 7, 0], [66, ...text("set radio 200,62.5,10,7")]);
+    await page.fill("#sf", "12");
+    await saved("#radio", "Frequency (MHz) must be from 300 to 2500. The radio has 200.");
+    [self] = await other(start);
+    assert.deepEqual([u32(self, 48), self[56]], [200000, 10]);
+    await page.fill("#freq", "869.618");
+    await saved("#radio", "Radio saved.");
+    [self] = await other(start);
+    assert.deepEqual([u32(self, 48), self[56], self[57]], [869618, 12, 7]);
+
+    // Tuning: the phone changes the airtime factor.
+    await other([21, ...word(0), ...word(2500)]);
+    await saved("#tuning", "Tuning saved.");
+    let [tuning] = await other([43]);
+    assert.deepEqual([u32(tuning, 1), u32(tuning, 5)], [3000, 2500]);
+    assert.equal(await page.inputValue("#airtime"), "2.5");
+
+    // Position: the phone changes the longitude and the name.
+    await other([14, ...word(47500000), ...word(-100000000)], [8, ...text("Phone name")]);
+    await page.fill("#lat", "40");
+    await saved("#identity", "Public info saved.");
+    [self] = await other(start);
+    assert.deepEqual([u32(self, 36), u32(self, 40), Buffer.from(self.slice(58)).toString()], [40000000, -100000000, "Phone name"]);
+    assert.equal(await page.inputValue("#lon"), "-100");
+    assert.equal(await page.inputValue("#name"), "Phone name");
+    assert.equal(await page.textContent("#node"), "Phone name");
+
+    // Auto-add: the phone changes one type and the hop limit. The page changes another type.
+    await other([58, 0b1100, 4]);
+    await page.check("#auto4");
+    await saved("#adding", "Contact settings saved.");
+    let [auto] = await other([59]);
+    assert.deepEqual(auto, [25, 0b11100, 4]);
+    assert(await page.isChecked("#auto3"));
+    assert.equal(await page.inputValue("#hops"), "3");
+    await other([58, 0b11101, 4]);
+    await page.fill("#hops", "");
+    await saved("#adding", "Contact settings saved.");
+    [auto] = await other([59]);
+    assert.deepEqual(auto, [25, 0b11101, 0]);
+  },
+
+  async "nothing is saved without a fresh read"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=device]");
+    const failure = "Could not read the current settings from the radio. Nothing was saved.";
+    const writes = () => page.evaluate(() => window.sent.filter(data => [8, 11, 12, 14, 21, 38, 58, 61].includes(data[0])));
+    // The radio refuses each read.
+    await page.evaluate(() => window.rewrite = data => [5, 13, 23, 25].includes(data[0]) ? Uint8Array.of(1, 4) : undefined);
+    for (const [panel, field, value] of [["#identity", "#lat", "40"], ["#radio", "#sf", "9"], ["#tuning", "#rx", "2"],
+        ["#adding", "#hops", "2"]]) {
+      await page.fill(field, value);
+      await page.click(panel + " button.primary");
+      await page.locator(panel + " output.error").getByText(failure, {exact:true}).waitFor();
+      assert.equal(await page.inputValue(field), value);
+    }
+    await page.selectOption("#base", "0");
+    await page.click("#other button.primary");
+    await page.locator("#other output.error").getByText(failure, {exact:true}).waitFor();
+    assert.deepEqual(await writes(), []);
+    // The connection ends during the read.
+    await page.evaluate(() => window.rewrite = data => data[0] === 23 ? false : undefined);
+    await page.click("#tuning button.primary");
+    await page.waitForFunction(() => window.sent.at(-1)[0] === 43);
+    await radio({close:1013});
+    await page.locator("#notice").getByText(failure, {exact:true}).waitFor();
+    assert.deepEqual(await writes(), []);
+  },
+
   async "an update that fails"(page) {
     await shorten(page, 10000, 600);
     await login(page);

@@ -30,11 +30,10 @@ function statusRows({remote, core = remote, radio = remote, packets = remote}) {
   return device.concat(traffic);
 }
 
-async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, isCurrent}) {
+async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent}) {
   const {cmd} = Companion;
   const request = link.request.bind(link);
   const version = device.version;
-  const number = id => $(id).valueAsNumber;
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
@@ -178,60 +177,109 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     return "Advert sent.";
   });
 
-  // CMD_SET_OTHER_PARAMS writes these fields in this order, up to the last one sent.
-  const fields = ["manual","telemetry","policy","multi"];
-  // Each control owns some bits of a field.
-  const shared = {manual:["manual",1], base:["telemetry",3], location:["telemetry",12],
-    environment:["telemetry",48], policy:["policy",255], multi:["multi",255]};
-  const bits = id => self[shared[id][0]] & shared[id][1];
-  const lowest = id => shared[id][1] & -shared[id][1];
-  const chosen = id => ($(id).type === "checkbox" ? Number(check(id)) : Number($(id).value)) * lowest(id);
-  const edited = id => $(id).type === "checkbox" ? check(id) !== !!bits(id) : chosen(id) !== bits(id);
+  // Other clients can change these too. Each control: the last read values, a field, and the bits it owns.
+  const controls = {manual:[self,"manual",1], base:[self,"telemetry",3], location:[self,"telemetry",12],
+    environment:[self,"telemetry",48], policy:[self,"policy",255], multi:[self,"multi",255],
+    repeat:[device,"repeat"], pathMode:[device,"pathMode"], rx:[tuning,"rx"], airtime:[tuning,"airtime"],
+    hops:[auto,"limit"]};
+  for (const id of ["name","lat","lon","freq","bw","sf","cr","power"]) controls[id] = [self,id];
+  for (let i = 0; i < 5; i++) controls["auto" + i] = [auto,"flags",1 << i];
+  const reads = new Map([[self,() => link.start()], [device,() => request(cmd.query(),13)],
+    [tuning,() => request(cmd.tuning(),23)], [auto,() => request(cmd.autoAdd(),25)]]);
+
+  // The value of a control for a set of fields. A hop limit of 0 means none.
+  function shown(id, values = controls[id][0]) {
+    const [,field,mask] = controls[id], value = values[field];
+    if (id === "hops") return value ? value - 1 : "";
+    const part = mask ? (value & mask) / (mask & -mask) : value;
+    return $(id).type === "checkbox" ? !!part : part;
+  }
+  function chosen(id) {
+    const el = $(id);
+    if (el.type === "checkbox") return el.checked;
+    if (id === "name") return el.value.trim();
+    return el.value === "" ? "" : Number(el.value);
+  }
+  const edited = id => chosen(id) !== shown(id);
   function fill(id) {
-    const el = $(id), value = bits(id) / lowest(id);
-    if (el.type === "checkbox") el.checked = !!value;
+    const el = $(id), value = shown(id);
+    if (el.type === "checkbox") el.checked = value;
     else {
-      if (value === 3 && !el.querySelector('[value="3"]')) el.add(new Option("Device value (3)",3));
+      // Only the telemetry modes have two bits.
+      if (controls[id][2] && value === 3 && !el.querySelector('[value="3"]')) el.add(new Option("Device value (3)",3));
       el.value = value;
     }
   }
-  // Another client may have changed these since the page read them. Read them again, and write
-  // only the bits that the user edited.
-  async function saveOther(...ids) {
-    const edits = ids.filter(edited).map(id => [id, chosen(id)]);
-    if (!edits.length) return;
-    const latest = await link.start();
-    const values = {};
-    for (const field of fields) values[field] = latest[field];
-    let last = 0;
-    for (const [id, value] of edits) {
-      const [field, mask] = shared[id];
-      values[field] = values[field] & ~mask | value;
-      last = Math.max(last, fields.indexOf(field));
-    }
-    await request(cmd.other(...fields.slice(0,last + 1).map(field => values[field])));
-    // Show what the others changed, but keep edits that are not saved yet.
-    const untouched = Object.keys(shared).filter(id => !edits.some(([mine]) => mine === id) && !edited(id));
-    Object.assign(self, values);
+  // Read what the radio has now, and show it where the user has no open edit.
+  async function readAgain(sources) {
+    const replies = [];
+    for (const source of sources) replies.push([source, await reads.get(source)()]);
+    const untouched = Object.keys(controls).filter(id => sources.has(controls[id][0]) && !edited(id));
+    for (const [source, reply] of replies) Object.assign(source, reply);
     untouched.forEach(fill);
     $("manual").onchange();
     publicInfo();
+    return Object.assign({}, ...replies.map(([,reply]) => reply));
+  }
+  // Put the edits into fresh values and let write() send them. Its second argument tells if a field differs
+  // from the radio. If another client changed the same field, the edit wins.
+  async function save(ids, write) {
+    const edits = ids.filter(edited).map(id => [id, chosen(id)]);
+    if (!edits.length) return;
+    const sources = new Set(ids.map(id => controls[id][0]));
+    let fresh;
+    try {
+      fresh = await readAgain(sources);
+    } catch {
+      const failure = "Could not read the current settings from the radio. Nothing was saved.";
+      if (!isCurrent()) notice(failure, true);
+      throw Error(failure);
+    }
+    const next = {...fresh};
+    for (const [id, value] of edits) {
+      const [,field,mask] = controls[id];
+      next[field] = id === "hops" ? (value === "" ? 0 : value + 1) :
+        mask ? next[field] & ~mask | value * (mask & -mask) : value;
+    }
+    try {
+      await write(next, (...fields) => fields.some(field => next[field] !== fresh[field]));
+    } catch (error) {
+      // One of several writes may have succeeded.
+      if (isCurrent()) await readAgain(sources).catch(() => {});
+      throw error;
+    }
+    try {
+      await readAgain(sources);
+    } catch {
+      throw Error("Saved, but the radio did not return its settings.");
+    }
+    for (const [id, value] of edits) if (chosen(id) === value) fill(id);
+  }
+  // The form checks what the user typed. This also covers values that another client set.
+  function checkLimits(next, ...ids) {
+    for (const id of ids) {
+      const {min, max, parentElement} = $(id), value = shown(id, next);
+      if (value === "" || (value >= Number(min) && value <= Number(max))) continue;
+      throw Error(parentElement.firstChild.textContent + " must be from " + min + " to " + max + ". The radio has " + value + ".");
+    }
+  }
+  // CMD_SET_OTHER_PARAMS writes these fields in this order, up to the last one sent.
+  async function writeOther(next, differs) {
+    const fields = ["manual","telemetry","policy","multi"];
+    while (fields.length && !differs(fields.at(-1))) fields.pop();
+    if (fields.length) await request(cmd.other(...fields.map(field => next[field])));
   }
   $("policy").parentElement.hidden = version < 7;
   fill("policy");
   bind("identity", async () => {
-    const name = $("name").value.trim(), lat = number("lat"), lon = number("lon");
-    if (name !== self.name) {
-      await request(cmd.name(name));
-      self.name = name;
-      publicInfo();
-    }
-    if (lat !== self.lat || lon !== self.lon) {
-      await request(cmd.position(lat,lon));
-      Object.assign(self, {lat,lon});
-    }
-    if (version >= 7) await saveOther("policy");
-    publicInfo();
+    await save(["name","lat","lon", ...(version >= 7 ? ["policy"] : [])], async (next, differs) => {
+      if (differs("name")) await request(cmd.name(next.name));
+      if (differs("lat","lon")) {
+        checkLimits(next,"lat","lon");
+        await request(cmd.position(next.lat,next.lon));
+      }
+      await writeOther(next,differs);
+    });
     return "Public info saved.";
   });
 
@@ -251,26 +299,24 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   if (repeat) $("ranges").textContent = "Allowed frequencies in MHz · " +
     repeat.ranges.map(([lo,hi]) => lo === hi ? lo : lo + "–" + hi).join(", ");
   bind("radio", async () => {
-    const freq = number("freq"), bw = number("bw"), sf = number("sf"), cr = number("cr"), power = number("power");
-    const enabled = repeat?.ranges.length ? check("repeat") : device.repeat;
-    const pathMode = Number($("pathMode").value);
-    if (freq !== self.freq || bw !== self.bw || sf !== self.sf || cr !== self.cr || enabled !== device.repeat) {
-      if (enabled && !repeat?.ranges.some(([lo,hi]) => freq >= lo && freq <= hi)) {
-        throw Error("Choose an allowed repeat frequency or turn off Client Repeat.");
+    const ids = ["freq","bw","sf","cr","power"];
+    if (device.repeat !== undefined) ids.push("repeat");
+    if (device.pathMode !== undefined) ids.push("pathMode");
+    await save(ids, async (next, differs) => {
+      if (differs("freq","bw","sf","cr","repeat")) {
+        checkLimits(next,"freq","bw","sf","cr");
+        if (next.repeat && !repeat?.ranges.some(([lo,hi]) => next.freq >= lo && next.freq <= hi)) {
+          throw Error("Choose an allowed repeat frequency or turn off Client Repeat.");
+        }
+        if (version >= 9 && next.repeat === undefined) throw Error("Radio didn’t report its repeat state.");
+        await request(cmd.radio(next.freq,next.bw,next.sf,next.cr,next.repeat));
       }
-      if (version >= 9 && device.repeat === undefined) throw Error("Radio didn’t report its repeat state.");
-      await request(cmd.radio(freq,bw,sf,cr,enabled));
-      Object.assign(self, {freq,bw,sf,cr});
-      device.repeat = enabled;
-    }
-    if (power !== self.power) {
-      await request(cmd.power(power));
-      self.power = power;
-    }
-    if (device.pathMode !== undefined && pathMode !== device.pathMode) {
-      await request(cmd.pathMode(pathMode));
-      device.pathMode = pathMode;
-    }
+      if (differs("power")) {
+        checkLimits(next,"power");
+        await request(cmd.power(next.power));
+      }
+      if (differs("pathMode")) await request(cmd.pathMode(next.pathMode));
+    });
     return "Radio saved.";
   });
   $("tuning").hidden = !tuning;
@@ -278,7 +324,11 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     $("rx").value = tuning.rx;
     $("airtime").value = tuning.airtime;
     bind("tuning", async () => {
-      await request(cmd.setTuning(number("rx"), number("airtime")));
+      await save(["rx","airtime"], async (next, differs) => {
+        if (!differs("rx","airtime")) return;
+        checkLimits(next,"rx","airtime");
+        await request(cmd.setTuning(next.rx,next.airtime));
+      });
       return "Tuning saved.";
     });
   }
@@ -290,21 +340,18 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("manual").onchange();
   $("autoConfig").hidden = !auto;
   if (auto) {
-    for (let i = 0; i < 5; i++) $("auto" + i).checked = !!(auto.flags & (1 << i));
+    for (let i = 0; i < 5; i++) fill("auto" + i);
     $("hops").parentElement.hidden = $("hopHint").hidden = auto.limit === undefined;
-    $("hops").value = auto.limit ? auto.limit - 1 : "";
+    fill("hops");
   }
   bind("adding", async () => {
-    if (auto) {
-      let flags = auto.flags & ~31;
-      for (let i = 0; i < 5; i++) if (check("auto" + i)) flags |= 1 << i;
-      const limit = auto.limit === undefined ? undefined : $("hops").value ? number("hops") + 1 : 0;
-      if (flags !== auto.flags || limit !== auto.limit) {
-        await request(cmd.setAutoAdd(flags, limit));
-        Object.assign(auto, {flags, limit});
-      }
-    }
-    if (version >= 5) await saveOther("manual");
+    if (auto) await save(["auto0","auto1","auto2","auto3","auto4", ...(auto.limit === undefined ? [] : ["hops"])],
+      async (next, differs) => {
+        if (!differs("flags","limit")) return;
+        checkLimits(next,"hops");
+        await request(cmd.setAutoAdd(next.flags,next.limit));
+      });
+    if (version >= 5) await save(["manual"], writeOther);
     return "Contact settings saved.";
   });
   $("other").hidden = version < 5;
@@ -316,7 +363,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("multi").parentElement.hidden = version < 7;
   fill("multi");
   bind("other", async () => {
-    await saveOther(...modes, ...(version >= 7 ? ["multi"] : []));
+    await save([...modes, ...(version >= 7 ? ["multi"] : [])], writeOther);
     return "Preferences saved.";
   });
 

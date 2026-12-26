@@ -496,7 +496,7 @@
           this.rx.track(message,message.receptions[0].at);
         }
       }
-      const ui = {link:this, $, element, readings, now, confirmAction};
+      const ui = {link:this, $, element, readings, now, confirmAction, notice};
       this.admin = setupAdmin({...ui, contacts, resolveHash, stamp});
       await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
