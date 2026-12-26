@@ -8,8 +8,8 @@ settings. There is nothing to install and nothing is loaded from the internet.
 
 * **Board:** Heltec WiFi LoRa 32 V4 with the OLED, env
   `heltec_v4_companion_radio_usb_tcp_web`.
-* **Optional:** only this build has it. It is not in the releases, so you build it
-  yourself.
+* **Optional:** only this build has it. Every other build, such as
+  `heltec_v4_companion_radio_usb_tcp`, is without it.
 * **Works next to your other apps:** the phone app (Bluetooth), RTFM-EV (TCP),
   Home Assistant (WebSocket), USB and other clients stay connected while the page
   is open.
@@ -26,19 +26,49 @@ settings. There is nothing to install and nothing is loaded from the internet.
 
 ## 1. Flash the web build
 
-Build it (see [supported devices](../README.md#supported-devices) for the build
-setup). The build needs the Python package `zopfli==0.4.3` in the Python that
-PlatformIO uses. If it is missing, the build stops and prints the command to run.
+Download it from a release or build it. Which file you need depends on the radio:
+the one that ends in `-merged.bin` is the whole flash, written from `0x0`. The
+other `.bin` files are the app only.
+
+**From a release**
+
+Open the [releases](https://github.com/Elektr0Vodka/meshcomod/releases) and pick a
+`companion-` release that has files for `heltec_v4_companion_radio_usb_tcp_web`.
+Older releases have none. Take one of these, with `_web` in its name:
+
+| Your radio | File |
+| --- | --- |
+| New, or with other firmware | `heltec_v4_companion_radio_usb_tcp_web-<version>-<hash>-merged.bin` |
+| Already runs meshcomod | `heltec_v4_companion_radio_usb_tcp_web-<version>-<hash>.bin` |
+
+You do not need the `.partsig` file or the other files with this name.
+
+**Or build it**
+
+See [supported devices](../README.md#supported-devices) for the build setup. The
+build needs the Python package `zopfli==0.4.3` in the Python that PlatformIO uses.
+If it is missing, the build stops and prints the command to run.
 
 ```bash
 export FIRMWARE_VERSION=v1.19.0.1   # your version
 sh build.sh build-firmware heltec_v4_companion_radio_usb_tcp_web
 ```
 
-The build makes two files in `out/`: one that ends in `-merged.bin` and one
-without that. Which one you need depends on the radio.
+The files are in `out/`.
 
-**A new V4, over USB**
+**A new V4, or one with other firmware, over USB**
+
+If the radio has other firmware now, such as standard MeshCore, back up its key
+first. The key is what makes it the same node to your contacts.
+
+* Companion firmware: in the MeshCore app, open Settings, press `Export Settings`,
+  choose `Select All` and confirm (see the [FAQ](faq.md), 6.7). Keep the file
+  private, because it can hold the key. Check that it does before you go on. After
+  flashing, `Import Settings` in the app puts it back.
+* Repeater or room server firmware: send `get prv.key` on the USB serial console
+  and keep the answer (see the [FAQ](faq.md), 3.5).
+
+Then:
 
 1. Connect the radio over USB and open
    [flasher.meshcomod.com](https://flasher.meshcomod.com).
@@ -48,7 +78,7 @@ without that. Which one you need depends on the radio.
 3. Continue with step 2 below.
 
 This file is written from `0x0` and erases stored settings such as the Wi-Fi
-network. Do not use it on a radio whose settings you want to keep.
+network. Do not use it on a meshcomod radio whose settings you want to keep.
 
 **A radio that already runs meshcomod, over Wi-Fi**
 
@@ -62,8 +92,13 @@ Do not write that file over USB at a fixed address instead. After an earlier
 update over Wi-Fi the radio may start from the other place, and then still runs the
 old firmware.
 
-`ota check` and `ota update` find no build for this env, because none is
-published. Flashing a released `usb_tcp` image removes the web client.
+**Later updates**
+
+Once the web build is in a stable release, `ota check` and `ota update` on a web
+build find it, see [companion manifest OTA](companion_manifest_ota.md). Before
+that there is nothing for them to find. Pre-releases are never offered. A radio
+with the plain `usb_tcp` build is only offered that build, and flashing it removes
+the web client.
 
 ## 2. Turn Wi-Fi on
 
