@@ -1,0 +1,208 @@
+#include <gtest/gtest.h>
+
+#include <string>
+
+// Decides whether Wi-Fi and BLE may start on an ESP32 companion, and what the user is
+// told when one may not. Pure functions, so they run on `native`.
+#include "../../src/helpers/esp32/RadioStartPolicy.h"
+
+using namespace RadioStartPolicy;
+
+namespace {
+
+const Limits kLimits = {50 * 1024, 20 * 1024};
+const Heap kPlenty = {120 * 1024, 80 * 1024};
+
+WifiInputs wifiWithNetwork(Heap heap) {
+  WifiInputs in;
+  in.radio_enabled = true;
+  in.has_network = true;
+  in.driver_ready = false;
+  in.check_memory = true;
+  in.heap = heap;
+  return in;
+}
+
+BleInputs bleWanted(Heap heap) {
+  BleInputs in;
+  in.wanted = true;
+  in.last_start_hung = false;
+  in.check_memory = true;
+  in.heap = heap;
+  return in;
+}
+
+}  // namespace
+
+// ---- memory check -------------------------------------------------------------
+
+TEST(RadioStart, EnoughMemoryStartsBoth) {
+  EXPECT_EQ(Reason::Running, decideWifi(wifiWithNetwork(kPlenty), kLimits));
+  EXPECT_EQ(Reason::Running, decideBle(bleWanted(kPlenty), kLimits));
+}
+
+TEST(RadioStart, ExactlyAtTheLimitsStarts) {
+  const Heap at = {kLimits.min_free, kLimits.min_block};
+  EXPECT_EQ(Reason::Running, decideWifi(wifiWithNetwork(at), kLimits));
+  EXPECT_EQ(Reason::Running, decideBle(bleWanted(at), kLimits));
+}
+
+TEST(RadioStart, TooLittleFreeHeapRefusesEither) {
+  const Heap low = {kLimits.min_free - 1, kLimits.min_block};
+  EXPECT_EQ(Reason::LowMemory, decideWifi(wifiWithNetwork(low), kLimits));
+  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(low), kLimits));
+}
+
+TEST(RadioStart, EnoughFreeHeapInSmallPiecesRefusesEither) {
+  const Heap split = {200 * 1024, kLimits.min_block - 1};
+  EXPECT_EQ(Reason::LowMemory, decideWifi(wifiWithNetwork(split), kLimits));
+  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(split), kLimits));
+}
+
+TEST(RadioStart, BoardsWithoutTheMemoryCheckKeepBothRadios) {
+  // PSRAM boards: started without a check before, and still are.
+  const Heap low = {10 * 1024, 4 * 1024};
+  WifiInputs wifi = wifiWithNetwork(low);
+  wifi.check_memory = false;
+  BleInputs ble = bleWanted(low);
+  ble.check_memory = false;
+  EXPECT_EQ(Reason::Running, decideWifi(wifi, kLimits));
+  EXPECT_EQ(Reason::Running, decideBle(ble, kLimits));
+}
+
+TEST(RadioStart, DriverThatHoldsItsMemoryMayRestart) {
+  // Wi-Fi off and on again, or a full re-init after a dead link: nothing new to claim.
+  WifiInputs in = wifiWithNetwork({10 * 1024, 4 * 1024});
+  in.driver_ready = true;
+  EXPECT_EQ(Reason::Running, decideWifi(in, kLimits));
+}
+
+// ---- what the user asked for --------------------------------------------------
+
+TEST(RadioStart, NoNetworkMeansBleOnly) {
+  WifiInputs wifi = wifiWithNetwork(kPlenty);
+  wifi.has_network = false;
+  EXPECT_EQ(Reason::NoNetwork, decideWifi(wifi, kLimits));
+  EXPECT_EQ(Reason::Running, decideBle(bleWanted(kPlenty), kLimits));
+}
+
+TEST(RadioStart, SwitchedOffStaysOffWhateverTheMemory) {
+  WifiInputs wifi = wifiWithNetwork(kPlenty);
+  wifi.radio_enabled = false;
+  BleInputs ble = bleWanted(kPlenty);
+  ble.wanted = false;
+  EXPECT_EQ(Reason::Off, decideWifi(wifi, kLimits));
+  EXPECT_EQ(Reason::Off, decideBle(ble, kLimits));
+}
+
+TEST(RadioStart, OffIsReportedBeforeTheHangAndTheMemory) {
+  BleInputs ble = bleWanted({0, 0});
+  ble.wanted = false;
+  ble.last_start_hung = true;
+  EXPECT_EQ(Reason::Off, decideBle(ble, kLimits));
+}
+
+// ---- hang marker --------------------------------------------------------------
+
+TEST(BleHangMarker, HungStartSkipsBleWithAReason) {
+  BleInputs ble = bleWanted(kPlenty);
+  ble.last_start_hung = true;
+  EXPECT_EQ(Reason::LastStartHung, decideBle(ble, kLimits));
+}
+
+TEST(BleHangMarker, SkipsEvenWithoutTheMemoryCheck) {
+  BleInputs ble = bleWanted(kPlenty);
+  ble.check_memory = false;
+  ble.last_start_hung = true;
+  EXPECT_EQ(Reason::LastStartHung, decideBle(ble, kLimits));
+}
+
+TEST(BleHangMarker, CountsOnlyAfterACrashReset) {
+  EXPECT_TRUE(lastBleStartHung(kBleStartMarker, true));
+  // Reset button or power cycle in the middle of a BLE start: try again.
+  EXPECT_FALSE(lastBleStartHung(kBleStartMarker, false));
+}
+
+TEST(BleHangMarker, IgnoresAClearedMarkerAndPowerOnGarbage) {
+  EXPECT_FALSE(lastBleStartHung(0, true));
+  EXPECT_FALSE(lastBleStartHung(0xFFFFFFFFu, true));
+  EXPECT_FALSE(lastBleStartHung(kBleStartMarker ^ 1u, true));
+}
+
+// ---- saved preference ---------------------------------------------------------
+
+TEST(SavedBlePreference, RefusalNeverChangesIt) {
+  const Reason refusals[] = {Reason::Off, Reason::NoNetwork, Reason::LowMemory,
+                             Reason::LastStartHung, Reason::StartFailed};
+  for (Reason r : refusals) {
+    EXPECT_TRUE(savedBlePreference(true, r)) << (int)r;
+    EXPECT_FALSE(savedBlePreference(false, r)) << (int)r;
+  }
+}
+
+TEST(SavedBlePreference, StartedBleIsRememberedAsOn) {
+  EXPECT_TRUE(savedBlePreference(false, Reason::Running));
+  EXPECT_TRUE(savedBlePreference(true, Reason::Running));
+}
+
+// ---- retries ------------------------------------------------------------------
+
+TEST(WifiRetry, WaitsBetweenAttempts) {
+  EXPECT_FALSE(wifiRetryDue(Reason::LowMemory, 0, kWifiRetryMs - 1));
+  EXPECT_TRUE(wifiRetryDue(Reason::LowMemory, 0, kWifiRetryMs));
+}
+
+TEST(WifiRetry, LowMemoryKeepsChecking) {
+  EXPECT_TRUE(wifiRetryDue(Reason::LowMemory, 200, kWifiRetryMs));
+}
+
+TEST(WifiRetry, FailingDriverIsLeftAloneAfterAFewAttempts) {
+  EXPECT_TRUE(wifiRetryDue(Reason::StartFailed, kWifiMaxDriverFailures - 1, kWifiRetryMs));
+  EXPECT_FALSE(wifiRetryDue(Reason::StartFailed, kWifiMaxDriverFailures, kWifiRetryMs));
+  EXPECT_FALSE(wifiRetryDue(Reason::StartFailed, kWifiMaxDriverFailures, 0xFFFFFFFFu));
+}
+
+// ---- texts --------------------------------------------------------------------
+
+TEST(ReasonText, EveryReasonHasItsOwnText) {
+  const Reason all[] = {Reason::Running,   Reason::Off,           Reason::NoNetwork,
+                        Reason::LowMemory, Reason::LastStartHung, Reason::StartFailed};
+  for (Reason a : all) {
+    EXPECT_FALSE(std::string(statusText(a)).empty());
+    for (Reason b : all) {
+      if (a != b) EXPECT_STRNE(statusText(a), statusText(b));
+    }
+  }
+  EXPECT_STREQ("on", statusText(Reason::Running));
+  EXPECT_STREQ("off", statusText(Reason::Off));
+  EXPECT_STREQ("off, not enough memory", statusText(Reason::LowMemory));
+}
+
+TEST(ReasonText, ScreenLinesFitA128PixelDisplay) {
+  const Reason all[] = {Reason::Running,   Reason::Off,           Reason::NoNetwork,
+                        Reason::LowMemory, Reason::LastStartHung, Reason::StartFailed};
+  for (Reason r : all) EXPECT_LE(std::string(screenText(r)).size(), 21u) << screenText(r);
+}
+
+TEST(ReasonText, OnlyRefusalsNeedExplaining) {
+  EXPECT_FALSE(isRefusal(Reason::Running));
+  EXPECT_FALSE(isRefusal(Reason::Off));
+  EXPECT_FALSE(isRefusal(Reason::NoNetwork));
+  EXPECT_TRUE(isRefusal(Reason::LowMemory));
+  EXPECT_TRUE(isRefusal(Reason::LastStartHung));
+  EXPECT_TRUE(isRefusal(Reason::StartFailed));
+}
+
+TEST(ReasonText, RefusalsSayWhatHelps) {
+  for (Reason r : {Reason::LowMemory, Reason::LastStartHung, Reason::StartFailed}) {
+    EXPECT_FALSE(std::string(bleHelp(r)).empty());
+    EXPECT_FALSE(std::string(wifiHelp(r)).empty());
+  }
+  EXPECT_STREQ("", bleHelp(Reason::Running));
+  EXPECT_STREQ("", wifiHelp(Reason::Running));
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
