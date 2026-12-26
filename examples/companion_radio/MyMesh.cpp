@@ -1363,15 +1363,14 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
   uint8_t send_buf[MAX_FRAME_SIZE];
   int tail = (history_head - history_count + HISTORY_RING_SIZE) % HISTORY_RING_SIZE;
 
-  // TCP and WebSocket writes do not wait for room, and these frames come faster than a socket takes them.
-  // After one frame that did not go within half a second, stop waiting: the client is stuck.
-  int attempts = 100;
+  // These frames come faster than a socket takes them.
+  const int target = _serial->getReplyTarget();
+  const bool can_wait = _serial->drainsByItself(target);
+  CompanionAnswerDeadline deadline(millis());
   auto write = [&](const uint8_t* buf, int len) {
-    for (int r = 0; r < attempts; r++) {
-      if (r > 0) delay(5);
-      if (_serial->writeFrame(buf, len) == (size_t)len) return;
-    }
-    attempts = 1;
+    return deadline.send(can_wait, []() { return millis(); },
+                         [&]() { return _serial->isWriteBusyFor(target); }, []() { delay(5); },
+                         [&]() { return _serial->writeFrame(buf, len) == (size_t)len; });
   };
 
   for (int i = 0; i < history_count; i++) {
@@ -1399,7 +1398,8 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
       ptr = send_buf;
       len = adapted;
     }
-    write(ptr, len);
+    // No SyncSinceDone then: the client would move its last sync past the messages it did not get.
+    if (!write(ptr, len)) return;
   }
 
   out_frame[0] = RESP_CODE_SYNC_SINCE_DONE;

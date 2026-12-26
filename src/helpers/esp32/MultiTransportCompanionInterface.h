@@ -90,6 +90,7 @@ public:
 
   uint32_t getConnectionId(int target) const override;
   bool isWriteBusyFor(int target) const override;
+  bool drainsByItself(int target) const override { return target >= 0; }   // TCP and WebSocket
   bool isClientIdConnected(const char* id) const override;
   bool gotLastBroadcast(const char* id, bool all_ok) const override;
 

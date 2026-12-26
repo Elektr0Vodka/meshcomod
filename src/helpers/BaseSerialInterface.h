@@ -67,6 +67,8 @@ public:
   virtual uint32_t getConnectionId(int target) const { (void)target; return 1; }
   /** Like isWriteBusy(), but only for the transport of this target. */
   virtual bool isWriteBusyFor(int target) const { (void)target; return isWriteBusy(); }
+  /** True if the send queue of this target also empties while the main loop waits (TCP, WebSocket). */
+  virtual bool drainsByItself(int target) const { (void)target; return false; }
   /** True if a connected client has this id (the one getCurrentClientId() reports for it). */
   virtual bool isClientIdConnected(const char* id) const { (void)id; return true; }
   /** Right after writeFrameToAll(): true if the client with this id is connected and got that frame.
