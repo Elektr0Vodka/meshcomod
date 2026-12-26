@@ -555,7 +555,7 @@
       const moved = [];
       for (const [id, thread] of archive.chats) {
         if (typeof id === "number" && (thread.messages[0]?.channel ?? slots[id]?.tag) !== channels[id]?.tag) {
-          if (active === id || thread.draft || thread.unread) moved.push(changedText(id) + (thread.draft ? oldText : ""));
+          if (active === id || holds(thread) || thread.unread) moved.push(changedText(id) + (holds(thread) ? oldText : ""));
           await retireChannel(id,true);
         }
       }
@@ -1258,7 +1258,8 @@
 
   submit("compose", () => compose(active,$("body").value));
 
-  // The field is free for the next message at once. A send that fails puts its text back in front of that.
+  // The field is free for the next message at once. A send that fails before its bubble shows puts its text back in
+  // front of that. After that the bubble keeps the text and has Resend.
   async function compose(id, body) {
     const thread = archive.chat(id);
     thread.sending = body;
@@ -1266,8 +1267,10 @@
     try {
       await send(id,body);
     } catch (error) {
-      thread.draft = thread.draft ? body + " " + thread.draft : body;
-      if (archive.chats.get(active) === thread) $("body").value = thread.draft;
+      if (thread.sending !== undefined) {
+        thread.draft = thread.draft ? body + " " + thread.draft : body;
+        if (archive.chats.get(active) === thread) $("body").value = thread.draft;
+      }
       throw error;
     } finally {
       delete thread.sending;
@@ -1298,7 +1301,7 @@
     if (resend) {
       $("log").scrollTop = $("log").scrollHeight;
       $("log").focus({preventScroll:true});
-    }
+    } else delete thread.sending;
     try {
       const response = await request(data, group ? 0 : 6);
       if (!archive.order.has(message)) return;
@@ -1315,6 +1318,8 @@
       link.track(message);
     } catch (error) {
       archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
+      // There is no Resend under Archived threads, so say where the message is.
+      if (message.archived) error.message += " Your message is with the old channel, under Archived threads.";
       throw error;
     } finally {
       refreshDelivery(message);
@@ -2186,6 +2191,9 @@
   const changedText = (index, renamed) =>
     "Another app " + (renamed ? "renamed" : "changed") + " the channel in slot " + index + ".";
   const oldText = " Your text is with the old channel, under Archived threads.";
+  // A text that is only in this thread: a draft, one being sent, or a message that may not have gone out.
+  const holds = thread => !!thread && !!(thread.draft || thread.sending ||
+    thread.messages.some(m => m.mine && ["Sending…","Send uncertain","Failed"].includes(m.status)));
 
   // The slots that this page is writing itself.
   const changing = new Set();
@@ -2194,14 +2202,15 @@
   // what to say about it if that was different.
   async function checkSlot(index) {
     // From before the read: another check can take over the change while this one waits.
-    const old = slots[index], thread = archive.chats.get(index), typed = thread?.draft || thread?.sending;
+    const old = slots[index], thread = archive.chats.get(index), typed = holds(thread);
     const slot = await readSlot(index);
     // A slot that was replaced during the read counts as changed, also when it now reads as before.
     if (!old || (slots[index] === old && old.name === slot.name && old.secret === slot.secret)) return;
     const renamed = old.secret === slot.secret && slots[index]?.secret === old.secret && !thread?.archived;
-    const change = {renamed, text:changedText(index,renamed), draft:!renamed && typed ? oldText : ""};
+    // Also after the read: a message can go out during it.
+    const change = {renamed, text:changedText(index,renamed), draft:!renamed && (typed || holds(thread)) ? oldText : ""};
     if (slots[index] !== old || changing.has(index)) return change;
-    if (!renamed && (active === index || typed || archive.chats.get(index)?.unread)) notice(change.text + change.draft,true);
+    if (!renamed && (active === index || change.draft || archive.chats.get(index)?.unread)) notice(change.text + change.draft,true);
     const saved = !renamed && retireChannel(index,true);
     slots[index] = slot;
     renderLists();

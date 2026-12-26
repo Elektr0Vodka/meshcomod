@@ -135,6 +135,13 @@ async function test() {
   assert.equal(reloaded.chats.size,4);
   await reloaded.clear();
   assert.equal(reloaded.chats.size,0);
+  // A text that is being sent keeps its thread, also an archived one, so that a failed send can put it back.
+  const sending = reloaded.chat(1), away = reloaded.chat("archive-1-9");
+  sending.sending = away.sending = "on its way";
+  away.archived = true;
+  await reloaded.clear();
+  assert(reloaded.chats.get(1) === sending && reloaded.chats.get("archive-1-9") === away);
+  reloaded.chats.clear();
   assert.equal((await load(third)).chats.size,0);
 
   let failures = 0;

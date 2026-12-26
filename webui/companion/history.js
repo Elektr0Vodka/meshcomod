@@ -159,7 +159,7 @@ class MessageHistory {
 
   clear() {
     for (const [id, thread] of this.chats) {
-      if (thread.archived || !thread.draft) this.chats.delete(id);
+      if (!thread.sending && (thread.archived || !thread.draft)) this.chats.delete(id);
       else {
         thread.messages = [];
         thread.unread = 0;

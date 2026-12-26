@@ -529,12 +529,78 @@ const cases = {
     await whileSending(2, "Direct", "more");
     await release();
     await bubble(page, "Direct").getByText(/Failed/).waitFor();
-    await page.waitForFunction(() => document.querySelector("#body").value === "Direct more");
+    // Its bubble keeps the text and has Resend, so the field has only what was typed.
+    await bubble(page, "Direct").getByRole("button", {name:"Resend"}).waitFor();
+    assert.equal(await page.inputValue("#body"), "more");
     // The text stays with its chat.
     await chat(page, "Renamed");
     assert.equal(await page.inputValue("#body"), "Again later");
     await chat(page, "River");
-    assert.equal(await page.inputValue("#body"), "Direct more");
+    assert.equal(await page.inputValue("#body"), "more");
+
+    // The reply is lost.
+    await page.evaluate(() => window.rewrite = data => data[0] === 6 ? false : undefined);
+    await page.fill("#body", "");
+    await whileSending(2, "Meet at nine", "and");
+    await page.evaluate(() => window.got = []);
+    await release();
+    await page.waitForFunction(() => window.got.includes(6));
+    await page.evaluate(() => window.rewrite = undefined);
+    await radio({close:1013});
+    await status(page, "Disconnected");
+    await connected(page);
+    await chat(page, "River");
+    await bubble(page, "Meet at nine").getByText(/Send uncertain/).waitFor();
+    assert.equal(await page.inputValue("#body"), "and");
+  },
+
+  async "a channel is archived while its message is on the way"(page) {
+    await freshRadio(page);
+    await login(page);
+    await chat(page, "#ridge");
+    await page.fill("#body", "On the way");
+    // The send reads the slot. The Channels view reads another channel there, before the message goes out.
+    await page.evaluate(() => {
+      let reads = 0;
+      window.rewrite = data => {
+        if (data[0] === 0 && window.sent.at(-1)[0] === 3) return Uint8Array.of(1, 3);
+        if (data[0] !== 18 || data[1] !== 2 || ++reads !== 2) return;
+        const other = Uint8Array.from(data);
+        other.fill(0xab, 34, 50);
+        return other;
+      };
+      window.sent.push = function(data) {
+        if (data[0] === 31 && data[1] === 1) {
+          delete this.push;
+          document.querySelector("#compose").requestSubmit();
+        }
+        return Array.prototype.push.call(this, data);
+      };
+      document.querySelector("[data-view=channels]").click();
+    });
+    await page.locator("#notice.error").getByText(
+      /Your message is with the old channel, under Archived threads\.$/).waitFor();
+    await page.locator("#archived .summary").filter({hasText:"#ridge"}).click();
+    await page.locator("#channelInfo").getByText("On the way", {exact:true}).waitFor();
+  },
+
+  async "a channel with a message that did not get through is not archived without a word"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    await login(page);
+    await chat(page, "#ridge");
+    await page.evaluate(() => window.rewrite = data =>
+      data[0] === 0 && window.sent.at(-1)[0] === 3 ? Uint8Array.of(1, 3) : undefined);
+    await page.fill("#body", "Did not get through");
+    await page.press("#body", "Enter");
+    await bubble(page, "Did not get through").getByText(/Failed/).waitFor();
+    await chat(page, "River");
+    await ask(phone, [channelFrame(2, "Phone channel", "ab".repeat(16))]);
+    await radio({close:1013});
+    await status(page, "Disconnected");
+    await connected(page);
+    await page.locator("#notice.error").getByText("Another app changed the channel in slot 2. " +
+      "Your text is with the old channel, under Archived threads.", {exact:true}).waitFor();
   },
 
   async "a channel with a draft or unread messages is not archived without a word"(page, open) {
