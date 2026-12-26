@@ -870,6 +870,13 @@ void loop() {
       if (sntp_kicked && !sntp_pushed) sntp_kicked = false;
     }
   }
+  // One line each time the reason changes, not on every retry.
+  {
+    char why[48];
+    if (wifiConfigTakeReasonChange(why, sizeof(why)) && !serial_interface.isUsbClientSeen()) {
+      Serial.printf("[wifi] not connected: %s\n", why);
+    }
+  }
   // Defer TCP and WebSocket until after splash dismisses so the_mesh.loop() never blocks on accept() before ui_task.loop() runs.
   static const uint32_t TCP_DEFER_MS = 5000;   // 5 s: don't start TCP/WS until version screen has dismissed
   /* Only start TCP / WS when WiFi was actually brought up. In BLE-only mode
@@ -911,6 +918,13 @@ void loop() {
     WiFi.disconnect();
     WiFi.reconnect();
     last_wifi_reconnect_attempt = millis();
+  }
+#endif
+
+#if defined(ESP32) && defined(WIFI_SSID) && !defined(MULTI_TRANSPORT_COMPANION)
+  {
+    char why[48];   // USB is a plain console on these builds
+    if (wifiConfigTakeReasonChange(why, sizeof(why))) Serial.printf("[wifi] not connected: %s\n", why);
   }
 #endif
 
