@@ -60,6 +60,7 @@ struct WSClientState {
 struct WSHandshake {
   WiFiClient client;
   bool in_use = false;
+  bool waits_for_place;   // a browser, with its request complete
   uint32_t accept_ms;
   uint16_t len;
   char buf[WS_HANDSHAKE_MAX_LEN];
@@ -149,6 +150,7 @@ private:
   void readHandshake(WSHandshake& h);
   bool answerHandshake(WSHandshake& h, const WsRequest& r);   // false: ask again in the next pass
   bool placeMayGetFree();
+  bool browserWaits() const;
   void startLegacy(WSHandshake& h);
   void startBrowser(WSHandshake& h, int place, uint32_t conn);
   void tickBrowser(WSBrowserState& b);

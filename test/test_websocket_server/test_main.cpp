@@ -264,8 +264,14 @@ TEST_F(ServerTest, AReloadGetsThePlaceOfItsOldTab) {
   for (const string& before : {string(), client(BINARY, "cmd1") + client(BINARY, "cmd2")}) {
     Socket a = browser(), old_tab = browser();
     old_tab->in = before + client(CLOSE, closeData(1001));
+    gate.admitted.clear();
     Socket reloaded = dial(BROWSER);
-    for (int i = 0; i < 6; i++) pass();
+    for (int i = 0; i < 6; i++) {
+      pass();
+      if (reloaded->out.empty()) EXPECT_TRUE(gate.admitted.empty()) << "asked during the wait";
+    }
+    ASSERT_EQ(1u, gate.admitted.size());   // more often would use up the ticket
+    EXPECT_NE(0u, gate.admitted[0]);
     EXPECT_EQ(server(CLOSE, closeData(1001)), old_tab->out);
     EXPECT_TRUE(old_tab->closed);
     EXPECT_EQ(UPGRADED_BROWSER, reloaded->out);
@@ -285,6 +291,53 @@ TEST_F(ServerTest, AReloadDoesNotWaitForeverForAPlace) {
   }
   EXPECT_EQ(UPGRADED_BROWSER + server(CLOSE, closeData(4001, "busy")), c->out);
   EXPECT_FALSE(a->closed || b->closed);
+}
+
+TEST_F(ServerTest, AWaitingBrowserThatLeavesFreesItsHandshakePlace) {
+  Socket a = browser(), b = browser();
+  a->in = client(BINARY, "x") + client(BINARY, "x") + client(BINARY, "x") + client(BINARY, "x");
+  gate.admitted.clear();
+  Socket waiting = dial(BROWSER), slow = dial("GET"), next = dial(OTHER_CLIENT);
+  pass();
+  EXPECT_EQ("", waiting->out);
+  EXPECT_EQ("", next->out);   // both handshake places are taken
+  waiting->gone = true;
+  pass();
+  pass();
+  EXPECT_TRUE(waiting->closed);
+  EXPECT_TRUE(gate.admitted.empty());
+  EXPECT_EQ(UPGRADED + "\r\n", next->out);
+  EXPECT_FALSE(slow->closed);
+}
+
+TEST_F(ServerTest, OnlyOneBrowserWaitsForAPlace) {
+  Socket a = browser(), b = browser();
+  const string busy = UPGRADED_BROWSER + server(CLOSE, closeData(4001, "busy"));
+  for (int i = 0; i < 12; i++) a->in += client(BINARY, "x");
+  gate.admitted.clear();
+  Socket first = dial(BROWSER), second = dial(BROWSER);
+  pass();
+  EXPECT_EQ("", first->out);
+  EXPECT_EQ(busy, second->out);
+  EXPECT_EQ(std::vector<uint32_t>{0}, gate.admitted);
+  Socket other = dial(OTHER_CLIENT);
+  pass();
+  EXPECT_EQ(UPGRADED + "\r\n", other->out);
+  EXPECT_EQ("", first->out);
+  // Also if the one that waits is the later handshake place.
+  first->gone = true;
+  pass();
+  Socket silent = dial("GET");
+  pass();
+  Socket third = dial(BROWSER);
+  pass();
+  EXPECT_EQ("", third->out);
+  silent->gone = true;
+  pass();
+  Socket fourth = dial(BROWSER);
+  pass();
+  EXPECT_EQ(busy, fourth->out);
+  EXPECT_EQ("", third->out);
 }
 
 // --- frames of a browser ---

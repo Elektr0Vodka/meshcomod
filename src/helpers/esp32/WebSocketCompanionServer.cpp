@@ -505,6 +505,7 @@ void WebSocketCompanionServer::acceptNewClients() {
     h.client = _server.accept();
     if (!stillConnected(h.client)) continue;
     h.in_use = true;
+    h.waits_for_place = false;
     h.accept_ms = millis();
     h.len = 0;
   }
@@ -547,14 +548,23 @@ bool WebSocketCompanionServer::placeMayGetFree() {
   return false;
 }
 
+bool WebSocketCompanionServer::browserWaits() const {
+  for (const WSHandshake& h : _handshakes) {
+    if (h.in_use && h.waits_for_place) return true;
+  }
+  return false;
+}
+
 // Copies the socket to its place if the client is accepted.
 bool WebSocketCompanionServer::answerHandshake(WSHandshake& h, const WsRequest& r) {
   WsSlotView places[WS_BROWSER_MAX_CLIENTS];
   for (int i = 0; i < WS_BROWSER_MAX_CLIENTS; i++) places[i] = {_browsers[i].in_use, _browsers[i].accept_ms};
   const int place = wsBrowserSlot(places, WS_BROWSER_MAX_CLIENTS);
-  // Before the gate is asked, because that uses up the ticket.
-  if (place < 0 && r.upgrade && r.offers_browser &&
+  // Before the gate is asked, because that uses up the ticket. Only one waits: two would take both handshake places,
+  // and no other client could connect meanwhile.
+  if (place < 0 && r.upgrade && r.offers_browser && (h.waits_for_place || !browserWaits()) &&
       (uint32_t)(millis() - h.accept_ms) < WS_BROWSER_PLACE_WAIT_MS && placeMayGetFree()) {
+    h.waits_for_place = true;
     return false;
   }
   const uint32_t conn = place >= 0 ? nextConnId() : 0;
