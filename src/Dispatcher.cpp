@@ -15,6 +15,7 @@ namespace mesh {
 #define MAX_RX_DELAY_MILLIS        32000  // 32 seconds
 #define MIN_TX_BUDGET_RESERVE_MS   100    // min budget (ms) required before allowing next TX
 #define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
+#define MAX_NON_RX_MILLIS          8000   // out of Rx for longer than this counts as a stuck radio
 
 #ifndef NOISE_FLOOR_CALIB_INTERVAL
   #define NOISE_FLOOR_CALIB_INTERVAL   2000     // 2 seconds
@@ -37,6 +38,12 @@ void Dispatcher::begin() {
 
 float Dispatcher::getAirtimeBudgetFactor() const {
   return 1.0;
+}
+
+bool Dispatcher::isRxRestartPending() const {
+  if (!_radio->isIdle()) return false;
+  bool stuck = !prev_isrecv_mode && _ms->getMillis() - radio_nonrx_start > MAX_NON_RX_MILLIS;
+  return !stuck;
 }
 
 void Dispatcher::updateTxBudget() {
@@ -76,7 +83,7 @@ void Dispatcher::loop() {
   }
   _radio->loop();
 
-  // check for radio 'stuck' in mode other than Rx
+  // check for radio 'stuck' in mode other than Rx (see also isRxRestartPending)
   bool is_recv = _radio->isInRecvMode();
   if (is_recv != prev_isrecv_mode) {
     prev_isrecv_mode = is_recv;
@@ -84,7 +91,7 @@ void Dispatcher::loop() {
       radio_nonrx_start = _ms->getMillis();
     }
   }
-  if (!is_recv && _ms->getMillis() - radio_nonrx_start > 8000) {   // radio has not been in Rx mode for 8 seconds!
+  if (!is_recv && _ms->getMillis() - radio_nonrx_start > MAX_NON_RX_MILLIS) {   // radio has not been in Rx mode for 8 seconds!
     _err_flags |= ERR_EVENT_STARTRX_TIMEOUT;
   }
 

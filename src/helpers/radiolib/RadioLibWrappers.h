@@ -53,6 +53,7 @@ public:
   bool isSendComplete() override;
   void onSendFinished() override;
   bool isInRecvMode() const override;
+  bool isIdle() const override;
   bool isChannelActive();
 
   bool isReceiving() override;   // in .cpp — takes the radio mutex (SPI reads)

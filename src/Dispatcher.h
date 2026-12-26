@@ -75,6 +75,12 @@ public:
   virtual bool isInRecvMode() const = 0;
 
   /**
+   * \returns  true if the radio is neither receiving nor transmitting, so it cannot wake the MCU.
+   *           The next recvRaw() restarts receive. false when the driver does not track this.
+  */
+  virtual bool isIdle() const { return false; }
+
+  /**
    * \returns  true if the radio is currently mid-receive of a packet.
   */
   virtual bool isReceiving() { return false; }
@@ -217,6 +223,12 @@ public:
   uint32_t getNumSentDirect() const { return n_sent_direct; }
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
+  /**
+   * \returns  true while the radio is idle and the next loop() should restart receive, so the MCU must
+   *           not sleep yet. Gives up once the radio has been out of Rx for too long: a dead radio must
+   *           not keep a battery node awake, and each wake up retries anyway.
+  */
+  bool isRxRestartPending() const;
   uint16_t getErrFlags() const { return _err_flags; }   // ERR_EVENT_* bits since boot
   void resetStats() {
     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;

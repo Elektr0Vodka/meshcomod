@@ -224,6 +224,10 @@ bool RadioLibWrapper::isInRecvMode() const {
   return (state & ~STATE_INT_READY) == STATE_RX;
 }
 
+bool RadioLibWrapper::isIdle() const {
+  return (state & ~STATE_INT_READY) == STATE_IDLE;
+}
+
 #if defined(ESP32)
 // Lift one completed packet out of the radio into the ring and re-arm RX.
 // Caller (the drain task) holds the radio mutex; state is RX + INT_READY.
