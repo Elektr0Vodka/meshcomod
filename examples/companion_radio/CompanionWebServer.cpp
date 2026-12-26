@@ -306,6 +306,9 @@ void CompanionWebServer::release(Connection& c) {
 // Every answer goes through here.
 static void sendText(AsyncWebServerRequest* request, int status, const char* type, const String& text,
                      const String& cookie = "") {
+  // The library runs our handlers also after it gave up on a broken request. send() would then keep nothing, and the
+  // response would never be deleted.
+  if (request->isSent()) return;
   auto* response = request->beginResponse(status, type, text);
   response->addHeader("Cache-Control", "no-store");
   response->addHeader("X-Content-Type-Options", "nosniff");
