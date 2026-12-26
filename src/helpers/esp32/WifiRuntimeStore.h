@@ -5,7 +5,8 @@
 
 #include <stddef.h>
 
-#define WIFI_CONFIG_SSID_MAX 32
+/* Buffer sizes, terminator included: a 32 character SSID, a 63 character password. */
+#define WIFI_CONFIG_SSID_MAX 33
 #define WIFI_CONFIG_PWD_MAX 64
 
 void wifiConfigBegin();
@@ -16,6 +17,12 @@ bool wifiConfigSetSsid(const char *ssid);
 bool wifiConfigSetPwd(const char *pwd);
 void wifiConfigClear();
 void wifiConfigApply();
+
+/* Why the station is not usable, in words ("network not found (201)"). False when
+ * there is nothing to report. */
+bool wifiConfigGetStatusReason(char *buf, size_t len);
+/* True once per new reason, for a single log line. */
+bool wifiConfigTakeReasonChange(char *buf, size_t len);
 
 bool wifiConfigGetRadioEnabled();
 void wifiConfigSetRadioEnabled(bool enabled);
