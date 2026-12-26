@@ -193,7 +193,7 @@ void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool 
     strlcpy(_hostname, hostname ? hostname : "", sizeof(_hostname));
   }
 
-  endSlowAnswers(now);
+  endSlowAnswers();
   if (_hold.any() || !_login.enabled()) return;   // closed already
   if (!sta_address) {
     // A short drop changes nothing. When Wi-Fi is switched off or starts anew, the WebSocket server stops too.
@@ -254,8 +254,9 @@ void CompanionWebServer::close() {
 }
 
 // A browser that takes the page byte by byte would otherwise keep its place, and the memory of its send buffer.
-void CompanionWebServer::endSlowAnswers(uint32_t now) {
+void CompanionWebServer::endSlowAnswers() {
   std::lock_guard<std::mutex> guard(_connections_mutex);
+  const uint32_t now = millis();   // with the lock held: an older value would wrap and end a new connection
   bool over[MaxConnections];
   bool any = false;
   for (int i = 0; i < MaxConnections; i++) {
