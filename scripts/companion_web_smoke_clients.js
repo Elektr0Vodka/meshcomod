@@ -552,6 +552,18 @@ const cases = {
     await chat(page, "River");
     await bubble(page, "Meet at nine").getByText(/Send uncertain/).waitFor();
     assert.equal(await page.inputValue("#body"), "and");
+
+    // The history is cleared while a message waits, so there is no bubble that keeps the text.
+    await page.evaluate(() => window.rewrite = data => data[0] === 6 ? Uint8Array.of(1, 3) : undefined);
+    await page.fill("#body", "");
+    await whileSending(2, "Cleared away", "");
+    await page.click("[data-view=device]");
+    await page.getByRole("button", {name:"Clear message history on this browser"}).click();
+    await page.getByRole("button", {name:"Clear history", exact:true}).click();
+    await release();
+    await page.click("[data-view=chats]");
+    await chat(page, "River");
+    await page.waitForFunction(() => document.querySelector("#body").value === "Cleared away");
   },
 
   async "a channel is archived while its message is on the way"(page) {
@@ -582,6 +594,8 @@ const cases = {
       /Your message is with the old channel, under Archived threads\.$/).waitFor();
     await page.locator("#archived .summary").filter({hasText:"#ridge"}).click();
     await page.locator("#channelInfo").getByText("On the way", {exact:true}).waitFor();
+    // Without the status it would look sent.
+    await page.locator("#channelInfo li").filter({hasText:"On the way"}).getByText(/^You · .* · Failed$/).waitFor();
   },
 
   async "a channel with a message that did not get through is not archived without a word"(page, open) {

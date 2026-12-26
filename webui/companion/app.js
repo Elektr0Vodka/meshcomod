@@ -1320,6 +1320,12 @@
       archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
       // There is no Resend under Archived threads, so say where the message is.
       if (message.archived) error.message += " Your message is with the old channel, under Archived threads.";
+      // The history was cleared meanwhile, so no bubble keeps the text.
+      else if (!archive.order.has(message)) {
+        const current = archive.chat(id);
+        current.draft = current.draft ? body + " " + current.draft : body;
+        if (active === id) $("body").value = current.draft;
+      }
       throw error;
     } finally {
       refreshDelivery(message);
@@ -2065,7 +2071,8 @@
     const entries = element("ol","","transcript");
     for (const m of thread.messages) {
       const item = element("li","");
-      item.append(element("small",(m.mine ? "You · " : "") + stamp(m.time)),element("p",m.body));
+      const small = m.mine ? "You · " + stamp(m.time) + " · " + m.status : stamp(m.time);
+      item.append(element("small",small),element("p",m.body));
       entries.append(item);
     }
     box.append(entries.childElementCount ? entries : element("small","No messages."));
