@@ -11,7 +11,8 @@
 // data. The core has no call for it either: write() refuses an empty buffer, and flush()
 // blocks and only empties the ring buffer.
 //
-// USB_PACKET_END is set only for that port. TinyUSB ends its transfers itself, and on a
+// USB_PACKET_END is set only for that port. The ESP32-C6 has the same port and core code, but it
+// was not built or tested here and is left out. TinyUSB ends its transfers itself, and on a
 // UART there is nothing to end. A native test sets it to supply its own port.
 #if !defined(USB_PACKET_END) && defined(ESP32) && \
     (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3) && \
