@@ -75,6 +75,50 @@ async function run(page, line) {
   await page.fill("#localCommand", line);
   await page.press("#localCommand", "Enter");
 }
+// Raw frames to the mock, without the page's link. Only one browser can be connected.
+// Returns the reply frames of each request.
+async function ask(page, frames) {
+  await page.goto(url);
+  return page.evaluate(async frames => {
+    await fetch("/api/login", {method:"POST", body:new URLSearchParams({password:"meshcore"})});
+    const session = await (await fetch("/api/session")).json();
+    const {ticket} = await (await fetch("/api/ws-ticket", {method:"POST"})).json();
+    const socket = new WebSocket("ws://" + location.hostname + ":" + session.ws_port + session.ws_path +
+      "?t=" + ticket, "meshcore-companion-v1");
+    socket.binaryType = "arraybuffer";
+    const queue = [];
+    let wake;
+    socket.onmessage = event => {
+      const data = new Uint8Array(event.data);
+      if (data[0] >= 128) return;
+      queue.push([...data]);
+      wake?.();
+    };
+    await new Promise(resolve => socket.onopen = resolve);
+    const read = async () => {
+      while (!queue.length) await new Promise(resolve => wake = resolve);
+      return queue.shift();
+    };
+    const replies = [];
+    for (const data of frames) {
+      socket.send(Uint8Array.from(data));
+      // A factory reset has no reply.
+      if (data[0] === 51) continue;
+      const rows = [await read()];
+      // Contacts come one frame each, up to the end frame.
+      if (data[0] === 4) while (rows.at(-1)[0] !== 4) rows.push(await read());
+      replies.push(rows);
+    }
+    socket.close();
+    await fetch("/api/logout", {method:"POST"});
+    return replies;
+  }, frames);
+}
+const text = value => [...Buffer.from(value)];
+const cli = line => [66, ...text(line)];
+const answerOf = rows => Buffer.from(rows[0].slice(1)).toString();
+// The radio as it starts, with its queued messages.
+const freshRadio = page => ask(page, [[51, ...text("reset")]]);
 const table = page => page.evaluate(() => localCommands(window.fem).map(row => row[0]));
 const answer = (page, text) => page.locator("#localTranscript").getByText(text, {exact:true}).waitFor();
 
@@ -254,63 +298,101 @@ const cases = {
   },
 
   async "mock answers like the firmware"(page) {
-    await page.goto(url);
-    const replies = await page.evaluate(async key => {
-      await fetch("/api/login", {method:"POST", body:new URLSearchParams({password:"meshcore"})});
-      const session = await (await fetch("/api/session")).json();
-      const {ticket} = await (await fetch("/api/ws-ticket", {method:"POST"})).json();
-      const socket = new WebSocket("ws://" + location.hostname + ":" + session.ws_port + session.ws_path +
-        "?t=" + ticket, "meshcore-companion-v1");
-      socket.binaryType = "arraybuffer";
-      const queue = [];
-      let wake;
-      socket.onmessage = event => {
-        const data = new Uint8Array(event.data);
-        if (data[0] >= 128) return;
-        queue.push([...data]);
-        wake?.();
-      };
-      await new Promise(resolve => socket.onopen = resolve);
-      const read = async () => {
-        while (!queue.length) await new Promise(resolve => wake = resolve);
-        return queue.shift();
-      };
-      const ask = data => {
-        socket.send(Uint8Array.from(data));
-        return read();
-      };
-      const cli = async line => {
-        const data = await ask([66, ...new TextEncoder().encode(line)]);
-        return [data[0], new TextDecoder().decode(Uint8Array.from(data.slice(1)))];
-      };
-      const bytes = key.match(/../g).map(pair => parseInt(pair, 16));
-      const out = {version:(await ask([22, 3]))[1], unknown:await ask([200]),
-        lookup:await ask([30, ...bytes]),
-        // 200 MHz, 62.5 kHz, SF8, CR5
-        lowFrequency:await ask([11, 0x40, 0x0d, 0x03, 0, 0x24, 0xf4, 0, 0, 8, 5])};
-      const start = await ask([4]);
-      out.count = start[1];
-      out.contacts = [];
-      for (let row = await read(); row[0] === 3; row = await read()) {
-        out.contacts.push(row.slice(1, 33).map(b => b.toString(16).padStart(2, "0")).join(""));
+    const bytes = meshcomod.match(/../g).map(pair => parseInt(pair, 16));
+    const lines = ["memory", "gps", "set txdelay 1", "get web.password", "set ws.auth ticket", "xx|get tx"];
+    const [[info], [unknown], [lookup], [low], rows, ...replies] = await ask(page, [[22, 3], [200], [30, ...bytes],
+      // 200 MHz, 62.5 kHz, SF8, CR5
+      [11, 0x40, 0x0d, 0x03, 0, 0x24, 0xf4, 0, 0, 8, 5], [4], ...lines.map(cli)]);
+    assert.equal(info[1], 27);
+    assert.deepEqual(unknown, [1, 1]);
+    assert.deepEqual(lookup, [1, 2]);
+    assert.deepEqual(low, [1, 6]);
+    const contacts = rows.filter(row => row[0] === 3).map(row => Buffer.from(row.slice(1, 33)).toString("hex"));
+    assert.equal(contacts.length, rows[0][1] + 1);
+    assert.equal(contacts.at(-1), meshcomod);
+    assert.deepEqual(replies.map(([row]) => row[0]), lines.map(() => 29));
+    assert.deepEqual(replies.map(answerOf), ["Unknown command", "Unknown command", "Error: unsupported",
+      "ERR: only over USB or Bluetooth", "ERR: only over USB or Bluetooth", "xx|> 17"]);
+  },
+
+  async "no path count without receptions"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("#threads button:has-text('Public')");
+    // Queued before this browser connected, so no radio log came with it.
+    const queued = page.locator("#log .message").filter({hasText:"Radio check"});
+    await queued.locator(".path").waitFor();
+    assert.equal(await queued.locator(".path").textContent(), "2 hops");
+  },
+
+  async "no view says undefined, NaN or null"(page) {
+    await freshRadio(page);
+    await login(page);
+    const clean = async where => assert.equal(await page.evaluate(() => {
+      const texts = [document.body.innerText];
+      for (const element of document.querySelectorAll("[title], [aria-label], [placeholder], input, textarea")) {
+        texts.push(element.title, element.getAttribute("aria-label"), element.getAttribute("placeholder"),
+          element.value);
       }
-      out.cli = [];
-      for (const line of ["memory", "gps", "set txdelay 1", "get web.password", "set ws.auth ticket", "xx|get tx"]) {
-        out.cli.push(await cli(line));
+      return texts.join("\n").match(/.{0,40}\b(undefined|NaN|null)\b.{0,40}/g);
+    }), null, where);
+    const close = () => page.evaluate(() => {
+      for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    });
+    const dialog = async (opener, where) => {
+      await opener.click();
+      await page.locator("dialog[open]").waitFor();
+      await clean(where);
+      await close();
+    };
+
+    await page.click("#threads button:has-text('Public')");
+    await page.fill("#body", "Walking through");
+    await page.press("#body", "Enter");
+    await page.locator("#log .mine").getByRole("button", {name:/^heard \d/}).waitFor();
+    for (const name of await page.locator("#threads strong").allTextContents()) {
+      await page.click("#threads strong:text-is('" + name + "')");
+      await clean("chat " + name);
+      const paths = page.locator("#log button.path");
+      for (let i = 0; i < await paths.count(); i++) await dialog(paths.nth(i), "path in " + name);
+      if (await page.isVisible("#chatInfo")) {
+        await page.click("#chatInfo");
+        await clean("info of " + name);
+        await page.click("[data-view=chats]");
       }
-      socket.close();
-      return out;
-    }, meshcomod);
-    assert.equal(replies.version, 27);
-    assert.deepEqual(replies.unknown, [1, 1]);
-    assert.deepEqual(replies.lookup, [1, 2]);
-    assert.deepEqual(replies.lowFrequency, [1, 6]);
-    assert.equal(replies.contacts.length, replies.count + 1);
-    assert.equal(replies.contacts.at(-1), meshcomod);
-    assert.deepEqual(replies.cli.map(([code]) => code), [29, 29, 29, 29, 29, 29]);
-    assert.deepEqual(replies.cli.map(([, text]) => text), ["Unknown command", "Unknown command",
-      "Error: unsupported", "ERR: only over USB or Bluetooth", "ERR: only over USB or Bluetooth",
-      "xx|> 17"]);
+    }
+
+    await page.click("#threads strong:text-is('Summit')");
+    await page.fill("#remotePassword", "admin");
+    await page.press("#remotePassword", "Enter");
+    await page.locator("#remoteTools").waitFor();
+    for (const panel of await page.locator("#remotePanels button:visible").evaluateAll(
+        buttons => buttons.map(button => button.dataset.panel))) {
+      await page.click("[data-panel=" + panel + "]");
+      await clean("repeater " + panel);
+      if (panel === "cli") continue;
+      await page.click("#refreshRemote");
+      await page.locator("#reportTime").filter({hasText:"Updated"}).waitFor();
+      await clean("repeater " + panel + " report");
+    }
+
+    // A contact row shows its record. A channel row opens the chat, its Details button the record.
+    for (const [view, open] of [["contacts", "#people .summary, #heard .summary"], ["channels", "#groups button.link"]]) {
+      await page.click("[data-view=" + view + "]");
+      const rows = page.locator(open);
+      assert(await rows.count() > 1, view);
+      for (let i = 0; i < await rows.count(); i++) {
+        await rows.nth(i).click();
+        await clean(view + " row " + i);
+      }
+    }
+    await page.click("[data-view=contacts]");
+    await dialog(page.locator("#newContact"), "new contact");
+    await page.click("[data-view=channels]");
+    await dialog(page.locator("#newChannel"), "new channel");
+    await page.click("[data-view=device]");
+    await page.locator("#stats dt").first().waitFor();
+    await clean("settings");
   },
 
   // Keep this one last: it renames the node and adds a contact and a channel.

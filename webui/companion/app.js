@@ -822,7 +822,8 @@
   function pathLabel(message) {
     const count = message.receptions?.length;
     const route = message.path === undefined ? "" : message.path === 255 ? "Direct" : hops(message.path);
-    if (count < 2) return route;
+    // No count at all when no radio log matched the message.
+    if (!(count > 1)) return route;
     // Hops are for the copy the radio delivered; the count covers every copy heard.
     return (route ? route + " · " : "") + count + " paths" + (typeof message.id === "string" ? " (inferred)" : "");
   }
