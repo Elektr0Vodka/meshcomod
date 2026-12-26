@@ -101,6 +101,11 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <Update.h>
 #include <esp_system.h>
 #include <memory>
+#ifdef WITH_COMPANION_WEB
+#include <helpers/esp32/WebPortHandover.h>
+#include <lwip/priv/tcp_priv.h>
+#include <lwip/priv/tcpip_priv.h>
+#endif
 
 static volatile bool s_http_ota_reboot_pending = false;
 static bool s_http_ota_busy = false;
@@ -377,6 +382,41 @@ void ESP32Board::emitHttpOtaNetDiagnosticLines() {
   }
 }
 
+#ifdef WITH_COMPANION_WEB
+struct UpdatePagePort {
+  AsyncWebServer& server;
+
+  // open() alone does not tell: with ESP32TcpBindReuse.cpp it also works next to a listener on one address, and that
+  // one would then get the browsers.
+  bool free() {
+    struct Call {
+      tcpip_api_call_data call;   // first
+      bool free;
+    } data;
+    data.free = true;
+    tcpip_api_call([](tcpip_api_call_data* call) -> err_t {
+      for (const tcp_pcb_listen* l = tcp_listen_pcbs.listen_pcbs; l != nullptr; l = l->next)
+        if (l->local_port == 80) reinterpret_cast<Call*>(call)->free = false;
+      return ERR_OK;
+    }, &data.call);
+    return data.free;
+  }
+  bool open() {
+    server.begin();
+    return server.state() == LISTEN;
+  }
+  void wait(uint32_t ms) { delay(ms); }
+};
+
+// Leaves `reply` as it is, or puts the error there.
+static void openUpdatePage(AsyncWebServer& server, char reply[]) {
+  UpdatePagePort port{server};
+  if (server.state() == LISTEN || openWebPort(port, 500)) return;   // open already: a second `ota start`
+  WiFi.softAPdisconnect(true);
+  strcpy(reply, "ERR: port 80 is busy, try again in a minute");
+}
+#endif
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   inhibit_sleep = true;   // prevent sleep during OTA
   WiFi.softAP("MeshCore-OTA", NULL);
@@ -389,6 +429,13 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   static char home_buf[90];
   sprintf(home_buf, "<H2>Hi! I am a MeshCore Repeater. ID: %s</H2>", id);
 
+#ifdef WITH_COMPANION_WEB
+  static AsyncWebServer* kept = nullptr;   // also after an error, for the next try
+  if (kept != nullptr) {
+    openUpdatePage(*kept, reply);
+    return true;
+  }
+#endif
   AsyncWebServer* server = new AsyncWebServer(80);
 
   server->on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -400,7 +447,12 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
 
   AsyncElegantOTA.setID(id_buf);
   AsyncElegantOTA.begin(server);    // Start ElegantOTA
+#ifdef WITH_COMPANION_WEB
+  kept = server;
+  openUpdatePage(*server, reply);
+#else
   server->begin();
+#endif
 
   return true;
 }

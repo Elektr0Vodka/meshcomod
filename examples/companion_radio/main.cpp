@@ -492,6 +492,8 @@ void setup() {
 #ifdef WITH_COMPANION_WEB
   serial_interface.setBrowserGate(&web_gate);
   serial_interface.setRequireTicket(wifiConfigGetWsTicket());
+  serial_interface.setHttpOtaHooks([] { companion_web.suspend(WebPortHold::Download); },
+                                   [] { companion_web.resume(WebPortHold::Download); });
 #endif
   serial_interface.setBroadcastResponses(true);  // RX log, channel messages, etc. go to all clients (USB + TCP + WS [+ BLE]), not only last sender
   /* Pick BLE vs WiFi at boot. The ESP32-S3 doesn't have enough internal heap

@@ -191,6 +191,33 @@ TEST_F(MultiTransportTest, ASlowBrowserHardlyDelaysAnOta) {
   EXPECT_EQ(NOTICE, b->out);
 }
 
+// Stands in for the web login on port 80.
+static struct {
+  Socket browser, other;
+  int suspended, resumed;
+  string browser_got;
+  bool others_closed;
+} g_web;
+
+TEST_F(MultiTransportTest, AnOtaClosesTheWebLoginLast) {
+  g_web = {connect(BROWSER), connect(OTHER_CLIENT), 0, 0, "", false};
+  serial.setHttpOtaHooks([] {
+    g_web.suspended++;
+    g_web.browser_got = g_web.browser->out;
+    g_web.others_closed = g_web.browser->closed && g_web.other->closed;
+  }, [] { g_web.resumed++; });
+  serial.setReplyTarget(0);
+  serial.prepareForHttpOta();
+  EXPECT_EQ(1, g_web.suspended);
+  EXPECT_EQ(NOTICE, g_web.browser_got);
+  EXPECT_TRUE(g_web.others_closed);
+  EXPECT_EQ(0, g_web.resumed);
+  serial.restoreAfterHttpOta();
+  EXPECT_EQ(1, g_web.resumed);
+  EXPECT_EQ(1, g_web.suspended);
+  g_web = {};
+}
+
 // The core looks at errno after a recv() that does not always set it, so it can hold the error of a dead browser.
 TEST(TCPCompanionServer, AnErrorOfAnotherSocketDoesNotEndAClient) {
   FakeSocket::listenQueue().clear();

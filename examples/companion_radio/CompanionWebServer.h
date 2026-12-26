@@ -13,6 +13,7 @@
 #include "CompanionWebCommands.h"
 #include "CompanionWebLogin.h"
 #include "CompanionWebPassword.h"
+#include <helpers/esp32/WebPortHandover.h>
 
 class AsyncClient;
 class AsyncServer;
@@ -48,9 +49,9 @@ public:
   void loop(const char* node_name, uint32_t sta_address, bool ws_running);
   // For a command that webCommandAllowed() let through. False: none of ours.
   bool handleCommand(const WebCommandParsed& c, char* reply, size_t size);
-  // Closes the listener and its connections and keeps them closed, for an update. Sessions stay.
-  void suspend();
-  void resume();
+  // Closes the listener and its connections, and keeps them closed until every reason is resumed. Sessions stay.
+  void suspend(WebPortHold::Reason reason);
+  void resume(WebPortHold::Reason reason);
   bool listening() const { return _listener != nullptr; }
 
 private:
@@ -75,7 +76,7 @@ private:
   std::atomic<uint32_t> _address{0};
   std::atomic<bool> _ws_running{false};
   Closed _closed = Closed::NoWifi;
-  bool _suspended = false;
+  WebPortHold _hold;
   bool _check_now = true;
   bool _opened_before = false;
   uint32_t _last_check = 0;

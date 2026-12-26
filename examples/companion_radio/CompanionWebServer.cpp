@@ -142,11 +142,11 @@ bool CompanionWebServer::handleCommand(const WebCommandParsed& c, char* reply, s
 }
 
 void CompanionWebServer::writeStatus(char* reply, size_t size) {
-  char where[40] = "";
+  char where[56] = "";
   if (!_login.enabled()) {
     // nothing to add
-  } else if (_suspended) {
-    strlcpy(where, " (closed for an update)", sizeof(where));
+  } else if (_hold.any()) {
+    snprintf(where, sizeof(where), " (%s)", _hold.text());
   } else if (_listener != nullptr) {
     snprintf(where, sizeof(where), " http://%s", IPAddress(_address.load()).toString().c_str());
   } else {
@@ -179,7 +179,7 @@ void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool 
     strlcpy(_hostname, hostname ? hostname : "", sizeof(_hostname));
   }
 
-  if (_suspended || !_login.enabled()) return;   // closed already
+  if (_hold.any() || !_login.enabled()) return;   // closed already
   if (!sta_address) {
     // A short drop changes nothing. When Wi-Fi is switched off or starts anew, the WebSocket server stops too.
     if (!ws_running) close();
@@ -190,13 +190,13 @@ void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool 
   if (_listener == nullptr) open(sta_address);
 }
 
-void CompanionWebServer::suspend() {
-  _suspended = true;
+void CompanionWebServer::suspend(WebPortHold::Reason reason) {
+  _hold.add(reason);
   close();
 }
 
-void CompanionWebServer::resume() {
-  _suspended = false;
+void CompanionWebServer::resume(WebPortHold::Reason reason) {
+  _hold.remove(reason);
   _check_now = true;
 }
 

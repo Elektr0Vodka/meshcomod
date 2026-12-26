@@ -1,4 +1,4 @@
-#if defined(WITH_MQTT_BRIDGE) || !defined(ARDUINO)   // meshcomod: _mqtt envs and native tests only
+#if defined(WITH_MQTT_BRIDGE) || defined(WITH_COMPANION_WEB) || !defined(ARDUINO)   // meshcomod: not in other envs
 // Lets a new port-80 listener bind while an old HTTP connection is still in TIME_WAIT.
 
 #ifdef ESP_PLATFORM

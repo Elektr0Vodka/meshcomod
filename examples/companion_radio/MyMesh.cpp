@@ -871,9 +871,19 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin or
         return true;
       }
 #endif
+#ifdef WITH_COMPANION_WEB
+      // The update page takes port 80 and keeps it until a restart.
+      companion_web.suspend(WebPortHold::UpdatePage);
+#endif
       if (board.startOTAUpdate(_prefs.node_name, reply)) {
+#ifdef WITH_COMPANION_WEB
+        if (strncmp(reply, "ERR:", 4) == 0) companion_web.resume(WebPortHold::UpdatePage);
+#endif
         pushMeshcomodReply(reply);
       } else {
+#ifdef WITH_COMPANION_WEB
+        companion_web.resume(WebPortHold::UpdatePage);
+#endif
         pushMeshcomodReply("ERR: OTA not supported in this build");
       }
       return true;
