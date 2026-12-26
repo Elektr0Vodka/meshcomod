@@ -64,7 +64,7 @@ namespace RadioStartPolicy {
   };
 
   inline Limits bleLimits(bool wifi_connected) {
-    return {wifi_connected ? BLE_START_MIN_FREE_CONNECTED : BLE_START_MIN_FREE, BLE_START_MIN_BLOCK};
+    return {(uint32_t)(wifi_connected ? BLE_START_MIN_FREE_CONNECTED : BLE_START_MIN_FREE), BLE_START_MIN_BLOCK};
   }
   static const Limits kWifiLimits = {WIFI_START_MIN_FREE, WIFI_START_MIN_BLOCK};
 

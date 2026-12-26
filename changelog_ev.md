@@ -53,7 +53,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
-- **Companion froze at boot with Wi-Fi and Bluetooth on** (PR pending): on ESP32-S3 boards without PSRAM (seen on the Heltec Wireless Tracker V1) saved Wi-Fi settings plus Bluetooth used up the memory, and the board hung on the splash screen without USB. Four changes:
+- **Companion froze at boot with Wi-Fi and Bluetooth on** (#49): on ESP32-S3 boards without PSRAM (seen on the Heltec Wireless Tracker V1) saved Wi-Fi settings plus Bluetooth used up the memory, and the board hung on the splash screen without USB. Four changes:
   - The Wireless Tracker V1 and V2, Wireless Paper, RAK3112 and T-Beam S3 Supreme `usb_tcp` envs use the default message queue of 16 instead of 256, which frees about 41 KB. No messages are lost by this: apps read them from the history of 128 entries, which stays as it was.
   - On boards without PSRAM a radio starts only when it fits in the free memory. At boot saved Wi-Fi goes first, later the radio that already runs keeps going. `ble status`, `wifi status` and the Bluetooth and Network pages of the `ui-new` screen say why a radio is off. Boards with PSRAM start both as before.
   - If a Bluetooth start still hangs, the watchdog restarts the board once without Bluetooth.
