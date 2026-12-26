@@ -48,8 +48,9 @@ public:
 
   // Loads the password, or makes one at the first start. After SPIFFS and the radios have started.
   void begin(const char* version);
-  // `sta_address`: 0 while Wi-Fi is not connected. `ws_running`: the WebSocket server has started.
-  void loop(const char* node_name, uint32_t sta_address, bool ws_running);
+  // `sta_address`: 0 while Wi-Fi is not connected. `ws_running`: the WebSocket server has started. `usb_free`: no app
+  // has used USB, so text may go there.
+  void loop(const char* node_name, uint32_t sta_address, bool ws_running, bool usb_free);
   // For a command that webCommandAllowed() let through. False: none of ours.
   bool handleCommand(const WebCommandParsed& c, char* reply, size_t size);
   // Closes the listener and its connections, and keeps them closed until every reason is resumed. Sessions stay.
@@ -71,6 +72,7 @@ private:
   CompanionWebLogin<CompanionWebEnv> _login;
   CompanionWebPassword _password{"/spiffs/web_auth", "/spiffs/web_auth.tmp", "/spiffs/web_auth.bak"};
   bool _provision = false;    // the first password is still to be made
+  WebPasswordNotice _notice;
   char _node[32] = {};        // guarded by _env
   char _hostname[33] = {};    // guarded by _env
   const char* _version = "";
@@ -89,7 +91,8 @@ private:
   Connection _connections[MaxConnections];
   bool _accepting = false;
 
-  void provision();
+  void provision(bool usb_free);
+  void showPassword();
   bool changePassword(const char* password, bool announce);
   void useStoredPassword();
   void writeStatus(char* reply, size_t size);

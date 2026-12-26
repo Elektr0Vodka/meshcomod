@@ -138,3 +138,26 @@ private:
 };
 
 using CompanionWebPassword = BasicCompanionWebPassword<CompanionWebStdio>;
+
+// When to show a generated password on USB once more. Starting a radio can interrupt native USB, which loses what is
+// printed right after it (see RadioStart.h).
+class WebPasswordNotice {
+public:
+  static constexpr uint32_t RepeatMillis = 15000;
+
+  void shown(uint32_t now) {
+    _waiting = true;
+    _shown_at = now;
+  }
+  void cancel() { _waiting = false; }
+  // True once. `usb_free`: no app talks on USB, text would mix with its frames.
+  bool due(uint32_t now, bool usb_free) {
+    if (!_waiting || !usb_free || now - _shown_at < RepeatMillis) return false;
+    _waiting = false;
+    return true;
+  }
+
+private:
+  bool _waiting = false;
+  uint32_t _shown_at = 0;
+};

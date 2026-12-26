@@ -53,30 +53,36 @@ static bool canGenerate() { return WiFi.getMode() != WIFI_MODE_NULL || bleStackU
 
 // --- Password and commands, main loop ---
 
-static void printPassword(const char* password) { Serial.printf("Web password: %s\n", password); }
+void CompanionWebServer::showPassword() { Serial.printf("Web password: %s\n", _password.value()); }
 
 void CompanionWebServer::begin(const char* version) {
   _version = version;
   _login.setEnabled(wifiConfigGetWebEnabled());
   _provision = _password.load() == CompanionWebPassword::Load::Missing;
   _login.setPassword(_password.value());
-  if (_provision) provision();
+  if (_provision) provision(true);
   else if (!_password.value()[0]) Serial.println("Web password cannot be read. Use web.password reset.");
-  else if (_password.announce()) printPassword(_password.value());
+  else if (_password.announce()) {
+    showPassword();
+    _notice.shown(millis());
+  }
   addRoutes();
 }
 
-void CompanionWebServer::provision() {
+// If an app uses USB, the password shows at the next start.
+void CompanionWebServer::provision(bool usb_free) {
   if (!canGenerate()) return;   // loop() tries again
   _provision = false;
   char generated[13];
   CompanionWebPassword::generate(generated, esp_random);
   if (!_password.save(generated, true)) {
-    Serial.println("Web password could not be saved. Use web.password reset.");
+    if (usb_free) Serial.println("Web password could not be saved. Use web.password reset.");
     return;
   }
   _login.setPassword(_password.value());
-  printPassword(_password.value());
+  if (!usb_free) return;
+  showPassword();
+  _notice.shown(millis());
 }
 
 // After a failed save. The login always goes by what the file holds, so that a restart changes nothing.
@@ -90,6 +96,7 @@ void CompanionWebServer::useStoredPassword() {
 // Until the new password is saved, the old one works. Then all sessions end, also one opened meanwhile.
 bool CompanionWebServer::changePassword(const char* password, bool announce) {
   _provision = false;
+  _notice.cancel();
   if (!_password.save(password, announce, true)) {
     useStoredPassword();
     return false;
@@ -161,16 +168,21 @@ void CompanionWebServer::writeStatus(char* reply, size_t size) {
 
 // --- Listener, main loop ---
 
-void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool ws_running) {
+void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool ws_running, bool usb_free) {
   _ws_running = ws_running;
   const uint32_t now = millis();
   if (!_check_now && now - _last_check < CHECK_MS) return;
   _check_now = false;
   _last_check = now;
 
-  if (_provision) provision();
+  if (_provision) provision(usb_free);
   // The first login with a generated password: it needs no showing any more.
-  if (_login.takeLoggedIn() && _password.announce() && !_password.save(_password.value(), false)) useStoredPassword();
+  if (_login.takeLoggedIn()) {
+    _notice.cancel();
+    if (_password.announce() && !_password.save(_password.value(), false)) useStoredPassword();
+  }
+  // Not `now`: provision() may have shown the password after that.
+  if (_notice.due(millis(), usb_free)) showPassword();
 
   const char* hostname = WiFi.getHostname();
   {

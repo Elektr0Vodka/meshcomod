@@ -576,6 +576,31 @@ TEST(WebCommands, OnlyUsbAndBluetoothReachThePassword) {
   }
 }
 
+TEST(WebPasswordNotice, RepeatsOnceAfterAWhile) {
+  WebPasswordNotice notice;
+  EXPECT_FALSE(notice.due(1000000, true));   // nothing was shown
+  const uint32_t shown = 0xFFFFFF00u;        // the clock wraps
+  notice.shown(shown);
+  EXPECT_FALSE(notice.due(shown, true));
+  EXPECT_FALSE(notice.due(shown + WebPasswordNotice::RepeatMillis - 1, true));
+  EXPECT_TRUE(notice.due(shown + WebPasswordNotice::RepeatMillis, true));
+  EXPECT_FALSE(notice.due(shown + WebPasswordNotice::RepeatMillis, true));
+}
+
+TEST(WebPasswordNotice, NeverBetweenTheFramesOfAnApp) {
+  WebPasswordNotice notice;
+  notice.shown(0);
+  EXPECT_FALSE(notice.due(WebPasswordNotice::RepeatMillis, false));
+  EXPECT_FALSE(notice.due(10 * WebPasswordNotice::RepeatMillis, false));
+}
+
+TEST(WebPasswordNotice, NotAfterALoginOrANewPassword) {
+  WebPasswordNotice notice;
+  notice.shown(0);
+  notice.cancel();
+  EXPECT_FALSE(notice.due(WebPasswordNotice::RepeatMillis, true));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

@@ -928,7 +928,7 @@ void loop() {
 #ifdef WITH_COMPANION_WEB
   companion_web.loop(the_mesh.getNodePrefs()->node_name,
                      wifi_started && WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() : 0,
-                     serial_interface.isWsStarted());
+                     serial_interface.isWsStarted(), !serial_interface.isUsbClientSeen());
 #endif
 #ifdef WITH_SNMP
   // Same rule as TCP: never touch lwIP unless Wi-Fi was brought up this session.
