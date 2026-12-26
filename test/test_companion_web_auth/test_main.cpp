@@ -1,0 +1,379 @@
+// Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore),
+// branch observer-firmware-dev, commit 28a57bb2, MIT license.
+#include <gtest/gtest.h>
+#include <string>
+#include <vector>
+#include "../../examples/companion_radio/CompanionWebAuth.h"
+#include "../../examples/companion_radio/CompanionWebRequest.h"
+
+using Auth = CompanionWebAuth;
+using Result = Auth::Result;
+using Token = Auth::Token;
+static const char password[65] = "my secret";
+
+static uint32_t nextWord() {
+  static uint32_t word = 0;
+  return ++word;
+}
+
+class WebAuth : public ::testing::Test {
+protected:
+  Auth auth{nextWord};
+  uint32_t now = UINT32_MAX - 100;
+  unsigned retry = 0;
+  Token id, ticket, owner;
+
+  void login(Token& session) {
+    ASSERT_EQ(Result::Ok, auth.login(now, password, password, strlen(password), session, retry));
+    ASSERT_EQ(32u, strlen(session));
+    ASSERT_EQ(32u, strspn(session, "0123456789abcdef"));
+  }
+};
+
+class WebAuthSockets : public WebAuth {};
+class WebAuthTickets : public WebAuth {};
+
+TEST_F(WebAuth, IdleExpiryRefreshesAcrossWrap) {
+  login(id);
+  now += 86399999;
+  EXPECT_EQ(Result::Ok, auth.session(now, id));
+  EXPECT_EQ(Result::Denied, auth.session(now + 86400000, id));
+  EXPECT_EQ(Result::Denied, auth.session(now, ""));
+}
+
+TEST_F(WebAuth, TicketsExpireOrAreConsumedOnce) {
+  login(id);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  EXPECT_FALSE(auth.consume(now, "", owner));
+  EXPECT_FALSE(auth.consume(now, id, owner));
+  EXPECT_TRUE(auth.consume(now + 29999, ticket, owner));
+  EXPECT_FALSE(auth.consume(now + 29999, ticket, owner));
+  now += 30000;
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  EXPECT_FALSE(auth.consume(now + 30000, ticket, owner));
+}
+
+TEST_F(WebAuth, RevocationIncludesOutstandingTickets) {
+  Token other, otherTicket;
+  login(id);
+  login(other);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  ASSERT_EQ(Result::Ok, auth.session(now, other, &otherTicket));
+  auth.logout(id);
+  EXPECT_FALSE(auth.consume(now, ticket, owner));
+  EXPECT_EQ(Result::Denied, auth.session(now, id));
+  EXPECT_EQ(Result::Ok, auth.session(now, other));
+  auth.reset();
+  EXPECT_FALSE(auth.consume(now, otherTicket, owner));
+  EXPECT_EQ(Result::Denied, auth.session(now, other));
+}
+
+TEST_F(WebAuth, FullTableEvictsLeastRecentlyUsedSession) {
+  login(id);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  Token others[3], next;
+  for (auto& other : others) {
+    now += 50;
+    login(other);
+  }
+  now += 50;
+  ASSERT_TRUE(auth.consume(now, ticket, owner));
+  EXPECT_STREQ(id, owner);
+  ASSERT_EQ(Result::Ok, auth.session(now, others[0], &ticket));
+  ASSERT_EQ(Result::Ok, auth.session(now + 10, others[1]));
+  ASSERT_EQ(Result::Ok, auth.session(now + 10, others[2]));
+  ASSERT_EQ(Result::Ok, auth.session(now + 10, id));
+  now += 50;
+  EXPECT_EQ(Result::Denied, auth.login(now, password, "my secreT", 9, next, retry));
+  now += 50;
+  login(next);
+  // The oldest session goes, along with its outstanding ticket.
+  EXPECT_EQ(Result::Denied, auth.session(now, others[0]));
+  EXPECT_FALSE(auth.consume(now, ticket, owner));
+  for (auto* kept : {&id, &others[1], &others[2], &next}) EXPECT_EQ(Result::Ok, auth.session(now, *kept));
+}
+
+TEST_F(WebAuth, ReclaimsExpiredTicketsWithoutEvictingLiveOnes) {
+  login(id);
+  Token tickets[4];
+  for (auto& token : tickets) {
+    ASSERT_EQ(Result::Ok, auth.session(now, id, &token));
+    EXPECT_EQ(32u, strlen(token));
+    EXPECT_EQ(32u, strspn(token, "0123456789abcdef"));
+    now += 50;
+  }
+  EXPECT_EQ(Result::Full, auth.session(now, id, &ticket));
+  now += 29800;
+  EXPECT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  EXPECT_FALSE(auth.consume(now, tickets[0], owner));
+  for (int i = 1; i < 4; ++i) EXPECT_TRUE(auth.consume(now, tickets[i], owner));
+  EXPECT_TRUE(auth.consume(now, ticket, owner));
+}
+
+TEST_F(WebAuth, RequiresExactPasswordAndValidLength) {
+  char longest[65] = {};
+  memset(longest, 'z', 64);
+  EXPECT_EQ(Result::Denied, auth.login(now, longest, longest, 65, id, retry));
+  EXPECT_EQ(Result::Denied, auth.login(now, longest, longest, 63, id, retry));
+  EXPECT_EQ(Result::Ok, auth.login(now, longest, longest, 64, id, retry));
+  char empty[65] = {};
+  EXPECT_EQ(Result::Denied, auth.login(now, empty, "", 0, id, retry));
+}
+
+TEST_F(WebAuth, ParsesOnlyWholeSessionCookies) {
+  login(id);
+  std::string cookie = std::string("mc_session=") + id;
+  EXPECT_TRUE(Auth::cookie(("a=b;  " + cookie + "; c=d").c_str(), ticket));
+  EXPECT_STREQ(id, ticket);
+  EXPECT_FALSE(Auth::cookie(("prefix_" + cookie).c_str(), ticket));
+  EXPECT_FALSE(Auth::cookie((cookie + "x").c_str(), ticket));
+  EXPECT_FALSE(Auth::cookie("mc_session=123", ticket));
+}
+
+TEST_F(WebAuth, LockoutDoublesCapsAndResets) {
+  for (unsigned seconds : {0, 0, 0, 0, 5, 10, 20, 40, 80, 160, 300, 300}) {
+    ASSERT_EQ(seconds ? Result::Locked : Result::Denied, auth.login(now, password, "my secreT", 9, id, retry));
+    EXPECT_EQ(seconds, retry);
+    if (seconds) {
+      now += seconds * 1000;
+      EXPECT_EQ(Result::Locked, auth.login(now - 1, password, password, 9, id, retry));
+      EXPECT_EQ(1u, retry);
+    }
+  }
+  login(id);
+  EXPECT_EQ(Result::Denied, auth.login(now, password, "my secre", 8, id, retry));
+  EXPECT_EQ(0u, retry);
+}
+
+TEST_F(WebAuthTickets, TicketWorksOnceAndNotAfter30Seconds) {
+  login(id);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  EXPECT_TRUE(auth.consume(now, ticket, owner));
+  EXPECT_STREQ(id, owner);
+  EXPECT_FALSE(auth.consume(now, ticket, owner));
+  Token ticket2;
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket2));
+  EXPECT_FALSE(auth.consume(now + 30000, ticket2, owner));
+}
+
+TEST_F(WebAuthSockets, LogoutClosesEverySocketOfThatSessionOnly) {
+  Token a, b;
+  login(a);
+  login(b);
+  ASSERT_TRUE(auth.bindSocket(a, 11));
+  ASSERT_TRUE(auth.bindSocket(b, 12));
+  auth.logout(a);
+  EXPECT_TRUE(auth.socketRevoked(11));
+  EXPECT_FALSE(auth.socketRevoked(12));
+
+  // Both places of one session go with it.
+  auth.releaseSocket(11);
+  ASSERT_TRUE(auth.bindSocket(b, 13));
+  auth.logout(b);
+  EXPECT_TRUE(auth.socketRevoked(12));
+  EXPECT_TRUE(auth.socketRevoked(13));
+}
+
+TEST_F(WebAuthSockets, ResetRevokesAllAndReleaseFreesThePlace) {
+  Token a;
+  login(a);
+  ASSERT_TRUE(auth.bindSocket(a, 11));
+  ASSERT_TRUE(auth.bindSocket(a, 12));
+  EXPECT_FALSE(auth.bindSocket(a, 13));
+  EXPECT_FALSE(auth.socketRevoked(13));
+  auth.releaseSocket(11);
+  EXPECT_TRUE(auth.bindSocket(a, 13));
+  auth.reset();
+  EXPECT_TRUE(auth.socketRevoked(12));
+  EXPECT_TRUE(auth.socketRevoked(13));
+}
+
+TEST_F(WebAuthSockets, RefusesAnOwnerThatIsNoSession) {
+  Token none = "";
+  EXPECT_FALSE(auth.bindSocket(none, 11));
+  login(id);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  ASSERT_TRUE(auth.consume(now, ticket, owner));
+  auth.logout(id);
+  login(id);
+  EXPECT_FALSE(auth.bindSocket(owner, 11));
+  EXPECT_FALSE(auth.socketRevoked(11));
+  // A refused bind takes no place.
+  EXPECT_TRUE(auth.bindSocket(id, 12));
+  EXPECT_TRUE(auth.bindSocket(id, 13));
+}
+
+TEST_F(WebAuthSockets, BindingABoundConnectionChangesNothing) {
+  Token other;
+  login(id);
+  login(other);
+  ASSERT_TRUE(auth.bindSocket(id, 1));
+  EXPECT_TRUE(auth.bindSocket(other, 1));
+  auth.logout(other);
+  EXPECT_FALSE(auth.socketRevoked(1));
+  // It took no second place.
+  EXPECT_TRUE(auth.bindSocket(id, 2));
+  auth.logout(id);
+  EXPECT_TRUE(auth.socketRevoked(1));
+  EXPECT_TRUE(auth.bindSocket(other, 1));
+  EXPECT_TRUE(auth.socketRevoked(1));
+  EXPECT_FALSE(auth.socketRevoked(3));
+}
+
+TEST_F(WebAuthSockets, ConnectionZeroIsNeverBound) {
+  login(id);
+  EXPECT_FALSE(auth.bindSocket(id, 0));
+  EXPECT_FALSE(auth.socketRevoked(0));
+  auth.releaseSocket(0);
+  EXPECT_TRUE(auth.bindSocket(id, 1));
+  EXPECT_TRUE(auth.bindSocket(id, 2));
+}
+
+TEST_F(WebAuthSockets, ReplacedSessionRevokesItsSockets) {
+  login(id);
+  ASSERT_TRUE(auth.bindSocket(id, 11));
+  ASSERT_TRUE(auth.bindSocket(id, 12));
+  Token others[3], next;
+  for (auto& other : others) {
+    now += 50;
+    login(other);
+  }
+  EXPECT_FALSE(auth.socketRevoked(11));
+  now += 50;
+  login(next);
+  EXPECT_TRUE(auth.socketRevoked(11));
+  EXPECT_TRUE(auth.socketRevoked(12));
+}
+
+TEST_F(WebAuthSockets, ExpiresAfterLastAuthenticatedRequest) {
+  login(id);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  ASSERT_TRUE(auth.consume(now, ticket, owner));
+  ASSERT_TRUE(auth.bindSocket(owner, 1));
+  now += 86399999;
+  EXPECT_EQ(Result::Ok, auth.session(now, id));
+  auth.expire(now + 86399999);
+  EXPECT_FALSE(auth.socketRevoked(1));
+  auth.expire(now + 86400000);
+  EXPECT_TRUE(auth.socketRevoked(1));
+}
+
+TEST_F(WebAuthSockets, OpenSocketKeepsItsSessionForMoreThanADay) {
+  login(id);
+  ASSERT_TRUE(auth.bindSocket(id, 1));
+  for (int hour = 0; hour < 25; ++hour) {
+    now += 3600000;
+    auth.refreshSocket(now, 1);
+    auth.expire(now);
+    ASSERT_FALSE(auth.socketRevoked(1));
+  }
+  EXPECT_EQ(Result::Ok, auth.session(now, id));
+  // Another connection's activity does not count.
+  now += 86400000;
+  auth.refreshSocket(now, 2);
+  EXPECT_EQ(Result::Denied, auth.session(now, id));
+  EXPECT_TRUE(auth.socketRevoked(1));
+}
+
+TEST_F(WebAuthSockets, SocketInUseIsNotTheSessionReplaced) {
+  login(id);
+  ASSERT_TRUE(auth.bindSocket(id, 1));
+  // Logins elsewhere evict each other before the session in use.
+  Token other;
+  for (int i = 0; i < 8; ++i) {
+    now += 1000;
+    auth.refreshSocket(now, 1);
+    login(other);
+  }
+  EXPECT_FALSE(auth.socketRevoked(1));
+}
+
+TEST(WebRequest, HostAndOrigin) {
+  using CompanionWebRequest::check;
+  const char* P = "meshcore-companion-v1";
+  EXPECT_EQ(0,   check("192.168.1.5:8765", "192.168.1.5", "radio", 8765, 80, false, true, "http://192.168.1.5", P));
+  EXPECT_EQ(0,   check("RADIO:8765", "192.168.1.5", "radio", 8765, 80, false, true, "http://radio", P));
+  EXPECT_EQ(421, check("evil.example:8765", "192.168.1.5", "radio", 8765, 80, false, true, "http://evil.example", P));
+  EXPECT_EQ(401, check("192.168.1.5:8765", "192.168.1.5", "radio", 8765, 80, false, true, "http://evil.example", P));
+  EXPECT_EQ(401, check("192.168.1.5:8765", "192.168.1.5", "radio", 8765, 80, false, true, "null", P));
+  EXPECT_EQ(403, check("192.168.1.5", "192.168.1.5", "radio", 80, 80, true, false, nullptr, nullptr));
+}
+
+static int check(const char* host, const char* origin, unsigned port = 80, bool post = true) {
+  return CompanionWebRequest::check(host, "192.0.2.10", "radio", port, port == 8765 ? 80 : port,
+                                    post, port == 8765, origin, nullptr);
+}
+
+TEST(WebRequest, ChecksHostOnEveryRoute) {
+  EXPECT_EQ(0, check("192.0.2.10:8080", nullptr, 8080, false));
+  EXPECT_EQ(0, check("radio", nullptr, 80, false));
+  for (auto host : {"", "radio:80", "radio:8080", "radio.", "radio.example",
+                    "192.0.2.10@radio", "192.0.2.10:80"}) {
+    EXPECT_EQ(421, check(host, nullptr, 80, false));
+    EXPECT_EQ(421, check(host, "http://radio", 80, true));
+  }
+  EXPECT_EQ(421, check(nullptr, nullptr, 80, false));
+  EXPECT_EQ(421, check("radio", "http://radio:8080", 8080));
+  EXPECT_EQ(421, check("radio:08080", "http://radio:8080", 8080));
+}
+
+TEST(WebRequest, RequiresOriginOnPostsIncludingLogin) {
+  EXPECT_EQ(0, check("radio", "http://radio"));
+  EXPECT_EQ(0, check("radio:8080", "http://RADIO:8080", 8080));
+  EXPECT_EQ(403, check("radio", nullptr));
+  EXPECT_EQ(403, check("radio:8080", "http://radio", 8080));
+  for (auto origin : {"", "null", "http://radio:80", "http://radio/", "https://radio",
+                      "http://radio.example", "http://radio:8080", "http://192.0.2.10"}) {
+    EXPECT_EQ(403, check("radio", origin));
+  }
+}
+
+TEST_F(WebAuth, OnlyExactProtocolAndUiOriginReachTicketConsumption) {
+  login(id);
+  ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
+  auto upgrade = [&](const char* protocol, const char* origin) {
+    int status = CompanionWebRequest::check("radio:8765", "192.0.2.10", "radio", 8765, 80,
+                                            false, true, origin, protocol);
+    if (status) return status;
+    return auth.consume(now, ticket, owner) ? 101 : 401;
+  };
+  const char* valid = "meshcore-companion-v1";
+  const char* ui = "http://radio";
+  EXPECT_EQ(401, upgrade(nullptr, ui));
+  EXPECT_EQ(401, upgrade("meshcore-companion-v1, other", ui));
+  EXPECT_EQ(401, upgrade("other, meshcore-companion-v1", ui));
+  EXPECT_EQ(401, upgrade("meshcore-companion-v1, meshcore-companion-v1", ui));
+  EXPECT_EQ(401, upgrade(valid, nullptr));
+  EXPECT_EQ(401, upgrade(valid, "http://radio:8765"));
+  EXPECT_EQ(401, upgrade(valid, "http://radio:8080"));
+  EXPECT_EQ(101, upgrade(valid, ui));
+  EXPECT_STREQ(id, owner);
+  EXPECT_EQ(401, upgrade(valid, ui));
+}
+
+TEST(WebRequest, RejectsDuplicateOrTruncatedHeaders) {
+  struct Header {
+    std::string key, text;
+    const std::string& name() const { return key; }
+    const std::string& value() const { return text; }
+  };
+  using CompanionWebRequest::uniqueHeader;
+  std::vector<Header> headers{{"Host", "radio"}, {"origin", std::string("bad\0value", 9)},
+                              {"Sec-WebSocket-Protocol", "meshcore-companion-v1"}};
+  EXPECT_STREQ("radio", uniqueHeader(headers, "HOST"));
+  EXPECT_EQ(nullptr, uniqueHeader(headers, "Origin"));
+  EXPECT_STREQ("meshcore-companion-v1", uniqueHeader(headers, "sec-websocket-protocol"));
+  EXPECT_EQ(nullptr, uniqueHeader(headers, "Hos"));
+  EXPECT_EQ(nullptr, uniqueHeader(headers, "Hosts"));
+  headers.push_back({"Cookie", ""});
+  EXPECT_EQ(nullptr, uniqueHeader(headers, "Cookie"));
+  headers.push_back({"host", "radio"});
+  headers.push_back({"SEC-WEBSOCKET-PROTOCOL", "meshcore-companion-v1"});
+  EXPECT_EQ(nullptr, uniqueHeader(headers, "Host"));
+  EXPECT_EQ(nullptr, uniqueHeader(headers, "Sec-WebSocket-Protocol"));
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
