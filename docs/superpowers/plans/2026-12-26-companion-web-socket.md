@@ -29,6 +29,7 @@
 - A message arrives while the page is connected but has not synced: the page gets it at its next sync, because a browser never counts as having received the live copy. (Task 5)
 - A laptop goes to sleep with the page open: the radio keeps serving the other clients without a pause, and the place is free again after about 40 s. (Task 4)
 - The page opens while both other WebSocket places are in use: nobody is disconnected. (Task 4)
+- The connection drops while a message is waiting to be sent to the page: the page gets that message after it reconnects. (Task 5)
 - The page loads 350 contacts over slow Wi-Fi: the list pauses and goes on, the session is not closed for a full queue. (Task 5)
 - An old client sends a subprotocol header we do not know: it is accepted as today, not refused. (Task 2)
 
@@ -294,6 +295,13 @@ build_flags =
 
 `COMPANION_MESH_IN_PSRAM` is set at the end of `MyMesh.h` for MQTT builds on boards with PSRAM. Extend that condition to `WITH_COMPANION_WEB`, and check that nothing else in the code takes the macro as a sign of an MQTT build. Add the env to `pr_check_extra`, not to the board section, so that it is not released.
 
+**From the reviews of tasks 2 and 3, first:**
+- `WebSocketHandshake.h`: the key ends at the first NUL or CR, as in today's server. A protocol header with blanks before the colon makes `valid` false and sets `offers_browser`; `Key :` stays no key. The comment on `valid` also names folded lines. Tests for each.
+- `WebSocketSendQueue.h`: add `bool empty() const`. A closing browser keeps its socket until the queue is empty, for at most 2 s, so that 1008, 1013 and 4001 arrive.
+- `WebSocketFrames.h`: a control frame with a 64 bit length stays 1002. Say so in a comment.
+- Ask `wsDecide` only when `r.complete` is true. Read `millis()` at the moment a place is chosen.
+- Close the socket when `bindSocket` fails, and call `releaseSocket` on every close.
+
 - [ ] **Step 1: Add failing tests** for the default ids `web0` and `web1`, and that ids of legacy places do not change.
 - [ ] **Step 2: Implement.** Keep the legacy parser as it is, in its own branch.
 - [ ] **Step 3: Run** the native tests of tasks 2 to 4. Expected: PASS.
@@ -326,11 +334,14 @@ bool mayChangeWebSecurity(CliOrigin o);      // only Usb and Ble
 - A browser gets no live copy of a message, only the "message waiting" push. So `advanceHistoryClientsAfterV3Broadcast` must skip clients for which `isBrowserClientId` is true. Otherwise the page would lose exactly the messages that arrive while it is open.
 - Web builds: `MAX_HISTORY_CLIENTS` 16. The protocol table has the same size: with browsers up to 9 clients can be connected at once, more than the 8 places of today.
 - `CMD_EXPORT_PRIVATE_KEY` and `CMD_IMPORT_PRIVATE_KEY` answer `RESP_CODE_DISABLED` to a browser.
+- A reply to `CMD_SYNC_NEXT_MESSAGE` for a browser is only queued when `writeFrame` returns, so it does not count as delivered yet. Remember its history number per connection, and commit it when the next `CMD_SYNC_NEXT_MESSAGE` comes in on the same connection. Forget it when the connection changes. After a lost connection the page then gets the message again, and it filters duplicates. Other clients keep today's rule.
+- `CMD_SYNC_SINCE` writes all matches in one loop. For a browser that would overflow the queue, so it answers `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD` there. Check first that his page does not use it.
+- The gate reads `millis()` after it has taken the mutex, never before. An older value wraps and would log out live sessions.
 - Contact lists wait while `isWriteBusyFor(target)`, which for a browser is `nearlyFull()`.
 - `ws.auth`: NVS value, default open. `get ws.auth` for every local client. `set ws.auth open` and `set ws.auth ticket` only for `Usb` and `Ble`, others get `ERR: only over USB or Bluetooth`. Works at once. The origin is worked out where a command frame comes in and passed to `handleMeshcomodCommand`, never read back from the last reply target.
 - The gate in `main.cpp` joins `CompanionWebRequest::check` and `CompanionWebAuth` under one mutex, because PR 3 calls the login from another task. The address is the current Wi-Fi address, the name is `WiFi.getHostname()`.
 
-- [ ] **Step 1: Write the failing tests:** the code list above for all 256 values; the origin table for all six origins; a browser cursor that stays at 10 while broadcast 11 moves a normal client from 10 to 11, and then delivers 11 at its sync.
+- [ ] **Step 1: Write the failing tests:** the code list above for all 256 values; the origin table for all six origins; a browser cursor that stays at 10 while broadcast 11 moves a normal client from 10 to 11, and then delivers 11 at its sync; a reply that was queued when the connection closed is delivered again to the same id on a new connection, and is not repeated on the same one. Add the missing cases to `test_companion_web_auth`: hosts `rad` and `192.0.2.1`, origin `http://rad`, and an empty hostname.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Run** all native suites of the companion. Expected: PASS.
 - [ ] **Step 4: Build** the web env. Expected: SUCCESS.
