@@ -442,7 +442,7 @@ void MyMesh::pushMeshcomodReply(const char* text, bool immediate_current) {
     addToHistoryRing(out_frame, j);
     if (_serial->isConnected()) {
       uint8_t tickle[1] = { PUSH_CODE_MSG_WAITING };
-      _serial->writeFrameToAll(tickle, 1);
+      _serial->writeSmallPushToAll(tickle, 1);
     }
     pos += take;
   }
@@ -1794,7 +1794,7 @@ void MyMesh::onContactOverwrite(const uint8_t* pub_key) {
 void MyMesh::onContactsFull() {
   if (_serial && _serial->isConnected()) {   // NULL while contacts load at boot
     out_frame[0] = PUSH_CODE_CONTACTS_FULL;
-    _serial->writeFrameToAll(out_frame, 1);
+    _serial->writeSmallPushToAll(out_frame, 1);
   }
 }
 
@@ -1894,7 +1894,7 @@ ContactInfo*  MyMesh::processAck(const uint8_t *data) {
       memcpy(&out_frame[1], data, 4);
       uint32_t trip_time = _ms->getMillis() - expected_ack_table[i].msg_sent;
       memcpy(&out_frame[5], &trip_time, 4);
-      _serial->writeFrameToAll(out_frame, 9);
+      _serial->writeSmallPushToAll(out_frame, 9);
 
 #ifdef DISPLAY_CLASS
       // Tell the touch UI so the outgoing bubble flips to DELIVERED.
@@ -1945,7 +1945,7 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
-    _serial->writeFrameToAll(frame, 1);
+    _serial->writeSmallPushToAll(frame, 1);
   }
 
 #ifdef DISPLAY_CLASS
@@ -2106,7 +2106,7 @@ void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packe
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
-    _serial->writeFrameToAll(frame, 1);
+    _serial->writeSmallPushToAll(frame, 1);
   }
 #ifdef DISPLAY_CLASS
   // Get the channel name from the channel index
@@ -2170,7 +2170,7 @@ void MyMesh::onChannelDataRecv(const mesh::GroupChannel &channel, mesh::Packet *
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
-    _serial->writeFrameToAll(frame, 1);
+    _serial->writeSmallPushToAll(frame, 1);
   }
   if (_listener) {
     _listener->onChannelDataRecv(pkt, channel, data_type, data, data_len);

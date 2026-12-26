@@ -7,7 +7,8 @@
 // WiFiClient::write() waits up to 10 seconds when the client does not read, and the mesh with it.
 // These never wait. `fd` is WiFiClient::fd().
 
-// True if the socket takes a frame now. lwIP wants a good part of its send buffer free for this, much more than one frame.
+// True if the socket reports room. lwIP does so only with more than half of its send buffer free (2880 of 5760 bytes),
+// much more than one frame, see FrameKind.
 inline bool socketHasRoom(int fd) {
   if (fd < 0) return false;
   fd_set set;
@@ -17,9 +18,9 @@ inline bool socketHasRoom(int fd) {
   return select(fd + 1, NULL, &set, NULL, &no_wait) > 0 && FD_ISSET(fd, &set);
 }
 
-// Returns the number of bytes the socket took, 0 if it has no room or is closed.
+// Returns the number of bytes the socket took, 0 if its buffer is full or it is closed. Does not look at socketHasRoom().
 inline size_t socketSendNow(int fd, const uint8_t* buf, size_t len) {
-  if (!socketHasRoom(fd)) return 0;
+  if (fd < 0) return 0;
   int n = send(fd, buf, len, MSG_DONTWAIT);
   return n > 0 ? (size_t)n : 0;
 }

@@ -1,6 +1,5 @@
 #include "TCPCompanionServer.h"
 #include "SocketSendNow.h"
-#include "../SocketFrameWrite.h"
 
 #define RECV_STATE_IDLE        0
 #define RECV_STATE_HDR_FOUND   1
@@ -144,7 +143,7 @@ size_t TCPCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index_out) 
   return 0;
 }
 
-size_t TCPCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len) {
+size_t TCPCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind) {
   if (client_index < 0 || client_index >= TCP_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
   if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
 
@@ -155,11 +154,10 @@ size_t TCPCompanionServer::writeToClient(int client_index, const uint8_t src[], 
   memcpy(&pkt[3], src, len);
   // 0 if there is no room, so that the caller can try again (e.g. contact list).
   int fd = _clients[client_index].client.fd();
-  bool ok = sendWholeFrame(pkt, 3 + len,
-                           [fd](const uint8_t* buf, size_t n) { return socketSendNow(fd, buf, n); },
-                           [this, client_index]() { disconnectClient(client_index); });
-  if (ok) _clients[client_index].stall.clear();
-  else _clients[client_index].stall.noRoom(millis());
+  bool ok = sendSocketFrame(pkt, 3 + len, kind, _clients[client_index].stall, millis(),
+                            [fd]() { return socketHasRoom(fd); },
+                            [fd](const uint8_t* buf, size_t n) { return socketSendNow(fd, buf, n); },
+                            [this, client_index]() { disconnectClient(client_index); });
   return ok ? len : 0;
 }
 

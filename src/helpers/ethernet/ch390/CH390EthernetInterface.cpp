@@ -80,6 +80,8 @@ int CH390EthernetInterface::read() {
 }
 
 size_t CH390EthernetInterface::write(const uint8_t *buf, size_t size) {
+  // All frames go through one queue here, so there is no reserve for replies.
+  if (!socketHasRoom(client.fd())) return 0;
   return socketSendNow(client.fd(), buf, size);
 }
 

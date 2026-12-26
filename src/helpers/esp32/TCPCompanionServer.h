@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
-#include "../StallTimer.h"
+#include "../SocketFrameWrite.h"
 #include <WiFi.h>
 
 #ifndef TCP_COMPANION_MAX_CLIENTS
@@ -34,11 +34,11 @@ public:
   size_t pollRecvFrame(uint8_t dest[], int* client_index_out);
 
   // Send frame to one client (same wire format: '>' + len_lo + len_hi + payload). Never waits: returns 0 if the
-  // client has no room now. Drops the client if only a part of the frame could be sent.
-  size_t writeToClient(int client_index, const uint8_t src[], size_t len);
+  // client has no room now, see FrameKind. Drops the client if only a part of the frame could be sent.
+  size_t writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind = FrameKind::Reply);
 
   bool isClientConnected(int client_index) const;
-  // Connected and able to take a frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.
+  // Connected and able to take a bulk frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.
   bool hasRoom(int client_index) const;
   int connectedCount() const;
   /** Id of the connection in this slot, new for every accepted client; 0 if not connected. */

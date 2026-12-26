@@ -366,7 +366,7 @@ size_t MultiTransportCompanionInterface::writeFrame(const uint8_t src[], size_t 
   return 0;
 }
 
-size_t MultiTransportCompanionInterface::writeFrameToAll(const uint8_t src[], size_t len) {
+size_t MultiTransportCompanionInterface::_writeToAll(const uint8_t src[], size_t len, FrameKind kind) {
   if (len > MAX_FRAME_SIZE) return 0;
   if (!_broadcast)
     return writeFrame(src, len);
@@ -381,9 +381,9 @@ size_t MultiTransportCompanionInterface::writeFrameToAll(const uint8_t src[], si
   if (_bleConnected()) note(REPLY_TARGET_BLE, _ble.writeFrame(src, len) == len);
 #endif
   for (int i = 0; _tcp_started && i < TCP_COMPANION_MAX_CLIENTS; i++)
-    if (_tcp.isClientConnected(i)) note(i, _tcp.writeToClient(i, src, len) == len);
+    if (_tcp.isClientConnected(i)) note(i, _tcp.writeToClient(i, src, len, kind) == len);
   for (int i = 0; _ws_started && i < WS_COMPANION_MAX_CLIENTS; i++)
-    if (_ws.isClientConnected(i)) note(REPLY_TARGET_WS_0 + i, _ws.writeToClient(i, src, len) == len);
+    if (_ws.isClientConnected(i)) note(REPLY_TARGET_WS_0 + i, _ws.writeToClient(i, src, len, kind) == len);
   return all_ok ? len : 0;
 }
 

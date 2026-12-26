@@ -77,7 +77,8 @@ public:
   bool isConnected() const override;
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
-  size_t writeFrameToAll(const uint8_t src[], size_t len) override;
+  size_t writeFrameToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Bulk); }
+  size_t writeSmallPushToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Reply); }
   bool companionUnsolicitedPushesBroadcastToAll() const override { return _broadcast; }
   size_t checkRecvFrame(uint8_t dest[]) override;
 
@@ -101,6 +102,7 @@ private:
   static const int _client_slots = 2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS;   // usb, ble, tcp0.., ws0..
   static int _targetOfSlot(int slot);   // inverse of _clientIdSlot()
   void _onFrameFrom(int target);
+  size_t _writeToAll(const uint8_t src[], size_t len, FrameKind kind);
 #ifdef BLE_PIN_CODE
   bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
   void _trackBleConnection();

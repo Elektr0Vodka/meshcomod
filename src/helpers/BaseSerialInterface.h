@@ -20,6 +20,8 @@ public:
   virtual size_t writeFrame(const uint8_t src[], size_t len) = 0;
   // Unsolicited push to all connections (multi-transport: USB + all TCP). Default: same as writeFrame.
   virtual size_t writeFrameToAll(const uint8_t src[], size_t len) { return writeFrame(src, len); }
+  // The same for a small push that must also get through while a client loads a lot of data (confirmations, "message waiting").
+  virtual size_t writeSmallPushToAll(const uint8_t src[], size_t len) { return writeFrameToAll(src, len); }
   virtual size_t checkRecvFrame(uint8_t dest[]) = 0;
 
   // TCP only (multi-transport): enable/disable TCP server; no-op for single transport.

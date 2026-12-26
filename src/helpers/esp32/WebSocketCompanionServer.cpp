@@ -1,6 +1,5 @@
 #include "WebSocketCompanionServer.h"
 #include "SocketSendNow.h"
-#include "../SocketFrameWrite.h"
 #include <Arduino.h>
 #include <mbedtls/sha1.h>
 #include <string.h>
@@ -149,14 +148,12 @@ void WebSocketCompanionServer::pruneDisconnected() {
   }
 }
 
-bool WebSocketCompanionServer::sendNow(int idx, const uint8_t* buf, size_t len) {
+bool WebSocketCompanionServer::sendNow(int idx, const uint8_t* buf, size_t len, FrameKind kind) {
   int fd = _clients[idx].client.fd();
-  bool ok = sendWholeFrame(buf, len,
-                           [fd](const uint8_t* b, size_t n) { return socketSendNow(fd, b, n); },
-                           [this, idx]() { disconnectClient(idx); });
-  if (ok) _clients[idx].stall.clear();
-  else _clients[idx].stall.noRoom(millis());
-  return ok;
+  return sendSocketFrame(buf, len, kind, _clients[idx].stall, millis(),
+                         [fd]() { return socketHasRoom(fd); },
+                         [fd](const uint8_t* b, size_t n) { return socketSendNow(fd, b, n); },
+                         [this, idx]() { disconnectClient(idx); });
 }
 
 bool WebSocketCompanionServer::doHandshake(int idx) {
@@ -197,7 +194,7 @@ bool WebSocketCompanionServer::doHandshake(int idx) {
             "Sec-WebSocket-Accept: ";
           char reply[160];
           int reply_len = snprintf(reply, sizeof(reply), "%s%s\r\n\r\n", resp, b64);
-          if (!sendNow(idx, (const uint8_t*)reply, reply_len)) return false;
+          if (!sendNow(idx, (const uint8_t*)reply, reply_len, FrameKind::Reply)) return false;
 
           c->handshake_done = true;
           c->ws_state = WS_STATE_HEADER_0;
@@ -205,7 +202,7 @@ bool WebSocketCompanionServer::doHandshake(int idx) {
           return true;
         }
       }
-      (void)sendNow(idx, (const uint8_t*)WS_HTTP_INFO_PAGE, strlen(WS_HTTP_INFO_PAGE));
+      (void)sendNow(idx, (const uint8_t*)WS_HTTP_INFO_PAGE, strlen(WS_HTTP_INFO_PAGE), FrameKind::Reply);
       c->client.stop();
       c->in_use = false;
       return false;
@@ -331,7 +328,7 @@ size_t WebSocketCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index
   return 0;
 }
 
-size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len) {
+size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind) {
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
   if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
   if (!_clients[client_index].handshake_done) return 0;   // a frame here would corrupt the HTTP upgrade
@@ -349,7 +346,7 @@ size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t s
     hdr_len = 4;
   }
   memcpy(&pkt[hdr_len], src, len);
-  if (!sendNow(client_index, pkt, hdr_len + len)) {
+  if (!sendNow(client_index, pkt, hdr_len + len, kind)) {
 #if WS_FRAME_DEBUG
     Serial.printf("WS frame client=%d code=%u len=%u written=0\n", client_index, (unsigned)(len ? src[0] : 0), (unsigned)len);
 #endif
