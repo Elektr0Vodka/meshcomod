@@ -19,6 +19,12 @@
 #include <esp_system.h>   // esp_reset_reason() for the boot log (include-guarded; touch pulls it in above too)
 #endif
 
+#if defined(ESP32) && defined(MULTI_TRANSPORT_COMPANION)
+#include <esp_sntp.h>
+#include <helpers/NtpClockSync.h>
+NtpClockSync ntp_clock_sync;   // the touch UI reads it for its "sync clock" button
+#endif
+
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
   uint32_t n = 0;
@@ -831,11 +837,10 @@ void loop() {
       delay(200);
       board.reboot();
     }
-    /* SNTP: kick off when Wi-Fi associates; once system time syncs, push it
-     * into the mesh RTC so timestamps on messages are accurate. */
+    /* SNTP: kick off when Wi-Fi associates; after every sync (every 3 hours) push
+     * the time into the mesh RTC so timestamps on messages are accurate. An RTC chip
+     * keeps its own time, so it needs the later syncs too. */
     static bool sntp_kicked = false;
-    static bool sntp_pushed = false;
-    static uint32_t sntp_kick_ms = 0;
     if (WiFi.status() == WL_CONNECTED) {
       if (!sntp_kicked) {
         /* Brussels timezone with DST rules baked in (POSIX "CET-1CEST,...").
@@ -850,24 +855,22 @@ void loop() {
         strncpy(_tz, "CET-1CEST,M3.5.0,M10.5.0/3", sizeof _tz);
         _tz[sizeof _tz - 1] = '\0';
 #endif
+        sntp_set_time_sync_notification_cb([](struct timeval*) { ntp_clock_sync.onSntpSync(); });
         configTzTime(_tz, "pool.ntp.org", "time.google.com");
         sntp_kicked = true;
-        sntp_kick_ms = millis();
-      } else if (!sntp_pushed && (uint32_t)(millis() - sntp_kick_ms) >= 1500) {
-        time_t t = time(nullptr);
-        if (t > 1700000000) {
-          /* Mesh RTC stores UTC seconds (protocol-facing); display layer
-           * converts to local via localtime_r() using the TZ from configTzTime. */
-          rtc_clock.setCurrentTime((uint32_t)t);
-          sntp_pushed = true;
-#ifdef WITH_SNMP
-          companionSnmpSetNtpSynced();
-#endif
-        }
       }
     } else {
-      // Link dropped: allow re-sync on next reconnect.
-      if (sntp_kicked && !sntp_pushed) sntp_kicked = false;
+      // Link dropped before the first sync: start SNTP again on the next connect.
+      if (sntp_kicked && !ntp_clock_sync.synced()) sntp_kicked = false;
+    }
+    const uint32_t ntp_now = (uint32_t)time(nullptr);
+    if (ntp_clock_sync.takeSync(ntp_now)) {
+      /* Mesh RTC stores UTC seconds (protocol-facing); display layer
+       * converts to local via localtime_r() using the TZ from configTzTime. */
+      rtc_clock.setCurrentTime(ntp_now);
+#ifdef WITH_SNMP
+      companionSnmpSetNtpSynced();
+#endif
     }
   }
   // One line each time the reason changes, not on every retry.
