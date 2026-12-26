@@ -1370,7 +1370,7 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
   auto write = [&](const uint8_t* buf, int len) {
     return deadline.send(can_wait, []() { return millis(); },
                          [&]() { return _serial->isWriteBusyFor(target); }, []() { delay(5); },
-                         [&]() { return _serial->writeFrame(buf, len) == (size_t)len; });
+                         [&]() { return _serial->writeFrameOrRefuse(buf, len) == (size_t)len; });
   };
 
   for (int i = 0; i < history_count; i++) {

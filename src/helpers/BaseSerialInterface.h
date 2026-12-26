@@ -18,6 +18,8 @@ public:
 
   virtual bool isWriteBusy() const = 0;
   virtual size_t writeFrame(const uint8_t src[], size_t len) = 0;
+  // The same for a frame of a long answer: returns 0 instead of dropping an older frame from a full queue.
+  virtual size_t writeFrameOrRefuse(const uint8_t src[], size_t len) { return writeFrame(src, len); }
   // Unsolicited push to all connections (multi-transport: USB + all TCP). Default: same as writeFrame.
   virtual size_t writeFrameToAll(const uint8_t src[], size_t len) { return writeFrame(src, len); }
   // The same for a small push that must also get through while a client loads a lot of data (confirmations, "message waiting").

@@ -39,6 +39,7 @@ class SerialBLEInterface : public BaseSerialInterface, public NimBLEServerCallba
   int send_queue_len;
   Frame send_queue[FRAME_QUEUE_SIZE];
 
+  size_t queueFrame(const uint8_t src[], size_t len, bool may_drop_oldest);
   void clearBuffers() { recv_queue_len = 0; send_queue_len = 0; }
   void startAdvertising();
 
@@ -107,7 +108,8 @@ public:
   bool getConnectedPeerAddress(char* buf, size_t len) const;
 
   bool isWriteBusy() const override;
-  size_t writeFrame(const uint8_t src[], size_t len) override;
+  size_t writeFrame(const uint8_t src[], size_t len) override { return queueFrame(src, len, true); }
+  size_t writeFrameOrRefuse(const uint8_t src[], size_t len) override { return queueFrame(src, len, false); }
   size_t checkRecvFrame(uint8_t dest[]) override;
 
   /** Drain one frame from the send queue if interval allows. Call every loop so BLE gets updates even when USB/TCP are polled first. */

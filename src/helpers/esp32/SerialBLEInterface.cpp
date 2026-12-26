@@ -1,4 +1,5 @@
 #include "SerialBLEInterface.h"
+#include "../SendQueueRoom.h"
 #if __has_include(<esp_mac.h>)
 #include <esp_mac.h>   // esp_efuse_mac_get_default moved here in core 3.x
 #endif
@@ -234,7 +235,7 @@ void SerialBLEInterface::disable() {
   adv_restart_time = 0;
 }
 
-size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
+size_t SerialBLEInterface::queueFrame(const uint8_t src[], size_t len, bool may_drop_oldest) {
   if (len > MAX_FRAME_SIZE) {
     BLE_DEBUG_PRINTLN("writeFrame(), frame too big, len=%d", len);
     return 0;
@@ -270,33 +271,16 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
     // Under bursty traffic (especially many RX log pushes), protect
     // message/tickle delivery by preferring newer/important frames.
     if (send_queue_len >= FRAME_QUEUE_SIZE && send_queue_len > 0) {
-      if (isLowPriority(src, len)) {
-        // Drop new low-priority frame when saturated.
-        BLE_DEBUG_PRINTLN("writeFrame(), dropping low-priority frame: queue full");
+      int evict = frameToEvict(send_queue_len, isLowPriority(src, len), may_drop_oldest,
+                               [&](int i) { return isLowPriority(send_queue[i].buf, send_queue[i].len); });
+      if (evict < 0) {
+        BLE_DEBUG_PRINTLN("writeFrame(), frame refused: queue full");
         return 0;
       }
-
-      // Incoming frame is important. First try to evict an older low-priority frame.
-      int evict = -1;
-      for (int i = 0; i < send_queue_len; i++) {
-        if (isLowPriority(send_queue[i].buf, send_queue[i].len)) {
-          evict = i;
-          break;
-        }
+      for (int i = evict; i < send_queue_len - 1; i++) {
+        send_queue[i] = send_queue[i + 1];
       }
-      if (evict >= 0) {
-        for (int i = evict; i < send_queue_len - 1; i++) {
-          send_queue[i] = send_queue[i + 1];
-        }
-        send_queue_len--;
-      } else {
-        // No low-priority frame to evict; drop oldest queued frame so newest
-        // important frame can still be delivered.
-        for (int i = 0; i < send_queue_len - 1; i++) {
-          send_queue[i] = send_queue[i + 1];
-        }
-        send_queue_len--;
-      }
+      send_queue_len--;
     }
 
     if (send_queue_len >= FRAME_QUEUE_SIZE) {

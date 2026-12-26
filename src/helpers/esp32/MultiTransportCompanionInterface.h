@@ -77,6 +77,12 @@ public:
   bool isConnected() const override;
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
+#ifdef BLE_PIN_CODE
+  size_t writeFrameOrRefuse(const uint8_t src[], size_t len) override {
+    return _last_reply_target == REPLY_TARGET_BLE && _ble_begun && _ble_enabled ? _ble.writeFrameOrRefuse(src, len)
+                                                                                : writeFrame(src, len);
+  }
+#endif
   size_t writeFrameToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Bulk); }
   size_t writeSmallPushToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Reply); }
   bool companionUnsolicitedPushesBroadcastToAll() const override { return _broadcast; }
