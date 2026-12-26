@@ -299,7 +299,8 @@ function setupConsole({form, prefix = "", limit, element, confirmAction, actions
 
   function reply(session, text, secret) {
     const error = /^\s*(err|unknown|invalid|fail)/i.test(text);
-    if (secret) text = error ? "Private command failed." : "Private reply hidden.";
+    // This one holds no secret and says what to do.
+    if (secret && text !== "ERR: only over USB or Bluetooth") text = error ? "Private command failed." : "Private reply hidden.";
     echo(session,text || "No output.",error ? "error" : "reply");
   }
 
