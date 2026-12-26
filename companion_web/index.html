@@ -1,0 +1,2183 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for the Elektr0Vodka fork of meshcomod, the multi-transport MeshCore companion firmware">
+      
+      
+      
+        <link rel="canonical" href="https://elektr0vodka.github.io/meshcomod/companion_web/">
+      
+      
+        <link rel="prev" href="../companion_snmp/">
+      
+      
+        <link rel="next" href="../dmc_observer_vendor/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Companion web client - meshcomod Docs (Elektr0Vodka fork)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../_stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#companion-web-client" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="meshcomod Docs (Elektr0Vodka fork)" class="md-header__button md-logo" aria-label="meshcomod Docs (Elektr0Vodka fork)" data-md-component="logo">
+      
+  <img src="../_assets/meshcore.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            meshcomod Docs (Elektr0Vodka fork)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Companion web client
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark theme"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark theme" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light theme"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light theme" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Elektr0Vodka/meshcomod/" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elektr0Vodka/meshcomod
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="meshcomod Docs (Elektr0Vodka fork)" class="md-nav__button md-logo" aria-label="meshcomod Docs (Elektr0Vodka fork)" data-md-component="logo">
+      
+  <img src="../_assets/meshcore.svg" alt="logo">
+
+    </a>
+    meshcomod Docs (Elektr0Vodka fork)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Elektr0Vodka/meshcomod/" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elektr0Vodka/meshcomod
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CI_RELEASES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI releases (GitHub Actions + GitHub Releases)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../COMPANION_OTA_MEMORY_ROOT_CAUSE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion OTA HTTPS Memory Root Cause
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DEVICE_WEBSOCKET_WIFI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Device WebSocket over Wi‑Fi (plain WS)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HARDWARE_TOUCH_PARITY_CHECKLIST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heltec V4 touch UI — hardware parity acceptance checklist
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LOCAL_BUILD_M7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Elecrow ThinkNode M7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RELEASE_PROCEDURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release procedure (companion firmware)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../REPEATER_MESHCOMOD_CLIENT_INTEGRATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Meshcomod / custom client ↔ Wi‑Fi repeater (TCP &amp; WebSocket)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../REPEATER_RELEASE_PROCEDURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TCP repeater release procedure (prebuilt / flasher)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../REPEATER_TCP_COMPANION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repeater TCP companion protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../V3_BOOT_DEBUG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heltec V3 boot-loop debug build
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WEBCLIENT_TOUCH_PARITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web client ↔ Heltec V4 touch UI — functionality parity matrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli_commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_cad_toggle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CAD toggle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_manifest_ota/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion manifest OTA (ota check / ota update)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_mqtt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion MQTT observer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_receive_filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion receive filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../companion_snmp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion SNMP agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion web client
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion web client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overview
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dmc_observer_vendor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendored Dutch-MeshCore observer code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local Documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frequently Asked Questions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kiss_modem_protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MeshCore KISS Modem Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mbedtls-tls-footprint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shrinking the per-connection TLS footprint on non-PSRAM observers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../nrf52_power_management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    nRF52 Power Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../number_allocations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Number Allocations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packet_format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packet Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Payload Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../qr_codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    QR Codes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../radio_presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Radio Presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stats_binary_frames/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stats Binary Frame Structures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../terminal_chat_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terminal Chat CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../touch-txt-trace-repro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Touch TXT send forensics — repro and decision tree
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_36" >
+        
+          
+          <label class="md-nav__link" for="__nav_36" id="__nav_36_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Superpowers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_36_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_36">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Superpowers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/dmc-observer-investigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Investigation: adding the DMC observer companion to meshcomod
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_36_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_36_2" id="__nav_36_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_36_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_36_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Plans
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/plans/2026-11-23-companion-mqtt-observer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion MQTT Observer Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/plans/2026-12-25-companion-session-isolation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Session Isolation (PR 1 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/plans/2026-12-26-companion-web-login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Web Login (PR 3 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/plans/2026-12-26-companion-web-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Web Page (PR 4 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/plans/2026-12-26-companion-web-socket/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Web Socket (PR 2 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_36_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_36_3" id="__nav_36_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_36_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_36_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/specs/2026-09-09-companion-cad-toggle-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CAD runtime toggle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../superpowers/specs/2026-12-25-companion-web-client-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in web client for the companion: design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overview
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/Elektr0Vodka/meshcomod/edit/main/docs/companion_web.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="companion-web-client">Companion web client</h1>
+<h2 id="overview">Overview</h2>
+<p>The radio can serve its own web client. Open <code>http://&lt;radio-ip&gt;/</code> in a browser on
+the same network, log in, and chat, manage contacts and channels, and change
+settings. There is nothing to install and nothing is loaded from the internet.</p>
+<ul>
+<li><strong>Board:</strong> Heltec WiFi LoRa 32 V4 with the OLED, env
+  <code>heltec_v4_companion_radio_usb_tcp_web</code>.</li>
+<li><strong>Optional:</strong> only this build has it. It is not in the releases, so you build it
+  yourself.</li>
+<li><strong>Works next to your other apps:</strong> the phone app (Bluetooth), RTFM-EV (TCP),
+  Home Assistant (WebSocket), USB and other clients stay connected while the page
+  is open.</li>
+<li><strong>How many at once:</strong> two browsers, plus the other clients (up to three on TCP,
+  two other WebSocket apps, one on USB and one on Bluetooth). A third browser is
+  told that there is no place. Nobody is pushed out to make room for it.</li>
+</ul>
+<blockquote>
+<p>Hardware testing note: verified to build, and the page is tested in a browser
+against a simulated radio. Nothing has been tested on hardware.</p>
+</blockquote>
+<hr />
+<h1 id="first-use">First use</h1>
+<h2 id="1-flash-the-web-build">1. Flash the web build</h2>
+<p>Build it (see <a href="../README.md#supported-devices">supported devices</a> for the build
+setup). The build needs the Python package <code>zopfli==0.4.3</code> in the Python that
+PlatformIO uses. If it is missing, the build stops and prints the command to run.</p>
+<pre><code class="language-bash">export FIRMWARE_VERSION=v1.19.0.1   # your version
+sh build.sh build-firmware heltec_v4_companion_radio_usb_tcp_web
+</code></pre>
+<p>The build makes two files in <code>out/</code>: one that ends in <code>-merged.bin</code> and one
+without that. Which one you need depends on the radio.</p>
+<p><strong>A new V4, over USB</strong></p>
+<ol>
+<li>Connect the radio over USB and open
+   <a href="https://flasher.meshcomod.com">flasher.meshcomod.com</a>.</li>
+<li>Choose <strong>Custom firmware</strong> and upload the <code>-merged.bin</code>. More about this:
+   <a href="../README.md#easy--flash-a-prebuilt">flash a prebuilt</a> and
+   <a href="../README.md#black-screen-after-flashing">black screen after flashing</a>.</li>
+<li>Continue with step 2 below.</li>
+</ol>
+<p>This file is written from <code>0x0</code> and erases stored settings such as the Wi-Fi
+network. Do not use it on a radio whose settings you want to keep.</p>
+<p><strong>A radio that already runs meshcomod, over Wi-Fi</strong></p>
+<ol>
+<li>Send <code>ota start</code> in the Meshcomod chat. The radio answers with an address and
+   opens the access point <code>MeshCore-OTA</code>, which has no password.</li>
+<li>Connect to that access point and open the address.</li>
+<li>Upload the <code>.bin</code> <strong>without</strong> <code>-merged</code> in its name. The radio writes it next to
+   the running firmware, restarts with it and keeps its settings.</li>
+</ol>
+<p>Do not write that file over USB at a fixed address instead. After an earlier
+update over Wi-Fi the radio may start from the other place, and then still runs the
+old firmware.</p>
+<p><code>ota check</code> and <code>ota update</code> find no build for this env, because none is
+published. Flashing a released <code>usb_tcp</code> image removes the web client.</p>
+<h2 id="2-turn-wi-fi-on">2. Turn Wi-Fi on</h2>
+<p>If the radio is not on your Wi-Fi yet, open a serial terminal on USB (115200 baud)
+and send:</p>
+<pre><code class="language-text">set wifi.ssid &lt;network name&gt;
+set wifi.pwd &lt;password&gt;
+wifi.apply
+</code></pre>
+<p>In the phone app you can do the same in the Meshcomod chat (<code>wifi set ssid</code>,
+<code>wifi set pwd</code>, <code>wifi apply</code>).</p>
+<h2 id="3-find-the-address">3. Find the address</h2>
+<p>The OLED home screen shows the IP address. Over USB, <code>get wifi.ip</code> or
+<code>get web.status</code> also show it.</p>
+<h2 id="4-get-the-first-password">4. Get the first password</h2>
+<p>The radio makes a random password on the first start with Wi-Fi or Bluetooth on.
+Until your first login it is printed on USB at each start, twice: once at start
+and again about 15 seconds later.</p>
+<pre><code class="language-text">Web password: &lt;12 characters&gt;
+</code></pre>
+<p>It is not printed once an app has used USB. Ask for it instead:</p>
+<pre><code class="language-text">get web.password
+</code></pre>
+<p>This works over USB, or in the Meshcomod chat over Bluetooth.</p>
+<h2 id="5-open-the-page-and-log-in">5. Open the page and log in</h2>
+<p>Open <code>http://&lt;radio-ip&gt;/</code> and enter the password. Use the IP address. The radio
+also accepts its Wi-Fi host name, but no other name.</p>
+<hr />
+<h1 id="what-the-page-can-do">What the page can do</h1>
+<ul>
+<li>Chat: direct messages, channels and room servers.</li>
+<li>Contacts: add by public key, find nodes nearby, favorites, permissions, paths,
+  remove.</li>
+<li>Channels: join by hashtag or shared key, share a key, remove, restore Public.</li>
+<li>Repeaters and rooms: log in, status, telemetry, neighbors, ACL, console.</li>
+<li>Settings: name and position, adverts, radio, tuning, contact settings,
+  telemetry, flood scope, Bluetooth PIN, custom variables, statistics, sensors,
+  clock, reboot, factory reset.</li>
+<li>A console for this radio, with the commands that work from a browser.</li>
+</ul>
+<p>The contact "Meshcomod" is the radio itself. It is in the list under that name,
+with "This radio" as its route. Use its chat for commands such as <code>status</code> or
+<code>ota start</code>.</p>
+<p><strong>The clock:</strong> when the page connects and the radio's clock is behind, the page sets
+it to the time of your computer. It never sets it back. If the clock of your
+computer is ahead, the radio stays ahead too, for all your apps. So check the time
+on your computer first.</p>
+<p><strong>Changes in other apps:</strong> a contact, or the name of the radio, that another app
+changes shows in the page after a reconnect. Channels are read again when you open
+Channels, before you send to a channel and before you change one. If another app
+changed the channel, the page says so, sends nothing and keeps your text. A change
+in the short moment between that check and the sending is not noticed.</p>
+<h2 id="what-it-cannot-do">What it cannot do</h2>
+<table>
+<thead>
+<tr>
+<th>Not possible</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Export or import the private key</td>
+<td>The radio refuses it for the page.</td>
+</tr>
+<tr>
+<td>Receive channel data</td>
+<td>The radio does not send it to browsers.</td>
+</tr>
+<tr>
+<td>Set up Wi-Fi on a new radio</td>
+<td>The page needs Wi-Fi to load. There is no setup access point or setup page.</td>
+</tr>
+<tr>
+<td>Read or change the web password, or <code>ws.auth</code></td>
+<td>Only USB and Bluetooth may.</td>
+</tr>
+</tbody>
+</table>
+<p>The page's console can change the Wi-Fi settings of a radio that is already
+connected (<code>set wifi.ssid</code>, <code>set wifi.pwd</code>, <code>wifi.apply</code>). A wrong value
+disconnects the page, and you then need USB or Bluetooth to fix it.</p>
+<hr />
+<h1 id="commands">Commands</h1>
+<p>Send them over USB, in the Meshcomod chat, or in the page's console. None of them
+work from the mesh.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+<th>Who may use it</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get web.enabled</code></td>
+<td>Shows <code>1</code> (on) or <code>0</code> (off).</td>
+<td>USB, Bluetooth, TCP, WebSocket, page</td>
+<td>on</td>
+</tr>
+<tr>
+<td><code>set web.enabled &lt;0\|1&gt;</code></td>
+<td>Turns the web client off or on, without a restart.</td>
+<td>USB, Bluetooth, TCP, WebSocket, page</td>
+<td>on</td>
+</tr>
+<tr>
+<td><code>get web.status</code></td>
+<td>On or off, address or why it is closed, open browsers, free memory.</td>
+<td>USB, Bluetooth, TCP, WebSocket, page</td>
+<td></td>
+</tr>
+<tr>
+<td><code>get web.password</code></td>
+<td>Shows the password.</td>
+<td>USB, Bluetooth</td>
+<td>random, 12 characters</td>
+</tr>
+<tr>
+<td><code>set web.password &lt;new&gt;</code></td>
+<td>8 to 64 bytes, no space at the start or end. Ends all web sessions.</td>
+<td>USB, Bluetooth</td>
+<td></td>
+</tr>
+<tr>
+<td><code>web.password reset</code></td>
+<td>Makes a new random password, ends all web sessions and clears a lockout. Read it with <code>get web.password</code>.</td>
+<td>USB, Bluetooth</td>
+<td></td>
+</tr>
+<tr>
+<td><code>get ws.auth</code></td>
+<td>Shows <code>open</code> or <code>ticket</code>.</td>
+<td>USB, Bluetooth, TCP, WebSocket, page</td>
+<td><code>open</code></td>
+</tr>
+<tr>
+<td><code>set ws.auth &lt;open\|ticket&gt;</code></td>
+<td><code>ticket</code> closes the WebSocket for everything but logged in browsers.</td>
+<td>USB, Bluetooth</td>
+<td><code>open</code></td>
+</tr>
+</tbody>
+</table>
+<p>A factory reset also removes the web password, and the radio makes a new one.</p>
+<hr />
+<h1 id="safety">Safety</h1>
+<ul>
+<li><strong>HTTP only.</strong> The password, the session and your messages cross the network
+  unencrypted. Use a trusted network only. Do not forward the port to the
+  internet.</li>
+<li><strong>The password protects the page, not the radio.</strong> Apps on TCP port 5000, and
+  with <code>ws.auth open</code> (the default) on WebSocket port 8765, need no password.
+  They can do everything such an app may do, including reading the Wi-Fi password
+  and exporting or replacing the private key. With <code>ws.auth open</code> that also goes
+  for any web page that a computer on your network has open.</li>
+<li><strong><code>set ws.auth ticket</code></strong> closes the WebSocket for all of those. It also shuts
+  out Home Assistant, the meshcomod web app and other WebSocket apps. It does not
+  close TCP port 5000.</li>
+<li><strong>Passwords in a chat stay on the computer.</strong> What you type in the Meshcomod
+  chat, such as <code>wifi set pwd</code>, is kept in the browser's copy of your messages. Use
+  the page's console for passwords. On a shared computer, use "Clear message history
+  on this browser" in the settings when you are done.</li>
+<li><strong>Bluetooth PIN.</strong> Apps on the network can read the PIN. So "only over USB or
+  Bluetooth" does not stop someone who is on your network and also near the radio.</li>
+<li><strong><code>ota start</code> opens an update page without a password.</strong> It is on the radio's
+  own open access point and on its Wi-Fi address, and it stays open until you
+  restart the radio. Restart it when you are done.</li>
+<li>Wrong passwords: after 5, there is a wait that doubles up to 5 minutes. Anyone
+  on the network can cause that wait.</li>
+</ul>
+<p>You can have 4 logins at once. A login ends after 24 hours without use, on logout
+and when the radio restarts.</p>
+<hr />
+<h1 id="messages">Messages</h1>
+<ul>
+<li>The radio keeps the last 128 messages in memory. They are gone after a restart
+  of the radio.</li>
+<li>Each browser has its own place in that history, so reading in the page takes
+  nothing away from your other apps. Only the unread count on the radio's own screen
+  changes. A new browser first gets everything the radio still has.</li>
+<li>The browser stores its own copy. Logging out keeps it. A different address for
+  the radio counts as a new browser, with an empty copy.</li>
+<li>The radio remembers a limited number of clients (16). If it no longer knows your
+  browser, it sends its history again. A message that you cleared can then come
+  back.</li>
+<li>If the radio received more than 128 messages while your browser was away, the
+  oldest are not there any more.</li>
+<li>Messages that you send from another app do not show in the page.</li>
+<li>The radio stores only the number of a channel with a message. If another app
+  changed the channel before the page got the message, it can show under the new
+  channel.</li>
+<li>After a restart of the radio the page loads again and asks for the password. Text
+  that you typed and did not send is lost.</li>
+<li>Only one tab per browser uses the radio. The others say "Open in another tab"
+  and have a "Use here" button.</li>
+</ul>
+<hr />
+<h1 id="updates-while-the-page-is-open">Updates while the page is open</h1>
+<ul>
+<li>During an online update (<code>ota update</code>, <code>ota url</code>) the page shows "Updating the
+  radio" with the last progress line. Start one from the page in the Meshcomod
+  chat.</li>
+<li>If another app starts the update, the page says so ("OTA: started by another
+  client") and reconnects when the radio is back.</li>
+<li>After a failed update the page shows "The update failed: ..." and the reason.</li>
+<li>After 3 minutes without news it says "No news from the radio for 3 minutes" and
+  offers a Reconnect button.</li>
+<li><code>ota netdiag</code> sends the same kind of lines, so the page shows "Updating the
+  radio" until the reply arrives.</li>
+<li><code>ota start</code> gives port 80 to the update page. An open page stays connected, but
+  once it loses the connection it cannot log in again. The web client comes back
+  after a restart.</li>
+</ul>
+<hr />
+<h1 id="when-something-is-wrong">When something is wrong</h1>
+<table>
+<thead>
+<tr>
+<th>The page says</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Incorrect web password."</td>
+<td>See "Forgot the password" below.</td>
+</tr>
+<tr>
+<td>"Too many attempts. Try again in N seconds."</td>
+<td>Wait, or see "Locked out" below.</td>
+</tr>
+<tr>
+<td>"Web login is disabled. Check the radio's USB console."</td>
+<td>The radio has no readable password. Send <code>web.password reset</code> over USB or Bluetooth.</td>
+</tr>
+<tr>
+<td>"Your session ended. Log in again."</td>
+<td>Log in again. This happens after a logout, a password change, <code>set web.enabled 0</code> or 24 hours without use.</td>
+</tr>
+<tr>
+<td>"All browser places on this radio are in use. Trying again every 15 s."</td>
+<td>Close the page in another browser. A browser that just disappeared can hold its place for about 40 seconds.</td>
+</tr>
+<tr>
+<td>"Open in another tab"</td>
+<td>Use that tab, or press "Use here".</td>
+</tr>
+<tr>
+<td>"Disconnected. Retrying in N s..."</td>
+<td>Check Wi-Fi and the radio. The page reconnects by itself.</td>
+</tr>
+<tr>
+<td>"Waiting for the radio" or "The radio is restarting"</td>
+<td>Wait.</td>
+</tr>
+<tr>
+<td>"The radio's WebSocket listener is unavailable."</td>
+<td>The WebSocket is off, for example after <code>tcp off</code>. Send <code>tcp on</code> in the Meshcomod chat from the phone app, or restart the radio.</td>
+</tr>
+<tr>
+<td>"Could not open a WebSocket to the radio."</td>
+<td>Press Reconnect. Check that nothing between you and the radio blocks port 8765.</td>
+</tr>
+<tr>
+<td>"The radio shows its update page."</td>
+<td><code>ota start</code> was used. Restart the radio.</td>
+</tr>
+<tr>
+<td>"Too many connection attempts. Wait 30 seconds and try again."</td>
+<td>Wait 30 seconds.</td>
+</tr>
+<tr>
+<td>"Disconnected. The login could not be ended on the radio."</td>
+<td>The update page has port 80. The login ends when the radio restarts.</td>
+</tr>
+<tr>
+<td>"Power off requested."</td>
+<td>It can take 10 seconds to show. The radio is off. Turn it on again, wait until it is on your Wi-Fi, then press Reconnect.</td>
+</tr>
+<tr>
+<td>"Reset requested."</td>
+<td>It can take 10 seconds to show. The radio starts again without settings and without Wi-Fi. Set it up again over USB, see "First use".</td>
+</tr>
+<tr>
+<td>"Browser storage unavailable. New messages only stay in this tab."</td>
+<td>The browser blocks storage, often in a private window.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Locked out after wrong passwords:</strong> wait, or send <code>web.password reset</code> over USB
+or Bluetooth and read the new one with <code>get web.password</code>.</p>
+<p><strong>Forgot the password:</strong> <code>get web.password</code> over USB or Bluetooth.</p>
+<p><strong>No page at all:</strong> send <code>get web.status</code> over USB.</p>
+<table>
+<thead>
+<tr>
+<th>Status shows</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>web=off</code></td>
+<td><code>set web.enabled 1</code></td>
+</tr>
+<tr>
+<td><code>closed, no Wi-Fi</code></td>
+<td>Fix Wi-Fi (<code>get wifi.status</code>).</td>
+</tr>
+<tr>
+<td><code>closed, port 80 is busy</code></td>
+<td>The radio tries again by itself. If it stays, restart the radio.</td>
+</tr>
+<tr>
+<td><code>closed, not enough memory</code></td>
+<td>Restart the radio. If it stays, report the <code>free=</code> and <code>block=</code> numbers from this reply.</td>
+</tr>
+<tr>
+<td><code>closed for an update</code></td>
+<td>Wait for the update to end.</td>
+</tr>
+<tr>
+<td><code>closed, update page open until a restart</code></td>
+<td>Restart the radio.</td>
+</tr>
+<tr>
+<td>an address</td>
+<td>Open exactly that address, on the same network.</td>
+</tr>
+</tbody>
+</table>
+<p>If <code>ota start</code> answers "ERR: port 80 is busy, try again in a minute", do that.</p>
+<hr />
+<h1 id="for-developers">For developers</h1>
+<ul>
+<li>Page source: <code>webui/companion/</code>. Radio side:
+  <code>examples/companion_radio/CompanionWeb*</code>. Build flag: <code>WITH_COMPANION_WEB=1</code>.</li>
+<li><code>scripts/generate_companion_web.py</code> packs the page into one gzipped header at
+  build time. The header is not committed. <code>--check</code> checks it, <code>--emit &lt;path&gt;</code>
+  writes the page for a look.</li>
+<li>The page must stay under 65,536 bytes gzipped (zopfli 0.4.3). It loads nothing
+  from other hosts, and text from the radio is never inserted as HTML.</li>
+<li><code>scripts/companion_web_mock.py</code> is a simulated radio on
+  <code>http://127.0.0.1:8080</code> (web password <code>meshcore</code>, needs the Python package
+  <code>cryptography</code>).</li>
+<li>Tests: <code>node scripts/companion_protocol_test.js</code>,
+  <code>companion_history_test.js</code>, <code>companion_session_test.js</code>, and the browser tests
+  <code>companion_web_smoke*.js</code> (need <code>playwright-core</code> and Chrome or Edge, each with
+  its own fresh mock). <code>.github/workflows/companion-web.yml</code> shows how to run
+  them. The native suites <code>test_companion_web_*</code> cover the radio side logic.</li>
+<li>Design: <a href="../superpowers/specs/2026-12-25-companion-web-client-design/">companion web client design</a>.</li>
+</ul>
+<h2 id="credit">Credit</h2>
+<p>The page and the login are ported from the companion web client of
+<a href="https://github.com/agessaman/MeshCore">agessaman/MeshCore</a>, branch
+<code>observer-firmware-dev</code>, commit <code>28a57bb2</code>, MIT license. We made it work as one of
+several clients (own message place, one tab, settings read again before saving,
+update notices), removed the observer panel and the Wi-Fi setup page, and matched
+the console to this firmware.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.action.edit", "content.code.copy", "search.highlight", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
