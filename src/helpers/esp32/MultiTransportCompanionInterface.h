@@ -3,6 +3,7 @@
 #include "../BaseSerialInterface.h"
 #include "../ArduinoSerialInterface.h"
 #include "../CompanionClientIds.h"
+#include "../CompanionConnectionCounter.h"
 #include "TCPCompanionServer.h"
 #include "WebSocketCompanionServer.h"
 #ifdef BLE_PIN_CODE
@@ -97,6 +98,7 @@ private:
   bool _isConnectedAs(int target, const char* id) const;
   void _onFrameFrom(int target);
 #ifdef BLE_PIN_CODE
+  bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
   void _trackBleConnection();
 #endif
   static const size_t _max_client_id_len = 32;
@@ -126,8 +128,7 @@ private:
   char _ble_prefix[24];
   char _ble_name[48];
   uint32_t _ble_pin_code;
-  bool _ble_was_connected;   // state at the last _trackBleConnection()
-  uint32_t _ble_conn;        // id of the current or last BLE connection, 0 = none yet
+  CompanionConnectionCounter _ble_conn;   // see _trackBleConnection()
 #endif
   CompanionClientIds<2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS, _max_client_id_len> _client_ids;  // usb, ble, tcp0.., ws0..
 };

@@ -6,7 +6,7 @@
 MultiTransportCompanionInterface::MultiTransportCompanionInterface()
   : _tcp_port(0), _ws_port(0), _tcp_started(false), _ws_started(false), _tcp_enabled(true), _isEnabled(false), _broadcast(false), _last_reply_target(REPLY_TARGET_USB), _ota_tcp_suspended(false), _ota_ws_suspended(false), _ota_ws_listen_paused(false)
 #ifdef BLE_PIN_CODE
-  , _ble_begun(false), _ble_enabled(false), _ota_ble_released(false), _ble_pin_code(0), _ble_was_connected(false), _ble_conn(0)
+  , _ble_begun(false), _ble_enabled(false), _ota_ble_released(false), _ble_pin_code(0)
 #endif
 {
 #ifdef BLE_PIN_CODE
@@ -358,11 +358,7 @@ size_t MultiTransportCompanionInterface::writeFrameToAll(const uint8_t src[], si
 #ifdef BLE_PIN_CODE
 // Gives every BLE connection its own id. Call after anything that can change the BLE state.
 void MultiTransportCompanionInterface::_trackBleConnection() {
-  bool connected = _ble_begun && _ble_enabled && _ble.isConnected();
-  if (connected && !_ble_was_connected) {
-    if (++_ble_conn == 0) _ble_conn = 1;   // 0 means not connected
-  }
-  _ble_was_connected = connected;
+  _ble_conn.update(_bleConnected());
 }
 #endif
 
@@ -374,9 +370,7 @@ void MultiTransportCompanionInterface::_onFrameFrom(int target) {
 uint32_t MultiTransportCompanionInterface::getConnectionId(int target) const {
   if (target == REPLY_TARGET_USB) return 1;
 #ifdef BLE_PIN_CODE
-  // A connection that _trackBleConnection() has not seen yet has no id, so it does not get the old one.
-  if (target == REPLY_TARGET_BLE)
-    return (_ble_begun && _ble_enabled && _ble_was_connected && _ble.isConnected()) ? _ble_conn : 0;
+  if (target == REPLY_TARGET_BLE) return _ble_conn.id(_bleConnected());
 #endif
   if (target >= REPLY_TARGET_WS_0)
     return _ws_started ? _ws.connectionId(target - REPLY_TARGET_WS_0) : 0;
