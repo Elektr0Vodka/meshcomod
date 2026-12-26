@@ -20,7 +20,7 @@ else:
 SOURCE = ROOT / "webui" / "companion"
 OUTPUT = ROOT / "examples" / "companion_radio" / "CompanionWebUiAsset.h"
 MARKER = "// build-inputs-sha256: "
-FLAG = "ENABLE_COMPANION_WEB_UI"
+FLAG = "WITH_COMPANION_WEB"
 ASSETS = {
     '<link rel="stylesheet" href="style.css">': ("style.css", "style"),
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
@@ -144,18 +144,13 @@ def generate_asset(output, digest, source, symbol, label, budget, check, emit):
     if emit:
         Path(emit).write_bytes(page)
     elif not check:
-        with tempfile.NamedTemporaryFile("w", dir=output.parent, delete=False) as stream:
+        with tempfile.NamedTemporaryFile("w", dir=output.parent, delete=False, newline="\n") as stream:
             stream.write(header(digest, gz, symbol))
         os.replace(stream.name, output)
 
 
 def generate(check=False, emit=None):
     generate_asset(OUTPUT, inputs_hash(), shipped_page, "COMPANION_WEB_UI", "Companion UI", BUDGET, check, emit)
-    if not emit:
-        setup = SOURCE / "wifi-setup.html"
-        digest = hashlib.sha256((ROOT / "scripts" / "generate_companion_web.py").read_bytes() + setup.read_bytes())
-        generate_asset(OUTPUT.with_name("CompanionWifiSetupAsset.h"), digest.hexdigest(), setup.read_bytes,
-                       "COMPANION_WIFI_SETUP", "Wi-Fi setup", 4096, check, None)
 
 
 if "env" in globals():

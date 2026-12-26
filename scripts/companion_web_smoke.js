@@ -1,9 +1,10 @@
 // Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
 "use strict";
 
-// Use a fresh companion_web_mock.py --interval 3. Optional SCREENSHOTS directory and CHECK_A11Y=1 (axe-core).
+// Use a fresh companion_web_mock.py --interval 3. BROWSER_CHANNEL picks the installed browser
+// (chrome or msedge, default chrome). Optional SCREENSHOTS directory and CHECK_A11Y=1 (axe-core).
 const assert = require("node:assert/strict");
-const {chromium} = require("playwright");
+const {chromium} = require("playwright-core");
 const url = process.argv[2] || "http://127.0.0.1:8080";
 const errors = [];
 const screenshots = process.env.SCREENSHOTS;
@@ -1526,7 +1527,7 @@ async function test(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({executablePath:process.env.CHROMIUM});
+  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome"});
   try {
     await test(browser);
   } finally {
