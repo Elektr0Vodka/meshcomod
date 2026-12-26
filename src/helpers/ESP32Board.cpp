@@ -424,6 +424,7 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   if (!WiFi.softAP("MeshCore-OTA", NULL)) {
     if (kept != nullptr) kept->end();      // from an earlier `ota start`: the web login gets the port back
     WiFi.softAPdisconnect(true);
+    WiFi.enableAP(false);                  // the line above skips this when it cannot set the config
     strcpy(reply, "ERR: the access point did not start");
     return true;
   }
