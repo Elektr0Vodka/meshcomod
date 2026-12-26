@@ -497,7 +497,7 @@ void UITask::loop() {
               room_mt_set_alert("BLE off", 1500);
             } else {
               serial_interface.enableBle();
-              room_mt_set_alert(serial_interface.isBleEnabled() ? "BLE on" : "BLE: low memory", 1500);
+              room_mt_set_alert("BLE on", 1500);
             }
           }
 #endif
