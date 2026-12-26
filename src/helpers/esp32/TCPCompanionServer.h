@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../StallTimer.h"
 #include <WiFi.h>
 
 #ifndef TCP_COMPANION_MAX_CLIENTS
@@ -16,6 +17,7 @@ struct TCPClientState {
   uint8_t rx_buf[MAX_FRAME_SIZE];
   bool in_use;
   uint32_t conn_id;    // set on accept, never 0
+  StallTimer stall;    // runs while a frame could not be sent for lack of room
 };
 
 // Multi-client TCP server for companion protocol. Same frame format as serial.
@@ -41,7 +43,8 @@ public:
   size_t writeToAllClients(const uint8_t src[], size_t len);
 
   bool isClientConnected(int client_index) const;
-  bool hasRoom(int client_index) const;   // connected and able to take a frame now
+  // Connected and able to take a frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.
+  bool hasRoom(int client_index) const;
   int connectedCount() const;
   /** Id of the connection in this slot, new for every accepted client; 0 if not connected. */
   uint32_t connectionId(int client_index) const;

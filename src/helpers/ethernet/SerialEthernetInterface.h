@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../StallTimer.h"
 
 #ifndef ETHERNET_TCP_PORT
   #define ETHERNET_TCP_PORT 5000
@@ -9,7 +10,7 @@
 
 class SerialEthernetInterface : public BaseSerialInterface {
   bool _isEnabled;
-  uint32_t _last_progress;   // when the client last took bytes, or the queue started to fill
+  StallTimer _stall;   // a client that takes nothing for too long, with frames waiting, is dropped
   uint8_t _state;
   uint16_t _frame_len;
   uint16_t _rx_len;
@@ -31,17 +32,14 @@ class SerialEthernetInterface : public BaseSerialInterface {
     _state = 0;
     _frame_len = 0;
     _rx_len = 0;
+    _stall.clear();
   }
 
   protected:
 
   public:
-    // A client that takes nothing for this long, with frames waiting, is dropped.
-    static const uint32_t TX_STALL_MS = 5000;
-
     SerialEthernetInterface() {
         _isEnabled = false;
-        _last_progress = 0;
         send_queue_len = 0;
         _tx_sent = 0;
         _state = 0;

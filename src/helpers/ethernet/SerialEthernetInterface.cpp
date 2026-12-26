@@ -13,7 +13,6 @@ void SerialEthernetInterface::enable() {
   if (_isEnabled) return;
   _isEnabled = true;
   clearBuffers();
-  _last_progress = millis();
 }
 
 void SerialEthernetInterface::disable() {
@@ -32,7 +31,6 @@ size_t SerialEthernetInterface::writeFrame(const uint8_t src[], size_t len) {
       return 0;
     }
 
-    if (send_queue_len == 0) _last_progress = millis();
     send_queue[send_queue_len].len = len;  // add to send queue
     memcpy(send_queue[send_queue_len].buf, src, len);
     send_queue_len++;
@@ -53,6 +51,7 @@ void SerialEthernetInterface::onClientConnected() {
   _state = RECV_STATE_IDLE;
   _frame_len = 0;
   _rx_len = 0;
+  _stall.clear();
 }
 
 size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
@@ -83,10 +82,11 @@ size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
       size_t n = write(&pkt[_tx_sent], sizeof(pkt) - _tx_sent);
       if (n > 0) {
         _tx_sent += n;
-        _last_progress = millis();
+        _stall.clear();
       }
       if (_tx_sent < sizeof(pkt)) {
-        if ((uint32_t)(millis() - _last_progress) >= TX_STALL_MS) {
+        _stall.noRoom(millis());
+        if (_stall.expired(millis())) {
           ETHERNET_DEBUG_PRINTLN("Client does not read, dropping it");
           dropClient();
           _tx_sent = 0;

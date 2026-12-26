@@ -78,10 +78,10 @@ TEST(EthernetSendQueue, EnableFinishesAFrameThatIsPartlySent) {
 }
 TEST(EthernetSendQueue, ClientIsDroppedAfterSecondsWithoutProgress) {
   FakeEthernet e;
-  g_mock_millis += 60000;   // an idle time before the frame does not count
   e.send("hello");
   e.room = 0;
-  g_mock_millis += SerialEthernetInterface::TX_STALL_MS - 1;
+  e.poll(1);
+  g_mock_millis += StallTimer::LIMIT_MS - 1;
   e.poll(1);
   EXPECT_TRUE(e.connected);
   g_mock_millis += 1;
@@ -99,7 +99,7 @@ TEST(EthernetSendQueue, SlowClientStaysConnected) {
   e.send("hello");
   e.room = 1;
   for (int i = 0; i < 8; i++) {
-    g_mock_millis += SerialEthernetInterface::TX_STALL_MS - 1;
+    g_mock_millis += StallTimer::LIMIT_MS - 1;
     e.poll(1);
   }
   EXPECT_TRUE(e.connected);

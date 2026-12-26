@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../StallTimer.h"
 #include <WiFi.h>
 
 #ifndef WS_COMPANION_MAX_CLIENTS
@@ -21,6 +22,7 @@ struct WSClientState {
   bool in_use;
   uint32_t accept_ms;
   uint32_t conn_id;    // set on accept, never 0
+  StallTimer stall;    // runs while a frame could not be sent for lack of room
 
   bool handshake_done;
   uint16_t handshake_len;
@@ -59,7 +61,8 @@ public:
   size_t writeToAllClients(const uint8_t src[], size_t len);
 
   bool isClientConnected(int client_index) const;
-  bool hasRoom(int client_index) const;   // connected and able to take a frame now
+  // Connected and able to take a frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.
+  bool hasRoom(int client_index) const;
   int connectedCount() const;
   /** Id of the connection in this slot, new for every accepted client; 0 if not connected or handshake not done. */
   uint32_t connectionId(int client_index) const;

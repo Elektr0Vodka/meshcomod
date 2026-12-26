@@ -45,6 +45,7 @@ void TCPCompanionServer::acceptNewClients() {
       _clients[slot].client = incoming;
       _clients[slot].in_use = true;
       _clients[slot].conn_id = _next_conn_id++;
+      _clients[slot].stall.clear();
       if (_next_conn_id == 0) _next_conn_id = 1;   // 0 means not connected
       _clients[slot].state = RECV_STATE_IDLE;
       _clients[slot].rx_len = 0;
@@ -60,6 +61,8 @@ void TCPCompanionServer::pruneDisconnected() {
       _clients[i].client.stop();
       _clients[i].in_use = false;
       _clients[i].state = RECV_STATE_IDLE;
+    } else if (_clients[i].in_use && _clients[i].stall.running() && !hasRoom(i) && _clients[i].stall.expired(millis())) {
+      disconnectClient(i);
     }
   }
 }
@@ -155,11 +158,17 @@ size_t TCPCompanionServer::writeToClient(int client_index, const uint8_t src[], 
   bool ok = sendWholeFrame(pkt, 3 + len,
                            [fd](const uint8_t* buf, size_t n) { return socketSendNow(fd, buf, n); },
                            [this, client_index]() { disconnectClient(client_index); });
+  if (ok) _clients[client_index].stall.clear();
+  else _clients[client_index].stall.noRoom(millis());
   return ok ? len : 0;
 }
 
 bool TCPCompanionServer::hasRoom(int client_index) const {
-  return isClientConnected(client_index) && socketHasRoom(_clients[client_index].client.fd());
+  if (!isClientConnected(client_index)) return false;
+  bool room = socketHasRoom(_clients[client_index].client.fd());
+  if (room) _clients[client_index].stall.clear();
+  else _clients[client_index].stall.noRoom(millis());
+  return room;
 }
 
 size_t TCPCompanionServer::writeToAllClients(const uint8_t src[], size_t len) {

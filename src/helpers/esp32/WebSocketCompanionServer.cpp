@@ -125,6 +125,7 @@ void WebSocketCompanionServer::acceptNewClients() {
     _clients[slot].in_use = true;
     _clients[slot].accept_ms = millis();
     _clients[slot].conn_id = _next_conn_id++;
+    _clients[slot].stall.clear();
     if (_next_conn_id == 0) _next_conn_id = 1;   // 0 means not connected
     _clients[slot].handshake_done = false;
     _clients[slot].handshake_len = 0;
@@ -142,15 +143,20 @@ void WebSocketCompanionServer::pruneDisconnected() {
     if (!_clients[i].client.connected() || stale_handshake) {
       _clients[i].client.stop();
       _clients[i].in_use = false;
+    } else if (_clients[i].stall.running() && !hasRoom(i) && _clients[i].stall.expired(millis())) {
+      disconnectClient(i);
     }
   }
 }
 
 bool WebSocketCompanionServer::sendNow(int idx, const uint8_t* buf, size_t len) {
   int fd = _clients[idx].client.fd();
-  return sendWholeFrame(buf, len,
-                        [fd](const uint8_t* b, size_t n) { return socketSendNow(fd, b, n); },
-                        [this, idx]() { disconnectClient(idx); });
+  bool ok = sendWholeFrame(buf, len,
+                           [fd](const uint8_t* b, size_t n) { return socketSendNow(fd, b, n); },
+                           [this, idx]() { disconnectClient(idx); });
+  if (ok) _clients[idx].stall.clear();
+  else _clients[idx].stall.noRoom(millis());
+  return ok;
 }
 
 bool WebSocketCompanionServer::doHandshake(int idx) {
@@ -376,7 +382,11 @@ bool WebSocketCompanionServer::isClientConnected(int client_index) const {
 }
 
 bool WebSocketCompanionServer::hasRoom(int client_index) const {
-  return isClientConnected(client_index) && socketHasRoom(_clients[client_index].client.fd());
+  if (!isClientConnected(client_index)) return false;
+  bool room = socketHasRoom(_clients[client_index].client.fd());
+  if (room) _clients[client_index].stall.clear();
+  else _clients[client_index].stall.noRoom(millis());
+  return room;
 }
 
 uint32_t WebSocketCompanionServer::connectionId(int client_index) const {
