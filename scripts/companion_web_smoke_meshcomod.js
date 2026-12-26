@@ -315,6 +315,26 @@ const cases = {
       "ERR: only over USB or Bluetooth", "ERR: only over USB or Bluetooth", "xx|> 17"]);
   },
 
+  async "the mock answers every suggested command"(page) {
+    await freshRadio(page);
+    const table = await page.evaluate(() => localCommands(true).map(row => row[0]));
+    // A value for each suggestion that ends where one is typed. A new one without a value fails here.
+    const values = {"set name ":"Trail Radio", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
+      "set dutycycle ":"50", "set rxdelay ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
+      "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
+      "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
+      "filter sender remove ":"Bob", "filter text add ":"spam", "filter text remove ":"spam"};
+    const lines = table.filter(line => !["reboot", "poweroff", "shutdown"].includes(line)).map(line => {
+      if (!line.endsWith(" ")) return line;
+      assert(line in values, "No test value for " + line);
+      return line + values[line];
+    });
+    const replies = (await ask(page, lines.map(cli))).map(answerOf);
+    assert.deepEqual(lines.map((line, i) => line + " => " + replies[i])
+      .filter(row => /=> (Unknown|Err|Failed|> Filter: (command |syntax )?error)/.test(row)), []);
+    await freshRadio(page);
+  },
+
   async "no path count without receptions"(page) {
     await freshRadio(page);
     await login(page);

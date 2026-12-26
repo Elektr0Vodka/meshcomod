@@ -41,6 +41,11 @@ HELP = ("help\nstatus\nota start\nota check\nota update\nota url <https://...bin
         "ble off\nble status\nmac")
 # MyMesh::handleCommand: settings the companion has no field for.
 UNSUPPORTED_KEYS = ("int.thresh", "agc.reset.interval", "txdelay", "direct.txdelay")
+# CompanionFilter.cpp help texts.
+FILTER_HELP = "> filter [ help | on | off | reset | stats | malformed | age | path | sender | text ]"
+FILTER_STATS_HELP = "> filter stats [ malformed | age | path | sender | text ]"
+FILTER_PATH_HELP = "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>"
+FILTER_RULE_HELP = "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]"
 
 
 def now():
@@ -146,6 +151,7 @@ class Radio:
         self.settings = {"af": "1", "dutycycle": "50.0%", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off", "web.enabled": "1"}
+        self.reset_filter()
         self.name = b"Trailhead"
         self.power = 17
         self.location = struct.pack("<ii", 47500000, -122250000)
@@ -224,6 +230,86 @@ class Radio:
             return []
         return [bytes([29]) + tag + self.cli(line, data).encode()]
 
+    def reset_filter(self):
+        # Sender and text rules map a pattern to (secs, probability).
+        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {}}
+
+    def filter_age(self):
+        age = self.filters["age"]
+        return f"> Message age: max {age}m, dropped 0" if age else "> Filter: message age limit off"
+
+    def filter(self, words):
+        """CompanionFilter::handleCommand. Nothing is ever hidden here, so every count is zero."""
+        rules = self.filters
+        if not words:
+            state = "on" if rules["on"] else "off"
+            return f"> Filter {state}: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ]"
+        sub, args = words[0], words[1:]
+        if not args:
+            if sub in ("on", "off"):
+                rules["on"] = sub == "on"
+                return f"> Filter: {sub}"
+            if sub == "reset":
+                self.reset_filter()
+                return "> Filter: preferences reset"
+            if sub == "malformed":
+                return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
+            if sub == "age":
+                return self.filter_age()
+            return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
+                    "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP}.get(sub, "> Filter: command error")
+        arg = args[0]
+        if sub == "stats":
+            if arg == "malformed":
+                return "> Filter: no malformed drops recorded"
+            if arg == "age":
+                return self.filter_age()
+            if arg == "path":
+                return ",".join(f"{prefix}: 0" for prefix in rules["path"]) or "None"
+            if arg in ("sender", "text"):
+                return ",".join(f"{pattern}: 0" for pattern in rules[arg]) or "None"
+            return FILTER_STATS_HELP
+        if sub == "malformed":
+            if arg not in ("on", "off"):
+                return "> Filter: syntax error 'filter malformed <on | off>'"
+            rules["malformed"] = arg == "on"
+            return f"> Filter: malformed scan {arg}"
+        if sub == "age":
+            if arg != "off" and not (arg.isdecimal() and int(arg) <= 10080):
+                return "> Filter: error <minutes> range is 1-10080, or off"
+            rules["age"] = 0 if arg == "off" else int(arg)
+            return "> Filter: OK"
+        if sub == "path":
+            if arg == "list":
+                return ",".join(rules["path"]) or "None"
+            if len(args) < 2 or arg not in ("add", "remove"):
+                return FILTER_PATH_HELP
+            prefix = args[1].lower()
+            if len(prefix) not in (2, 4, 6, 8) or any(c not in "0123456789abcdef" for c in prefix):
+                return "> Filter: error path prefix is 2-8 hex digits"
+            if (arg == "add") == (prefix in rules["path"]):
+                return "Failed"
+            rules["path"].append(prefix) if arg == "add" else rules["path"].remove(prefix)
+            return f"> Filter: path {prefix} " + ("added" if arg == "add" else "removed")
+        if sub not in ("sender", "text"):
+            return "> Filter: command error"
+        if arg == "list":
+            return ",".join(
+                pattern + (f" throttle {secs}s" if secs else " block") + (f" {prob}%" if prob < 100 else "")
+                for pattern, (secs, prob) in rules[sub].items()) or "None"
+        if len(args) < 2 or arg not in ("add", "remove"):
+            return FILTER_RULE_HELP
+        pattern = args[1]
+        if arg == "remove":
+            if rules[sub].pop(pattern, None) is None:
+                return "Failed"
+            return f"> Filter: {sub} {pattern} removed"
+        secs, prob = (args[2:4] + ["0", "100"][len(args[2:4]):])
+        if not (secs.isdecimal() and int(secs) <= 65535 and prob.isdecimal() and 0 < int(prob) <= 100):
+            return "> Filter: error <secs> range is 0-65535, <prob> range is 1-100"
+        rules[sub][pattern] = int(secs), int(prob)
+        return f"> Filter: {sub} {pattern} added"
+
     def cli(self, line, data):
         """The replies of MyMesh::handleCommand and the V4 board for what the page sends."""
         verb, key, value = (line.split(" ", 2) + ["", ""])[:3]
@@ -232,6 +318,23 @@ class Radio:
             return "ERR: only over USB or Bluetooth"
         if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
             return "Error: unsupported"
+        if line.split(" ")[0] == "filter":
+            return self.filter(line.split()[1:])
+        if line.startswith("set radio "):
+            try:
+                freq, bw, sf, cr = line[10:].split(",")
+                freq, bw, sf, cr = float(freq), float(bw), int(sf), int(cr)
+                if not (150 <= freq <= 2500 and 7 <= bw <= 500 and 5 <= sf <= 12 and 5 <= cr <= 8):
+                    raise ValueError
+            except ValueError:
+                return "Error, invalid radio params"
+            self.params = struct.pack("<IIBB", round(freq * 1000), round(bw * 1000), sf, cr)
+            return "OK - reboot to apply"
+        if line.startswith("set path.hash.mode "):
+            if value not in ("0", "1", "2"):
+                return "Error, must be 0,1, or 2"
+            self.path_mode = int(value)
+            return "OK"
         freq, bw, sf, cr = struct.unpack("<IIBB", self.params)
         replies = {
             "ver": "1.0 mock-dmc-filter (Build: 3 Dec 2026)", "board": "ESP32 Mock",
@@ -243,8 +346,6 @@ class Radio:
             "get snmp.status": "> off", "get snmp.community": "> mock-community",
             "get web.status": "> on, http://127.0.0.1, 1 browser, heap 91816, largest 40960, lowest 30000",
             "set wifi.clear": "> wifi config cleared", "wifi.apply": "OK",
-            "filter": "> Filter off: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ]",
-            "filter on": "> Filter: on", "filter off": "> Filter: off", "filter reset": "> Filter: preferences reset",
         }
         if line in replies:
             return replies[line]
