@@ -1,0 +1,362 @@
+// The password file and the web commands of a build with the web client. The password cases are ported from
+// agessaman/MeshCore (https://github.com/agessaman/MeshCore), branch observer-firmware-dev, commit 28a57bb2,
+// MIT license (test/test_companion_web_auth/password.cpp).
+
+#include <gtest/gtest.h>
+#include <map>
+#include <set>
+#include <stdlib.h>
+#include <string>
+#include "../../examples/companion_radio/CompanionWebCommands.h"
+#include "../../examples/companion_radio/CompanionWebPassword.h"
+
+using std::string;
+
+// A file system in memory that fails at one call. Like SPIFFS, it refuses to rename onto an existing file.
+struct Disk {
+  std::map<string, string> files;
+  std::set<string> unreadable;
+  int calls = 0;
+  int fail_at = 0;         // the call that fails, counted from 1. 0: none
+  bool power_cut = false;  // every later call fails too
+  int left = 0;            // what a failing write leaves: 0 nothing, 1 all but the last byte, 2 all of it
+
+  bool fails() {
+    ++calls;
+    return fail_at && (calls == fail_at || (power_cut && calls > fail_at));
+  }
+};
+
+struct FakeFiles {
+  Disk* disk;
+
+  int read(const char* path, uint8_t* data, size_t size) const {
+    if (disk->fails() || disk->unreadable.count(path)) return -2;
+    const auto file = disk->files.find(path);
+    if (file == disk->files.end()) return -1;
+    return (int)file->second.copy((char*)data, size);
+  }
+  bool write(const char* path, const uint8_t* data, size_t size) const {
+    if (disk->fails()) {
+      if (disk->calls == disk->fail_at) disk->files[path] = string((const char*)data, disk->left == 2 ? size : disk->left ? size - 1 : 0);
+      return false;
+    }
+    disk->files[path] = string((const char*)data, size);
+    return true;
+  }
+  bool rename(const char* from, const char* to) const {
+    if (disk->fails() || !disk->files.count(from) || disk->files.count(to)) return false;
+    disk->files[to] = disk->files[from];
+    disk->files.erase(from);
+    return true;
+  }
+  bool remove(const char* path) const {
+    if (disk->fails()) return false;
+    disk->files.erase(path);
+    return true;
+  }
+};
+
+using Store = BasicCompanionWebPassword<FakeFiles>;
+using Load = Store::Load;
+
+static const char PATH[] = "/web_auth";
+static const char TEMP[] = "/web_auth.tmp";
+static const char BACKUP[] = "/web_auth.bak";
+
+static Store openStore(Disk& disk) { return Store(PATH, TEMP, BACKUP, FakeFiles{&disk}); }
+static string record(char flag, const string& password) { return flag + password; }
+
+TEST(WebPassword, AnnounceOnlyNewGeneratedPasswordsUntilRecorded) {
+  Disk disk;
+  auto store = openStore(disk);
+  EXPECT_EQ(Load::Missing, store.load());
+  ASSERT_TRUE(store.save("ABCDE2345678", true));
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_TRUE(store.announce());
+  ASSERT_TRUE(store.save(store.value(), false));
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ("ABCDE2345678", store.value());
+  EXPECT_FALSE(store.announce());
+  const string longest(64, 'x');
+  ASSERT_TRUE(store.save(longest.c_str(), false));
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ(longest.c_str(), store.value());
+  EXPECT_FALSE(store.announce());
+  disk.files[PATH] = record(0, "ABCDE2345678");
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_FALSE(store.announce());
+  EXPECT_EQ(1u, disk.files.size());   // no temp file and no backup stay behind
+}
+
+TEST(WebPassword, TakesEightToSixtyFourBytesAndAnnouncesOnlyTwelve) {
+  Disk disk;
+  auto store = openStore(disk);
+  EXPECT_FALSE(store.save(string(7, 'x').c_str(), false));
+  EXPECT_FALSE(store.save(string(65, 'x').c_str(), false));
+  EXPECT_FALSE(store.save(string(11, 'x').c_str(), true));
+  EXPECT_FALSE(store.save(string(13, 'x').c_str(), true));
+  EXPECT_TRUE(disk.files.empty());
+  EXPECT_TRUE(store.save(string(8, 'x').c_str(), false));
+  EXPECT_TRUE(store.save(string(64, 'x').c_str(), false));
+  EXPECT_TRUE(store.save(string(12, 'x').c_str(), true));
+}
+
+TEST(WebPassword, RecoversBackupAndFailsClosedOnCorruptOrUnreadableRecords) {
+  Disk disk;
+  auto store = openStore(disk);
+  disk.files[BACKUP] = record(1, "previous");
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ("previous", store.value());
+  EXPECT_EQ(1u, disk.files.count(PATH));
+  for (const auto& bytes : {string("short"), string(66, 'x'), string(12, 0), string(13, 3), string(12, 2),
+                            string("\1pass\0word", 10)}) {
+    disk.files[PATH] = bytes;
+    EXPECT_EQ(Load::Error, store.load());
+    EXPECT_STREQ("", store.value());
+    EXPECT_FALSE(store.announce());
+  }
+  disk.unreadable.insert(PATH);
+  disk.files[BACKUP] = record(1, "previous");
+  EXPECT_EQ(Load::Error, store.load());
+  EXPECT_STREQ("", store.value());
+  EXPECT_FALSE(store.save("new password", false));   // nothing is moved while the file cannot be read
+  EXPECT_EQ(record(1, "previous"), disk.files[BACKUP]);
+}
+
+TEST(WebPassword, FailedWriteDisablesLoginAndKeepsLastRecord) {
+  Disk disk;
+  auto store = openStore(disk);
+  ASSERT_TRUE(store.save("generated123", true));
+  disk.fail_at = disk.calls + 1;   // the write of the temp file
+  EXPECT_FALSE(store.save(store.value(), false));
+  EXPECT_STREQ("", store.value());
+  EXPECT_FALSE(store.announce());
+  disk.fail_at = 0;
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ("generated123", store.value());
+  EXPECT_TRUE(store.announce());
+}
+
+// What is on the disk before the save.
+struct Start {
+  const char* name;
+  std::map<string, string> files;
+  string old;   // the password that loads from it, empty if none
+};
+
+static const Start STARTS[] = {
+    {"nothing", {}, ""},
+    {"a password", {{PATH, record(1, "old password")}}, "old password"},
+    {"a backup only", {{BACKUP, record(1, "old password")}}, "old password"},
+    {"a password and a stale backup", {{PATH, record(1, "old password")}, {BACKUP, record(1, "older password")}},
+     "old password"},
+    {"a password and half a temp file", {{PATH, record(1, "old password")}, {TEMP, record(1, "ha")}}, "old password"},
+};
+
+// Fails a save at its first call, then at its second and so on, and then loads as after a restart.
+static void failEveryStep(bool power_cut, int left) {
+  const string fresh = "new password";
+  for (const auto& start : STARTS) {
+    int step = 1;
+    for (;; ++step) {
+      SCOPED_TRACE(string(start.name) + ", step " + std::to_string(step) + ", left " + std::to_string(left));
+      ASSERT_LT(step, 50);
+      Disk disk;
+      disk.files = start.files;
+      disk.fail_at = step;
+      disk.power_cut = power_cut;
+      disk.left = left;
+      const bool saved = openStore(disk).save(fresh.c_str(), false);
+      const bool reached = disk.calls >= step;
+      disk.fail_at = 0;
+
+      auto after = openStore(disk);
+      const Load result = after.load();
+      if (saved) {
+        EXPECT_EQ(Load::Ready, result);
+        EXPECT_EQ(fresh, after.value());
+      } else if (result == Load::Ready) {
+        EXPECT_TRUE(after.value() == fresh || (!start.old.empty() && after.value() == start.old)) << after.value();
+      } else {
+        EXPECT_EQ(Load::Missing, result);   // never an error: a new password could not be generated
+        EXPECT_TRUE(start.old.empty());
+      }
+      if (!reached) break;
+    }
+    EXPECT_GT(step, 4) << start.name;
+  }
+}
+
+TEST(WebPassword, AFailureAtAnyStepKeepsAPasswordThatLoads) {
+  for (int left = 0; left < 3; ++left) failEveryStep(false, left);
+}
+
+TEST(WebPassword, APowerCutAtAnyStepKeepsAPasswordThatLoads) {
+  for (int left = 0; left < 3; ++left) failEveryStep(true, left);
+}
+
+TEST(WebPassword, APowerCutWhileTheBackupIsRecoveredKeepsIt) {
+  for (int step = 1; step < 5; ++step) {
+    Disk disk;
+    disk.files[BACKUP] = record(1, "old password");
+    disk.fail_at = step;
+    disk.power_cut = true;
+    openStore(disk).load();
+    disk.fail_at = 0;
+    auto after = openStore(disk);
+    EXPECT_EQ(Load::Ready, after.load()) << step;
+    EXPECT_STREQ("old password", after.value()) << step;
+  }
+}
+
+// No std::filesystem and no mkdtemp: not every host has them.
+TEST(WebPassword, WorksOnRealFiles) {
+  const char* tmp = getenv("TMPDIR");
+  if (!tmp) tmp = getenv("TEMP");
+  const string path = string(tmp ? tmp : "/tmp") + "/meshcore-web-password-test";
+  const string temp = path + ".tmp", backup = path + ".bak";
+  for (const auto& file : {path, temp, backup}) remove(file.c_str());
+
+  CompanionWebPassword store(path.c_str(), temp.c_str(), backup.c_str());
+  using L = CompanionWebPassword::Load;
+  const CompanionWebStdio files;
+  uint8_t byte;
+  EXPECT_EQ(L::Missing, store.load());
+  EXPECT_TRUE(store.save("first password", false));
+  EXPECT_TRUE(store.save("second password", false));   // replaces an existing file
+  EXPECT_EQ(L::Ready, store.load());
+  EXPECT_STREQ("second password", store.value());
+  EXPECT_EQ(-1, files.read(temp.c_str(), &byte, 1));
+  EXPECT_EQ(-1, files.read(backup.c_str(), &byte, 1));
+  ASSERT_TRUE(files.rename(path.c_str(), backup.c_str()));
+  EXPECT_EQ(L::Ready, store.load());
+  EXPECT_STREQ("second password", store.value());
+  EXPECT_EQ(1, files.read(path.c_str(), &byte, 1));
+  EXPECT_EQ(-2, files.read(".", &byte, 1));   // a directory cannot be read, which is not "no such file"
+  EXPECT_TRUE(files.remove(path.c_str()));
+  EXPECT_TRUE(files.remove(path.c_str()));    // removing nothing is no failure
+}
+
+static uint32_t next_random;
+static uint32_t countingRandom() { return next_random++; }
+static uint32_t highestRandom() { return 0xFFFFFFFF; }
+
+TEST(WebPassword, GeneratesFromTheGivenRandomWithoutBias) {
+  const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  char password[13];
+  next_random = 0;
+  std::map<char, int> seen;
+  for (int i = 0; i < 8; ++i) {   // 96 numbers in a row: every character three times
+    CompanionWebPassword::generate(password, countingRandom);
+    ASSERT_EQ(12u, strlen(password));
+    for (const char* p = password; *p; ++p) ++seen[*p];
+  }
+  ASSERT_EQ(alphabet.size(), seen.size());
+  for (const char c : alphabet) EXPECT_EQ(3, seen[c]) << c;
+  CompanionWebPassword::generate(password, highestRandom);
+  EXPECT_STREQ("999999999999", password);
+}
+
+static const CliOrigin ORIGINS[] = {CliOrigin::Usb, CliOrigin::Ble, CliOrigin::Tcp, CliOrigin::WebSocket,
+                                    CliOrigin::Browser, CliOrigin::Screen};
+
+TEST(WebCommands, ParsesEveryCommand) {
+  const struct { const char* text; WebCommand cmd; } cases[] = {
+      {"get web.password", WebCommand::GetPassword},
+      {"  GET  Web.Password  ", WebCommand::GetPassword},
+      {"web.password reset", WebCommand::ResetPassword},
+      {"\tWEB.PASSWORD\tRESET ", WebCommand::ResetPassword},
+      {"get web.enabled", WebCommand::GetEnabled},
+      {"get web.status", WebCommand::GetStatus},
+  };
+  for (const auto& c : cases) EXPECT_EQ(c.cmd, parseWebCommand(c.text).cmd) << c.text;
+}
+
+TEST(WebCommands, LeavesOtherCommandsAlone) {
+  for (const char* text : {"", "get", "set", "web", "help", "get radio", "set name web.password", "get ws.auth",
+                           "set ws.auth open", "get web.passwords", "set web.passwords 12345678",
+                           "set web.password=12345678", "get web.enabledx", "set web.status 1", "web.passwordreset",
+                           "reset web.password", "getweb.password"}) {
+    EXPECT_EQ(WebCommand::None, parseWebCommand(text).cmd) << text;
+  }
+}
+
+static void expectPassword(const string& password) {
+  const string text = "set web.password " + password;
+  const WebCommandParsed parsed = parseWebCommand(text.c_str());
+  ASSERT_EQ(WebCommand::SetPassword, parsed.cmd) << text;
+  EXPECT_EQ(password, parsed.arg);
+}
+
+static void expectInvalid(const string& text, const char* reply) {
+  const WebCommandParsed parsed = parseWebCommand(text.c_str());
+  ASSERT_EQ(WebCommand::Invalid, parsed.cmd) << text;
+  EXPECT_STREQ(reply, parsed.arg) << text;
+}
+
+static const char LENGTH[] = "ERR: password must be 8 to 64 bytes";
+static const char BLANK[] = "ERR: password must not start or end with a blank";
+
+TEST(WebCommands, ThePasswordHasEightToSixtyFourBytes) {
+  expectInvalid("set web.password " + string(7, 'x'), LENGTH);
+  expectPassword(string(8, 'x'));
+  expectPassword(string(64, 'x'));
+  expectInvalid("set web.password " + string(65, 'x'), LENGTH);
+  expectPassword("\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4");   // four characters, eight bytes
+}
+
+TEST(WebCommands, ThePasswordKeepsItsCaseAndBlanksInside) {
+  expectPassword("Ab  cd\t EF");
+  const WebCommandParsed parsed = parseWebCommand("SET  Web.Password\tSecret Words");
+  EXPECT_EQ(WebCommand::SetPassword, parsed.cmd);
+  EXPECT_STREQ("Secret Words", parsed.arg);
+}
+
+TEST(WebCommands, APasswordDoesNotStartOrEndWithABlank) {
+  for (const char* password : {"password ", "password\t", " password", "\tpassword", "  password  "}) {
+    expectInvalid(string("set web.password ") + password, BLANK);
+  }
+}
+
+TEST(WebCommands, AnswersWhatIsWrong) {
+  for (const char* text : {"set web.password", "set web.password ", "set web.password    "}) {
+    expectInvalid(text, "ERR: use set web.password <new password>");
+  }
+  for (const char* text : {"web.password", "web.password now", "web.password reset now", "web.password resetx"}) {
+    expectInvalid(text, "ERR: use web.password reset");
+  }
+  for (const char* text : {"set web.enabled", "set web.enabled 2", "set web.enabled 10", "set web.enabled on",
+                           "set web.enabled 1 0"}) {
+    expectInvalid(text, "ERR: use 0 or 1");
+  }
+}
+
+TEST(WebCommands, EnablesAndDisables) {
+  const WebCommandParsed off = parseWebCommand("set web.enabled 0");
+  EXPECT_EQ(WebCommand::SetEnabled, off.cmd);
+  EXPECT_FALSE(off.on);
+  const WebCommandParsed on = parseWebCommand(" Set  Web.Enabled  1 ");
+  EXPECT_EQ(WebCommand::SetEnabled, on.cmd);
+  EXPECT_TRUE(on.on);
+}
+
+TEST(WebCommands, OnlyUsbAndBluetoothReachThePassword) {
+  const WebCommand all[] = {WebCommand::None,       WebCommand::GetPassword, WebCommand::SetPassword,
+                            WebCommand::ResetPassword, WebCommand::GetEnabled, WebCommand::SetEnabled,
+                            WebCommand::GetStatus,  WebCommand::Invalid};
+  for (const WebCommand cmd : all) {
+    for (const CliOrigin origin : ORIGINS) {
+      const bool local = origin == CliOrigin::Usb || origin == CliOrigin::Ble;
+      const bool password = cmd == WebCommand::GetPassword || cmd == WebCommand::SetPassword ||
+                            cmd == WebCommand::ResetPassword;
+      const bool expected = cmd != WebCommand::None && (!password || local);
+      EXPECT_EQ(expected, webCommandAllowed(cmd, origin)) << (int)cmd << " " << (int)origin;
+    }
+  }
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
