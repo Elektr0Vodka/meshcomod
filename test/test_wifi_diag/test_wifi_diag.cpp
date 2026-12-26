@@ -112,6 +112,30 @@ TEST(SerialCliRouting, FrameBytesInsideAWifiValueDropTheLine) {
   EXPECT_EQ(Byte::Append, classify("set name a", '\t', kTyping));
 }
 
+// An app frame is '<', length low, length high (0). A 13 byte start frame (8 + an
+// app name of 5, "mccli") has a CR as its length, so inside the '<' window it
+// reads as the end of the line. The zero behind it gives it away.
+TEST(SerialCliRouting, AFrameHeaderDoesNotEndAWifiValue) {
+  using SerialCliRouting::isFrameHeader;
+  using SerialCliRouting::mayBeFrameHeader;
+  EXPECT_TRUE(mayBeFrameHeader("set wifi.pwd <"));
+  EXPECT_TRUE(mayBeFrameHeader("set wifi.ssid home<"));
+  EXPECT_FALSE(mayBeFrameHeader("set wifi.pwd ab"));
+  EXPECT_FALSE(mayBeFrameHeader("set name a<"));
+  EXPECT_FALSE(mayBeFrameHeader(""));
+  EXPECT_TRUE(isFrameHeader("set wifi.pwd <", 0));
+  // A password that really ends in '<': nothing, or an LF after the CR, follows.
+  EXPECT_FALSE(isFrameHeader("set wifi.pwd ab<", -1));
+  EXPECT_FALSE(isFrameHeader("set wifi.pwd ab<", '\n'));
+  EXPECT_FALSE(isFrameHeader("set wifi.pwd ab", 0));
+}
+
+TEST(SerialCliRouting, DeleteInsideAWifiValueDropsTheLine) {
+  EXPECT_EQ(Byte::Reject, classify("set wifi.pwd ab", 0x7F, kTyping));
+  EXPECT_EQ(Byte::Reject, classify("set wifi.pwd ab", '\b', kTyping));
+  EXPECT_EQ(Byte::Append, classify("set name ab", 0x7F, kTyping));
+}
+
 // ---- disconnect reason --------------------------------------------------------
 
 using WifiDisconnectReason::Tracker;

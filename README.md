@@ -146,7 +146,7 @@ wifi.status
 
 <img width="424" height="99" alt="console wifi setup" src="https://github.com/user-attachments/assets/ea127bb0-9f97-4f09-8538-31451bb9b939" />
 
-In a serial console, do not quote the SSID or password: `set wifi.ssid` and `set wifi.pwd` store everything after the space as typed, spaces included. An SSID can be up to 32 characters, a password up to 63.
+In a serial console, do not quote the SSID or password: `set wifi.ssid` and `set wifi.pwd` store everything after the space as typed, spaces included. An SSID can be up to 32 characters, a password up to 63. If a value contains `<`, paste the whole line, or do not pause before the `<`.
 
 **3. Meshcomod chat** — open the built-in **Meshcomod** contact (favourited by default, near the bottom of the contact list) and send commands. **These are handled locally on the device and are *not* sent over the LoRa mesh.** Note your client may keep the password in local chat history.
 

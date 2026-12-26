@@ -34,13 +34,26 @@ namespace SerialCliRouting {
     return isWifiValueLine(partial) && idle_ms < kAngleMs;
   }
 
+  // A CR or LF after a Wi-Fi value that ends in '<' can be the low length byte of
+  // an app frame instead of Enter: the reader then waits briefly for one more byte.
+  inline bool mayBeFrameHeader(const char* partial) {
+    const size_t len = strlen(partial);
+    return isWifiValueLine(partial) && len > 0 && partial[len - 1] == '<';
+  }
+
+  // `following` is that byte, -1 if none came. A zero is the high length byte.
+  inline bool isFrameHeader(const char* partial, int following) {
+    return following == 0 && mayBeFrameHeader(partial);
+  }
+
   // What to do with the next byte of the line in `partial`. A control byte in a
   // Wi-Fi value is frame data (every frame length has a zero high byte), and a
-  // zero would also hide the rest of the line from strlen().
+  // zero would also hide the rest of the line from strlen(). DEL is what many
+  // terminals send for Backspace, which this reader does not edit with.
   inline Byte classify(const char* partial, int next, uint32_t idle_ms) {
     if (next == '<' && !isLiteralAngle(partial, idle_ms)) return Byte::FrameStart;
     if (next == '\r' || next == '\n') return Byte::EndOfLine;
-    if (next >= 0 && next < 0x20 && isWifiValueLine(partial)) return Byte::Reject;
+    if (next >= 0 && (next < 0x20 || next == 0x7F) && isWifiValueLine(partial)) return Byte::Reject;
     return Byte::Append;
   }
 

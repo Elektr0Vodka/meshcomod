@@ -4419,6 +4419,16 @@ void MyMesh::checkCLIRescueCmd() {
       return;
     }
     if (kind == SerialCliRouting::Byte::EndOfLine) {
+      if (len > 0 && SerialCliRouting::mayBeFrameHeader(cli_command)) {
+        const uint32_t start = millis();
+        while (!Serial.available() && millis() - start < 10) delay(1);
+        if (SerialCliRouting::isFrameHeader(cli_command, Serial.peek())) {
+          // That frame is lost (its first bytes are already read): the app retries.
+          cli_command[0] = 0;
+          Serial.println("\n  Error: app frame in a Wi-Fi value, line dropped");
+          return;
+        }
+      }
       line_complete = true;
       Serial.print(c);  // echo
       break;
