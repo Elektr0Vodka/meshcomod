@@ -104,14 +104,25 @@ const uint32_t kMargin = 16 * 1024;          // boards and settings differ, so s
 TEST(MeasuredHeap, BleStartsNextToWifiWithRoomToSpare) {
   Heap heap = measured::kAfterWifi;
   heap.free_bytes -= measured::kMargin;
-  EXPECT_EQ(Reason::Running, decideBle(bleWanted(heap), kBleLimits));
+  EXPECT_EQ(Reason::Running, decideBle(bleWanted(heap), bleLimits(false)));
 }
 
 TEST(MeasuredHeap, BleIsRefusedWhereTheBoardFroze) {
   Heap heap = measured::kAfterWifi;
   heap.free_bytes += measured::kMargin - measured::kOldQueue;
   heap.largest_block -= measured::kOldQueue;
-  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(heap), kBleLimits));
+  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(heap), bleLimits(false)));
+}
+
+TEST(MeasuredHeap, BleNeedsLessOnceWifiIsConnected) {
+  // The memory for the connection is already gone then, so asking for it twice would
+  // keep BLE off after a failed update with clients connected.
+  const uint32_t connected = measured::kAfterWifi.free_bytes - measured::kTakenLater;
+  const Heap with_clients = {connected - measured::kMargin, 60 * 1024};
+  const Heap froze = {connected - measured::kOldQueue + measured::kMargin, 30 * 1024};
+  EXPECT_EQ(Reason::Running, decideBle(bleWanted(with_clients), bleLimits(true)));
+  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(with_clients), bleLimits(false)));
+  EXPECT_EQ(Reason::LowMemory, decideBle(bleWanted(froze), bleLimits(true)));
 }
 
 TEST(MeasuredHeap, WifiStartsNextToBleButNotWhereItFailed) {
@@ -124,7 +135,8 @@ TEST(MeasuredHeap, WifiStartsNextToBleButNotWhereItFailed) {
 
 TEST(MeasuredHeap, AStartAtTheLimitLeavesMemoryToRunOn) {
   const uint32_t least = 8 * 1024;
-  EXPECT_GE(kBleLimits.min_free, measured::kBleCost + measured::kTakenLater + least);
+  EXPECT_GE(bleLimits(false).min_free, measured::kBleCost + measured::kTakenLater + least);
+  EXPECT_GE(bleLimits(true).min_free, measured::kBleCost + least);
   EXPECT_GE(kWifiLimits.min_free, measured::kWifiCost + measured::kTakenLater + least);
 }
 

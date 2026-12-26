@@ -87,7 +87,7 @@ RadioStartPolicy::Reason MultiTransportCompanionInterface::launchBle(char* name,
   in.last_start_hung = at_boot && RadioStart::lastBleStartHung();
   in.check_memory = check_memory;
   in.heap = RadioStart::heapNow();
-  const Reason reason = RadioStartPolicy::decideBle(in, RadioStartPolicy::kBleLimits);
+  const Reason reason = RadioStartPolicy::decideBle(in, RadioStart::bleLimitsNow());
   RadioStart::setBleReason(reason);
   if (reason != Reason::Running) {
     Serial.printf("[ble] %s (free=%u block=%u)\n", RadioStartPolicy::statusText(reason),

@@ -118,6 +118,10 @@ bool lastBleStartHung() {
   return s_hung;
 }
 
+RadioStartPolicy::Limits bleLimitsNow() {
+  return RadioStartPolicy::bleLimits(WiFi.status() == WL_CONNECTED);
+}
+
 Reason bleReason() { return s_ble_reason; }
 void setBleReason(Reason reason) { s_ble_reason = reason; }
 

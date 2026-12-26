@@ -29,6 +29,8 @@ namespace RadioStart {
   // True when the previous BLE start hung and the watchdog restarted the board. Reads and
   // clears the marker once per boot, so the next reset of any kind tries BLE again.
   bool lastBleStartHung();
+  // Memory a BLE start needs now: less when Wi-Fi is connected already.
+  RadioStartPolicy::Limits bleLimitsNow();
   RadioStartPolicy::Reason bleReason();
   void setBleReason(RadioStartPolicy::Reason reason);
 

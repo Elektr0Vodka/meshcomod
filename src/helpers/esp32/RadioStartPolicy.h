@@ -15,6 +15,14 @@
 #define BLE_START_MIN_FREE (68 * 1024)
 #endif
 #endif
+// The same with Wi-Fi connected: the 8 KB for the connection is already taken then.
+#ifndef BLE_START_MIN_FREE_CONNECTED
+#if defined(WITH_MQTT_BRIDGE) || BLE_START_MIN_FREE < (8 * 1024)
+#define BLE_START_MIN_FREE_CONNECTED BLE_START_MIN_FREE
+#else
+#define BLE_START_MIN_FREE_CONNECTED (BLE_START_MIN_FREE - 8 * 1024)
+#endif
+#endif
 #ifndef BLE_START_MIN_BLOCK
 #define BLE_START_MIN_BLOCK (20 * 1024)
 #endif
@@ -55,7 +63,9 @@ namespace RadioStartPolicy {
     uint32_t min_block;
   };
 
-  static const Limits kBleLimits = {BLE_START_MIN_FREE, BLE_START_MIN_BLOCK};
+  inline Limits bleLimits(bool wifi_connected) {
+    return {wifi_connected ? BLE_START_MIN_FREE_CONNECTED : BLE_START_MIN_FREE, BLE_START_MIN_BLOCK};
+  }
   static const Limits kWifiLimits = {WIFI_START_MIN_FREE, WIFI_START_MIN_BLOCK};
 
   inline bool fits(const Heap& heap, const Limits& limits) {
