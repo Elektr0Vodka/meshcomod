@@ -174,6 +174,7 @@ In a serial console, do not quote the SSID or password: `set wifi.ssid` and `set
 
 | Reason | What to check |
 |---|---|
+| `network found, security ... (210)` or `(211)`, `signal too weak (212)` | ESP32-C6 only: the router's security mode (WPA2 or WPA3), or distance |
 | `network not found (201)` | SSID spelled exactly (case, spaces), network on 2.4 GHz and in range, and using WPA2 or WPA3 (open works too when the password is empty; WEP and WPA1 only networks are not joined) |
 | `wrong password (15)` or `(204)` | The password. A weak signal can cause this too |
 | `authentication failed, check password (202)` | The password, and router access rules such as a MAC filter or "allow new devices" |

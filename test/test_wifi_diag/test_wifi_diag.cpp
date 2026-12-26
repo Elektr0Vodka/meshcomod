@@ -47,36 +47,69 @@ TEST(WifiCredentialText, AcceptsMaximumLengths) {
 
 // ---- serial CLI routing -------------------------------------------------------
 
+using SerialCliRouting::Byte;
+using SerialCliRouting::classify;
 using SerialCliRouting::continuesLine;
 using SerialCliRouting::isLiteralAngle;
+
+static const uint32_t kTyping = 100;     // ms since the previous byte of the line
+static const uint32_t kLater = 5000;     // the user stopped, something else is sending
 
 // A line typed or delivered in pieces: the next byte is often a space, digit or
 // '!', which the binary frame reader would silently drop.
 TEST(SerialCliRouting, KeepsAPendingCommandLine) {
-  EXPECT_TRUE(continuesLine("s", 'e'));
-  EXPECT_TRUE(continuesLine("set", ' '));
-  EXPECT_TRUE(continuesLine("set wifi.ssid Fritz", '!'));
-  EXPECT_TRUE(continuesLine("set wifi.pwd ", '7'));
-  EXPECT_TRUE(continuesLine("set wifi.pwd 1234", '\r'));
-  EXPECT_TRUE(continuesLine("get", ' '));
-  EXPECT_TRUE(continuesLine("wifi.status", '\n'));
+  EXPECT_TRUE(continuesLine("s", 'e', kTyping));
+  EXPECT_TRUE(continuesLine("set", ' ', kTyping));
+  EXPECT_TRUE(continuesLine("set wifi.ssid Fritz", '!', kTyping));
+  EXPECT_TRUE(continuesLine("set wifi.pwd ", '7', kLater));
+  EXPECT_TRUE(continuesLine("set wifi.pwd 1234", '\r', kTyping));
+  EXPECT_TRUE(continuesLine("get", ' ', kTyping));
+  EXPECT_TRUE(continuesLine("wifi.status", '\n', kTyping));
 }
 
 TEST(SerialCliRouting, LeavesBinaryTrafficToTheFrameReader) {
-  EXPECT_FALSE(continuesLine("", '7'));
-  EXPECT_FALSE(continuesLine("Q", '7'));
-  EXPECT_FALSE(continuesLine("sx", ' '));
-  EXPECT_FALSE(continuesLine("set name x", '<'));
-  EXPECT_FALSE(continuesLine("s", '<'));
+  EXPECT_FALSE(continuesLine("", '7', kTyping));
+  EXPECT_FALSE(continuesLine("Q", '7', kTyping));
+  EXPECT_FALSE(continuesLine("sx", ' ', kTyping));
+  EXPECT_FALSE(continuesLine("set name x", '<', kTyping));
+  EXPECT_FALSE(continuesLine("s", '<', kTyping));
 }
 
 TEST(SerialCliRouting, AngleBracketIsPartOfAWifiValue) {
-  EXPECT_TRUE(isLiteralAngle("set wifi.pwd ab"));
-  EXPECT_TRUE(isLiteralAngle("set wifi.ssid "));
-  EXPECT_TRUE(continuesLine("set wifi.pwd ab", '<'));
-  EXPECT_FALSE(isLiteralAngle("set wifi.pwd"));
-  EXPECT_FALSE(isLiteralAngle("set name "));
-  EXPECT_FALSE(isLiteralAngle(""));
+  EXPECT_TRUE(isLiteralAngle("set wifi.pwd ab", kTyping));
+  EXPECT_TRUE(isLiteralAngle("set wifi.ssid ", kTyping));
+  EXPECT_TRUE(continuesLine("set wifi.pwd ab", '<', kTyping));
+  EXPECT_EQ(Byte::Append, classify("set wifi.pwd ab", '<', kTyping));
+  EXPECT_FALSE(isLiteralAngle("set wifi.pwd", kTyping));
+  EXPECT_FALSE(isLiteralAngle("set name ", kTyping));
+  EXPECT_FALSE(isLiteralAngle("", kTyping));
+}
+
+// An app opens the port after someone left "set wifi.pwd " unfinished. Its frame
+// must reach the frame reader, or the next CR or LF byte stores a password.
+TEST(SerialCliRouting, AngleBracketAfterAStalePartialLineStartsAFrame) {
+  EXPECT_FALSE(continuesLine("set wifi.pwd ", '<', kLater));
+  EXPECT_FALSE(continuesLine("set wifi.ssid ho", '<', kLater));
+  EXPECT_EQ(Byte::FrameStart, classify("set wifi.pwd ", '<', kLater));
+}
+
+TEST(SerialCliRouting, APartialLineIsDroppedOnceItIsStale) {
+  EXPECT_FALSE(SerialCliRouting::lineIsStale(kLater));
+  EXPECT_TRUE(SerialCliRouting::lineIsStale(SerialCliRouting::kStaleLineMs));
+  EXPECT_FALSE(continuesLine("set wifi.pwd ", '7', SerialCliRouting::kStaleLineMs));
+}
+
+// A frame is '<', length low, length high (0), payload. None of that is a
+// password.
+TEST(SerialCliRouting, FrameBytesInsideAWifiValueDropTheLine) {
+  EXPECT_EQ(Byte::Reject, classify("set wifi.pwd <\x16", '\0', kTyping));
+  EXPECT_EQ(Byte::Reject, classify("set wifi.pwd <", '\x01', kTyping));
+  EXPECT_EQ(Byte::Reject, classify("set wifi.ssid home", '\t', kTyping));
+  EXPECT_EQ(Byte::Append, classify("set wifi.pwd ab", ' ', kTyping));
+  EXPECT_EQ(Byte::Append, classify("set wifi.pwd ab", 0xC3, kTyping));   // UTF-8 SSIDs
+  EXPECT_EQ(Byte::EndOfLine, classify("set wifi.pwd ab", '\r', kTyping));
+  EXPECT_EQ(Byte::EndOfLine, classify("set wifi.pwd ab", '\n', kTyping));
+  EXPECT_EQ(Byte::Append, classify("set name a", '\t', kTyping));
 }
 
 // ---- disconnect reason --------------------------------------------------------
@@ -103,6 +136,12 @@ TEST(WifiDisconnectReason, NamesTheCommonReasons) {
   EXPECT_EQ("association failed (203)", afterDisconnect(203));
   EXPECT_EQ("connection failed (205)", afterDisconnect(205));
   EXPECT_EQ("signal lost (200)", afterDisconnect(200));
+}
+
+TEST(WifiDisconnectReason, NamesTheEsp32C6ScanReasons) {
+  EXPECT_EQ("network found, security not compatible (210)", afterDisconnect(210));
+  EXPECT_EQ("network found, security too weak (211)", afterDisconnect(211));
+  EXPECT_EQ("network found, signal too weak (212)", afterDisconnect(212));
 }
 
 TEST(WifiDisconnectReason, GivesTheNumberForTheRest) {

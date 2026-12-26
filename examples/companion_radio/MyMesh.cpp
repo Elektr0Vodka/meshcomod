@@ -264,6 +264,7 @@ enum MeshcomodPendingAction {
 };
 static MeshcomodPendingAction s_meshcomod_pending_action = MESHCOMOD_PENDING_NONE;
 static uint32_t s_meshcomod_pending_until_ms = 0;
+static uint32_t s_cli_byte_ms = 0;   // last byte taken into cli_command
 
 
 static bool isMeshcomodDuplicate(uint32_t msg_ts, const char* text) {
@@ -969,11 +970,11 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
       } else {
         snprintf(reply, sizeof(reply), "radio_enabled=%d ssid=%s connected=0", re, ssid);
       }
-      char why[48];   // last on the line: tools read the fields before it
-      if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
-        size_t used = strlen(reply);
-        snprintf(reply + used, sizeof(reply) - used, " reason=%s", why);
-      }
+    }
+    char why[48];   // last on the line: tools read the fields before it
+    if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
+      size_t used = strlen(reply);
+      snprintf(reply + used, sizeof(reply) - used, " reason=%s", why);
     }
     pushMeshcomodReply(reply);
     return true;
@@ -4426,12 +4427,21 @@ void MyMesh::checkCLIRescueCmd() {
     len = 0;
   }
   while (Serial.available() && len < sizeof(cli_command)-1) {
-    if (Serial.peek() == '<' && !(len > 0 && SerialCliRouting::isLiteralAngle(cli_command))) {
+    // The rescue CLI has no frame reader behind it, so a pause means nothing there.
+    const uint32_t idle_ms = _cli_rescue ? 0 : millis() - s_cli_byte_ms;
+    const auto kind = SerialCliRouting::classify(len > 0 ? cli_command : "", Serial.peek(), idle_ms);
+    if (kind == SerialCliRouting::Byte::FrameStart) {
       cli_command[0] = 0;
       return;
     }
     char c = Serial.read();
-    if (c == '\r' || c == '\n') {
+    s_cli_byte_ms = millis();
+    if (kind == SerialCliRouting::Byte::Reject) {
+      cli_command[0] = 0;
+      Serial.println("\n  Error: control character, line dropped");
+      return;
+    }
+    if (kind == SerialCliRouting::Byte::EndOfLine) {
       line_complete = true;
       Serial.print(c);  // echo
       break;
@@ -4442,6 +4452,11 @@ void MyMesh::checkCLIRescueCmd() {
     }
   }
   if (len == sizeof(cli_command)-1) {  // command buffer full
+    if (!line_complete && SerialCliRouting::isWifiValueLine(cli_command)) {
+      cli_command[0] = 0;   // never store a cut SSID or password
+      Serial.println("\n  Error: line too long");
+      return;
+    }
     line_complete = true;
   }
 
@@ -4554,7 +4569,7 @@ void MyMesh::checkCLIRescueCmd() {
         Serial.println("  > connected=0");
       }
       char why[48];
-      if (re && has_runtime && wifiConfigGetStatusReason(why, sizeof(why))) {
+      if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
         Serial.printf("  > reason=%s\n", why);
       }
 #else
@@ -4579,7 +4594,7 @@ void MyMesh::checkCLIRescueCmd() {
         Serial.println("  > connected=0");
       }
       char why[48];
-      if (re && has_runtime && wifiConfigGetStatusReason(why, sizeof(why))) {
+      if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
         Serial.printf("  > reason=%s\n", why);
       }
 #else
@@ -4843,7 +4858,9 @@ void MyMesh::loop() {
       int first = Serial.peek();
       // A command can arrive in pieces, and its next byte may be a space, digit
       // or line ending.
-      const bool pending = SerialCliRouting::continuesLine(cli_command, first);
+      const uint32_t idle_ms = millis() - s_cli_byte_ms;
+      if (cli_command[0] && SerialCliRouting::lineIsStale(idle_ms)) cli_command[0] = 0;
+      const bool pending = SerialCliRouting::continuesLine(cli_command, first, idle_ms);
       // Web consoles often send CRLF. Drop a leading line-ending byte so a
       // stale '\r'/'\n' cannot block the next plain-text command.
       if (!pending && (first == '\r' || first == '\n')) {

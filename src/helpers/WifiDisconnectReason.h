@@ -23,6 +23,9 @@ namespace WifiDisconnectReason {
       case 202:   return "authentication failed, check password";
       case 203:   return "association failed";
       case 205:   return "connection failed";
+      case 210:   return "network found, security not compatible";   // ESP-IDF 5 (C6)
+      case 211:   return "network found, security too weak";
+      case 212:   return "network found, signal too weak";
       case kNoIp: return "no IP address";
       default:    return nullptr;
     }
@@ -35,8 +38,9 @@ namespace WifiDisconnectReason {
     else snprintf(buf, len, "code %u", (unsigned)code);
   }
 
-  // The event calls come from the Wi-Fi event task and the reads from the main
-  // loop. Each field is a single word, so a read sees the old or the new value.
+  // The event calls come from the Wi-Fi event task, the reads and reset() from the
+  // loop task, with no lock. Each field is a single word, so a read sees the old or
+  // the new value. A race costs at most one stale or missing line of diagnostics.
   class Tracker {
   public:
     void onAssociated() { _associated = true; }
@@ -58,6 +62,8 @@ namespace WifiDisconnectReason {
     }
 
     // New credentials: the old failure says nothing about them.
+    // Runs on the loop task: a disconnect arriving meanwhile can put the old
+    // attempt's reason back until the next event, which is harmless.
     void reset() {
       _last = kNone;
       _reported = kNone;
@@ -76,6 +82,8 @@ namespace WifiDisconnectReason {
 
     // True once for each new reason, for a log line that does not repeat on every
     // retry.
+    // Loop task only. A reason that changes between these reads is picked up on the
+    // next call.
     bool takeChange(char* buf, size_t len) {
       const uint16_t code = _last;
       if (code == kNone || code == _reported) return false;

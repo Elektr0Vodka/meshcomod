@@ -3,6 +3,7 @@
 #if defined(ESP32)
 
 #include "SdNvsPrefs.h"   // NVS, or SD /meshcomod fallback when NVS is unusable (Launcher)
+#include "../WifiCredentialText.h"
 #include "../WifiDisconnectReason.h"
 #include <WiFi.h>
 #include <cstring>
@@ -21,6 +22,9 @@ static SdNvsPrefs s_prefs;
 static bool s_begun = false;
 static volatile bool s_wifi_apply_requested = false;
 static WifiDisconnectReason::Tracker s_reason;
+
+static_assert(WIFI_CONFIG_SSID_MAX == WifiCredentialText::kMaxSsidLen + 1, "SSID buffer and limit differ");
+static_assert(WIFI_CONFIG_PWD_MAX == WifiCredentialText::kMaxPwdLen + 1, "password buffer and limit differ");
 
 static void watchStationEvents() {
   static bool watching = false;
@@ -82,9 +86,7 @@ void wifiConfigGetPwd(char *buf, size_t len) {
 }
 
 bool wifiConfigSetSsid(const char *ssid) {
-  if (!ssid) return false;
-  size_t n = strlen(ssid);
-  if (n >= WIFI_CONFIG_SSID_MAX) return false;
+  if (!WifiCredentialText::ssidFits(ssid)) return false;
   if (!s_begun) {
     wifiConfigBegin();
   }
@@ -99,8 +101,7 @@ bool wifiConfigSetSsid(const char *ssid) {
 
 bool wifiConfigSetPwd(const char *pwd) {
   if (!pwd) pwd = "";
-  size_t n = strlen(pwd);
-  if (n >= WIFI_CONFIG_PWD_MAX) return false;
+  if (!WifiCredentialText::pwdFits(pwd)) return false;
   if (!s_begun) {
     wifiConfigBegin();
   }
