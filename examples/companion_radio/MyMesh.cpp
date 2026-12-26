@@ -1204,9 +1204,9 @@ int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], 
       // Full (every browser running the web client keeps its own cursor): reuse the
       // cursor that is furthest behind, the client least recently synced, instead of
       // never syncing a new one again. That client just starts from the oldest kept message.
-      slot = 0;
-      for (int i = 1; i < history_num_clients; i++)
-        if (history_clients[i].last_delivered_seq < history_clients[slot].last_delivered_seq) slot = i;
+      // Clients that are away go first.
+      slot = companionHistoryEvict(history_clients, history_num_clients,
+                                   [this](const char* id) { return _serial->isClientIdConnected(id); });
     } else {
       slot = history_num_clients++;
     }

@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <set>
+#include <string>
 #include "../../examples/companion_radio/CompanionHistoryCursor.h"
 
 // Number of stored entries a new client gets after `added` messages, with the rule seq > cursor.
@@ -20,4 +22,19 @@ TEST(CompanionHistoryCursor, EveryStoredMessageIsDelivered) {
 TEST(CompanionHistoryCursor, CursorDoesNotSkipLaterMessages) {
   EXPECT_LT(companionHistoryStart(COMPANION_FIRST_HISTORY_SEQ, 0), COMPANION_FIRST_HISTORY_SEQ);
 }
+struct Cursor { char client_id[32]; uint32_t last_delivered_seq; };
+static const Cursor CURSORS[] = {{"phone", 10}, {"web", 40}, {"old", 30}, {"older", 20}};
+
+static int evicted(std::set<std::string> connected) {
+  return companionHistoryEvict(CURSORS, 4, [&](const char* id) { return connected.count(id) > 0; });
+}
+TEST(CompanionHistoryCursor, EvictsTheAbsentClientFurthestBehind) {
+  EXPECT_EQ(3, evicted({"phone", "web"}));
+  EXPECT_EQ(1, evicted({"phone", "old", "older"}));
+}
+TEST(CompanionHistoryCursor, EvictsTheOneFurthestBehindIfAllAreAlike) {
+  EXPECT_EQ(0, evicted({}));
+  EXPECT_EQ(0, evicted({"phone", "web", "old", "older"}));
+}
+
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

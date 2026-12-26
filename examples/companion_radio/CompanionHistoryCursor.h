@@ -10,3 +10,20 @@ static const uint32_t COMPANION_FIRST_HISTORY_SEQ = 1;
 inline uint32_t companionHistoryStart(uint32_t next_seq, uint32_t count) {
   return next_seq > count ? next_seq - count - 1 : 0;
 }
+
+// Place to reuse when all `n` cursors (at least 1) are taken: of the clients that are not connected the
+// one furthest behind. If all are connected, the one furthest behind of all.
+// `connected(const char* id)` tells whether a client with this id is connected now.
+template <class Cursor, class IsConnected>
+int companionHistoryEvict(const Cursor* cursors, int n, IsConnected connected) {
+  int slot = 0;
+  bool slot_connected = connected(cursors[0].client_id);
+  for (int i = 1; i < n; i++) {
+    bool c = connected(cursors[i].client_id);
+    if (c != slot_connected ? !c : cursors[i].last_delivered_seq < cursors[slot].last_delivered_seq) {
+      slot = i;
+      slot_connected = c;
+    }
+  }
+  return slot;
+}
