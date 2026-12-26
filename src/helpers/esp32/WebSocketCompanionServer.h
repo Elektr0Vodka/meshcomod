@@ -101,7 +101,8 @@ public:
   size_t writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind = FrameKind::Reply);
 #ifdef WITH_COMPANION_WEB
   // Browsers have the indexes from WS_COMPANION_MAX_CLIENTS. writeToClient() only puts the frame in their queue,
-  // tickHandshake() and pollRecvFrame() send it. A browser with a full queue is closed.
+  // tickHandshake() and pollRecvFrame() send it. If the queue is full, writeToClient() first sends what the socket
+  // takes without waiting. If that makes no room, the browser is closed.
   bool isBrowser(int client_index) const {
     return client_index >= WS_COMPANION_MAX_CLIENTS && client_index < WS_ALL_CLIENTS;
   }
@@ -154,7 +155,8 @@ private:
   size_t pollBrowser(WSBrowserState& b, uint8_t dest[]);
   void discardInput(WSBrowserState& b);
   size_t writeToBrowser(WSBrowserState& b, const uint8_t src[], size_t len);
-  bool flushBrowser(WSBrowserState& b);   // never waits; false if the socket is broken
+  // Never waits and never drops the browser. That the socket is broken shows in its next connected().
+  void flushBrowser(WSBrowserState& b);
   void closeBrowser(WSBrowserState& b, uint16_t code, const char* reason);   // starts closing, see tickBrowser()
   void dropBrowser(WSBrowserState& b);    // at once
 #endif

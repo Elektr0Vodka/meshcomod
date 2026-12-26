@@ -299,6 +299,19 @@ TEST_F(ServerTest, ReadsFramesAndAnswersPings) {
   EXPECT_EQ(server(PONG, "pp"), s->out);
 }
 
+TEST_F(ServerTest, OneBrowserCannotKeepThePassBusy) {
+  Socket s = browser();
+  string pings;
+  while (pings.size() < 6000) pings += client(PING, string(100, 'p'));
+  s->in = pings + client(BINARY, "cmd");
+  EXPECT_EQ("", pass());
+  EXPECT_GE(s->in.size(), pings.size() - 2100);
+  EXPECT_LE(s->in.size(), pings.size() - 1900);
+  string got;
+  for (int i = 0; i < 4 && got.empty(); i++) got = pass();
+  EXPECT_EQ("cmd", got);
+}
+
 TEST_F(ServerTest, ClosesABrowserThatBreaksTheRules) {
   const struct { string in; int code; } cases[] = {
     {client(TEXT, "t"), 1003}, {client(BINARY, ""), 1003}, {string("\x82\x01", 2), 1002},
@@ -404,6 +417,35 @@ TEST_F(ServerTest, AFullQueueClosesTheBrowser) {
   s->room = 1000;
   pass();
   EXPECT_EQ(server(CLOSE, closeData(1013, "queue full")), s->out);
+}
+
+TEST_F(ServerTest, AFullQueueGoesOutFirstIfTheSocketHasRoom) {
+  Socket s = browser();
+  string want;
+  for (int i = 0; i < 30; i++) {   // all in one pass
+    const string frame(1 + i % 3, (char)('a' + i % 26));
+    EXPECT_EQ(frame.size(), write(WEB0, frame)) << i;
+    want += server(BINARY, frame);
+  }
+  pass();
+  EXPECT_EQ(want, s->out);
+}
+
+TEST_F(ServerTest, AFullQueueKeepsTheOrderWithLittleRoom) {
+  Socket s = browser();
+  s->room = 5;   // one frame of 4 bytes and a part of the next one
+  string want;
+  for (int i = 0; i < 9; i++) {
+    const string frame(2, (char)('a' + i));
+    EXPECT_EQ(2u, write(WEB0, frame)) << i;
+    want += server(BINARY, frame);
+  }
+  EXPECT_EQ(want.substr(0, 5), s->out);
+  EXPECT_EQ(0u, write(WEB0, "zz"));   // no room now
+  s->room = 1000;
+  pass();
+  // The frame that was partly sent is completed, then comes the close.
+  EXPECT_EQ(want.substr(0, 8) + server(CLOSE, closeData(1013, "queue full")), s->out);
 }
 
 TEST_F(ServerTest, AWriteToABrowserThatIsGoneIsSafe) {

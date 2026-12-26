@@ -470,6 +470,7 @@ void WebSocketCompanionServer::disconnectClient(int client_index) {
 #define WS_BROWSER_PLACE_WAIT_MS    3000   // how long a new browser waits for one that is leaving
 #define WS_BROWSER_GATE_MS          1000
 #define WS_BROWSER_DIRECT_WRITE_MS   120
+#define WS_BROWSER_READ_MAX         2048   // bytes per pass, so that one browser cannot hold up the main loop
 
 static const char WS_UNAUTHORIZED_REPLY[] =
   "HTTP/1.1 401 Unauthorized\r\n"
@@ -639,9 +640,8 @@ void WebSocketCompanionServer::tickBrowser(WSBrowserState& b) {
     b.gate_ms = millis();
     if (_gate == nullptr || _gate->revoked(b.conn_id)) closeBrowser(b, 1008, "session ended");
   }
-  if (!flushBrowser(b)) {
-    dropBrowser(b);
-  } else if (b.closing) {
+  flushBrowser(b);
+  if (b.closing) {
     // Input that is unread, or comes in after the socket is closed, causes a reset, and the browser could lose the
     // close frame. So read on until its own close frame. It then waits for the server to close the socket.
     discardInput(b);
@@ -654,7 +654,7 @@ void WebSocketCompanionServer::tickBrowser(WSBrowserState& b) {
 }
 
 void WebSocketCompanionServer::discardInput(WSBrowserState& b) {
-  while (!b.peer_closed && b.client.available()) {
+  for (int left = WS_BROWSER_READ_MAX; left > 0 && !b.peer_closed && b.client.available(); left--) {
     const int in = b.client.read();
     if (in < 0) break;
     // After an error the reader finds no close frame any more. Then the browser closes the socket, or time runs out.
@@ -663,7 +663,7 @@ void WebSocketCompanionServer::discardInput(WSBrowserState& b) {
 }
 
 size_t WebSocketCompanionServer::pollBrowser(WSBrowserState& b, uint8_t dest[]) {
-  while (b.in_use && !b.closing && b.client.available()) {
+  for (int left = WS_BROWSER_READ_MAX; left > 0 && b.in_use && !b.closing && b.client.available(); left--) {
     const int in = b.client.read();
     if (in < 0) break;
     switch (b.reader.feed((uint8_t)in)) {
@@ -689,31 +689,35 @@ size_t WebSocketCompanionServer::pollBrowser(WSBrowserState& b, uint8_t dest[]) 
 
 size_t WebSocketCompanionServer::writeToBrowser(WSBrowserState& b, const uint8_t src[], size_t len) {
   if (len > MAX_FRAME_SIZE) return 0;
-  if (_direct_writes) flushBrowser(b);   // room for this frame, if the socket has any
-  const bool full = b.queue.push(src, len) == WsPush::Overflow;
+  WsPush pushed = b.queue.push(src, len);
+  if (pushed == WsPush::Overflow) {   // many frames in one pass: the socket may have room for the older ones
+    flushBrowser(b);
+    pushed = b.queue.push(src, len);
+  }
+  const bool full = pushed == WsPush::Overflow;
   if (full) closeBrowser(b, 1013, "queue full");
   if (_direct_writes) {
     const uint32_t started = millis();
-    while (flushBrowser(b) && !b.queue.empty() &&
-           (uint32_t)(millis() - started) < WS_BROWSER_DIRECT_WRITE_MS) {
+    flushBrowser(b);
+    while (!b.queue.empty() && (uint32_t)(millis() - started) < WS_BROWSER_DIRECT_WRITE_MS) {
       delay(5);
+      flushBrowser(b);
     }
   }
   // An RX log frame that the queue left out also counts as written: sending it again would not help.
   return full ? 0 : len;
 }
 
-bool WebSocketCompanionServer::flushBrowser(WSBrowserState& b) {
+void WebSocketCompanionServer::flushBrowser(WSBrowserState& b) {
   const int fd = b.client.fd();
   bool progress = false;
-  const bool ok = b.queue.flush([&](const uint8_t* buf, size_t len) {
+  b.queue.flush([&](const uint8_t* buf, size_t len) {
     const int sent = (int)socketSendNow(fd, buf, len);
     if (sent > 0) progress = true;
     return sent;
   });
   if (progress || b.queue.empty()) b.stall.clear();
   else b.stall.noRoom(millis());
-  return ok;
 }
 
 void WebSocketCompanionServer::closeBrowser(WSBrowserState& b, uint16_t code, const char* reason) {
