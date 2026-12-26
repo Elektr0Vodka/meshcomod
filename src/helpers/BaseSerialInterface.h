@@ -38,6 +38,12 @@ public:
   /** Multi-transport: poll WebSocket accept/handshake; no-op for single-transport builds. */
   virtual void tickWebSocketHandshake() { }
 
+  // Browsers of the built-in web client (multi-transport, WITH_COMPANION_WEB). `id` as from getCurrentClientId().
+  virtual bool isBrowserTarget(int target) const { (void)target; return false; }
+  virtual bool isBrowserClientId(const char* id) const { (void)id; return false; }
+  /** On: the WebSocket takes only browsers with a ticket, and the connected other WebSocket clients are closed. */
+  virtual void setRequireTicket(bool on) { (void)on; }
+
   // BLE only (multi-transport with BLE): enable/disable BLE; no-op when BLE not available.
   virtual void enableBle() { }
   virtual void disableBle() { }

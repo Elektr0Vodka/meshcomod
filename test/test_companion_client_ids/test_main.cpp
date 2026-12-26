@@ -2,6 +2,7 @@
 #include <string>
 #include "../../src/helpers/CompanionClientIds.h"
 #include "../../src/helpers/CompanionClientRef.h"
+#include "../../src/helpers/CompanionTargets.h"
 #include "../../src/helpers/MultiSerialInterface.h"
 #include "../../src/helpers/ethernet/SerialEthernetInterface.cpp"
 
@@ -44,6 +45,82 @@ TEST(CompanionClientRef, NeedsSameTargetAndConnection) {
   EXPECT_TRUE(sameClient({2, 7}, {2, 7}));
   EXPECT_FALSE(sameClient({2, 7}, {2, 8}));
   EXPECT_FALSE(sameClient({2, 7}, {3, 7}));
+}
+
+// 3 TCP and 2 WebSocket places, without and with 2 places for browsers.
+using Plain = CompanionTargets<3, 2, 0>;
+using Web = CompanionTargets<3, 2, 2>;
+
+template <class Targets>
+static std::string defaultId(int target) {
+  char id[32];
+  Targets::defaultId(target, id, sizeof(id));
+  return id;
+}
+
+TEST(CompanionTargets, BrowsersHaveTheirOwnDefaultIds) {
+  EXPECT_EQ("web0", defaultId<Web>(REPLY_TARGET_WS_0 + 2));
+  EXPECT_EQ("web1", defaultId<Web>(REPLY_TARGET_WS_0 + 3));
+}
+TEST(CompanionTargets, BrowserPlacesDoNotChangeTheOtherClients) {
+  const struct { int target, slot; const char* id; } old[] = {
+    {REPLY_TARGET_USB, 0, "usb"}, {REPLY_TARGET_BLE, 1, "ble"}, {0, 2, "tcp0"}, {1, 3, "tcp1"}, {2, 4, "tcp2"},
+    {REPLY_TARGET_WS_0, 5, "ws0"}, {REPLY_TARGET_WS_0 + 1, 6, "ws1"},
+  };
+  for (const auto& c : old) {
+    SCOPED_TRACE(c.id);
+    EXPECT_EQ(c.id, defaultId<Plain>(c.target));
+    EXPECT_EQ(c.id, defaultId<Web>(c.target));
+    EXPECT_EQ(c.slot, Plain::slotOf(c.target));
+    EXPECT_EQ(c.slot, Web::slotOf(c.target));
+    EXPECT_FALSE(Web::isBrowser(c.target));
+  }
+}
+template <class Targets>
+static void expectSlotsAndTargetsMatch(int slots) {
+  EXPECT_EQ(slots, int(Targets::SLOTS));
+  for (int slot = 0; slot < slots; slot++) EXPECT_EQ(slot, Targets::slotOf(Targets::targetOf(slot)));
+  for (int target : {-3, 3, 99, REPLY_TARGET_WS_0 + slots - 5}) EXPECT_EQ(-1, Targets::slotOf(target)) << target;
+}
+TEST(CompanionTargets, EverySlotHasOneTarget) {
+  expectSlotsAndTargetsMatch<Plain>(7);
+  expectSlotsAndTargetsMatch<Web>(9);
+}
+TEST(CompanionTargets, KnowsWhichTargetsAreBrowsers) {
+  EXPECT_TRUE(Web::isBrowser(REPLY_TARGET_WS_0 + 2));
+  EXPECT_TRUE(Web::isBrowser(REPLY_TARGET_WS_0 + 3));
+  EXPECT_FALSE(Web::isBrowser(REPLY_TARGET_WS_0 + 4));
+  EXPECT_FALSE(Plain::isBrowser(REPLY_TARGET_WS_0 + 2));
+}
+
+template <class Targets>
+static std::string clientId(int target, const char* own) {
+  char id[32];
+  Targets::clientId(target, own, id, sizeof(id));
+  return id;
+}
+TEST(CompanionTargets, ABrowserSharesItsIdWithNoOtherClient) {
+  const int web0 = REPLY_TARGET_WS_0 + 2, ws0 = REPLY_TARGET_WS_0;
+  const std::string browser = clientId<Web>(web0, "same");
+  EXPECT_EQ("same", clientId<Web>(ws0, "same"));
+  EXPECT_NE("same", browser);
+  EXPECT_EQ(browser, clientId<Web>(web0 + 1, "same"));   // the same page on the other place
+  EXPECT_NE("web0", clientId<Web>(web0, ""));
+  EXPECT_NE(clientId<Web>(web0, ""), clientId<Web>(web0 + 1, ""));
+  EXPECT_TRUE(Web::isBrowserId(browser.c_str()));
+  EXPECT_TRUE(Web::isBrowserId(clientId<Web>(web0, "").c_str()));
+  EXPECT_FALSE(Web::isBrowserId("same"));
+  EXPECT_FALSE(Web::isBrowserId("web0"));
+  EXPECT_FALSE(Web::isBrowserId(""));
+  EXPECT_FALSE(Web::isBrowserId(nullptr));
+  // Another client that sends such an id does not get it.
+  EXPECT_EQ("tcp1", clientId<Web>(1, browser.c_str()));
+  EXPECT_EQ(31u, clientId<Web>(web0, std::string(31, 'x').c_str()).size());
+}
+TEST(CompanionTargets, IdsStayAsTheyAreWithoutBrowsers) {
+  EXPECT_EQ("tcp1", clientId<Plain>(1, ""));
+  EXPECT_EQ("\x01" "z", clientId<Plain>(1, "\x01" "z"));
+  EXPECT_FALSE(Plain::isBrowserId("\x01" "z"));
 }
 
 // Transport with one client, as USB and Ethernet have. conn 0 = no client.

@@ -2,6 +2,10 @@
 #include <helpers/RepeaterTcpOtaEmit.h>
 #include "RadioStart.h"
 #include "WifiRuntimeStore.h"   // persist BLE on/off (ble_en) across reboots
+#ifdef WITH_COMPANION_WEB
+#include "../CompanionOtaLine.h"
+#include "../../../examples/companion_radio/CompanionBrowserPolicy.h"
+#endif
 #include <string.h>
 
 MultiTransportCompanionInterface::MultiTransportCompanionInterface()
@@ -187,6 +191,15 @@ void MultiTransportCompanionInterface::prepareForHttpOta() {
   _ota_tcp_suspended = false;
   _ota_ws_suspended = false;
   _ota_ws_listen_paused = false;
+#ifdef WITH_COMPANION_WEB
+  _ws.setDirectWrites(true);   // the main loop stands still during the update
+  // The others lose their connection, or get no answers until it is over. Direct writes, so the notice leaves the
+  // queue before the server stops, and a browser that does not read costs 120 ms at most.
+  uint8_t notice[MAX_FRAME_SIZE];
+  const size_t notice_len = companionOtaLineFrame("OTA: started by another client", notice);
+  for (int i = WS_COMPANION_MAX_CLIENTS; i < WS_ALL_CLIENTS; i++)
+    if (REPLY_TARGET_WS_0 + i != _last_reply_target) _ws.writeToClient(i, notice, notice_len);
+#endif
 
   // Keep the Wi-Fi control path that issued `ota url` (TCP or WebSocket) alive so the meshcomod
   // client stays connected for progress and the final OK/reboot message. Suspend the other
@@ -248,6 +261,9 @@ bool MultiTransportCompanionInterface::isHttpOtaWifiControlSession() const {
 }
 
 void MultiTransportCompanionInterface::restoreAfterHttpOta() {
+#ifdef WITH_COMPANION_WEB
+  _ws.setDirectWrites(false);
+#endif
   if (_ota_ws_listen_paused) {
     _ws.resumeListen();
     _ota_ws_listen_paused = false;
@@ -359,7 +375,7 @@ size_t MultiTransportCompanionInterface::writeFrame(const uint8_t src[], size_t 
   if (_last_reply_target == REPLY_TARGET_BLE && _ble_begun && _ble_enabled)
     return _ble.writeFrame(src, len);
 #endif
-  if (_last_reply_target >= REPLY_TARGET_WS_0 && _last_reply_target < REPLY_TARGET_WS_0 + WS_COMPANION_MAX_CLIENTS && _ws_started)
+  if (_last_reply_target >= REPLY_TARGET_WS_0 && _last_reply_target < REPLY_TARGET_WS_0 + WS_ALL_CLIENTS && _ws_started)
     return _ws.writeToClient(_last_reply_target - REPLY_TARGET_WS_0, src, len);
   if (_tcp_started)
     return _tcp.writeToClient(_last_reply_target, src, len);
@@ -373,7 +389,7 @@ size_t MultiTransportCompanionInterface::_writeToAll(const uint8_t src[], size_t
   bool all_ok = true;
   _got_broadcast = 0;
   auto note = [&](int target, bool ok) {
-    if (ok) _got_broadcast |= 1u << _clientIdSlot(target);
+    if (ok) _got_broadcast |= 1u << Targets::slotOf(target);
     else all_ok = false;
   };
   if (_usb.isConnected()) note(REPLY_TARGET_USB, _usb.writeFrame(src, len) == len);
@@ -384,6 +400,12 @@ size_t MultiTransportCompanionInterface::_writeToAll(const uint8_t src[], size_t
     if (_tcp.isClientConnected(i)) note(i, _tcp.writeToClient(i, src, len, kind) == len);
   for (int i = 0; _ws_started && i < WS_COMPANION_MAX_CLIENTS; i++)
     if (_ws.isClientConnected(i)) note(REPLY_TARGET_WS_0 + i, _ws.writeToClient(i, src, len, kind) == len);
+#ifdef WITH_COMPANION_WEB
+  // A browser only has it in its queue, or not at all. It counts for nobody, see gotLastBroadcast().
+  if (len > 0 && browserGetsBroadcast(src[0])) {
+    for (int i = WS_COMPANION_MAX_CLIENTS; _ws_started && i < WS_ALL_CLIENTS; i++) _ws.writeToClient(i, src, len, kind);
+  }
+#endif
   return all_ok ? len : 0;
 }
 
@@ -396,7 +418,7 @@ void MultiTransportCompanionInterface::_trackBleConnection() {
 
 void MultiTransportCompanionInterface::_onFrameFrom(int target) {
   _last_reply_target = target;
-  _client_ids.touch(_clientIdSlot(target), getConnectionId(target));
+  _client_ids.touch(Targets::slotOf(target), getConnectionId(target));
 }
 
 uint32_t MultiTransportCompanionInterface::getConnectionId(int target) const {
@@ -420,47 +442,20 @@ bool MultiTransportCompanionInterface::isWriteBusyFor(int target) const {
   return _tcp_started && _tcp.isClientConnected(target) && !_tcp.hasRoom(target);
 }
 
-int MultiTransportCompanionInterface::_clientIdSlot(int target) {
-  if (target == REPLY_TARGET_USB) return 0;
-  if (target == REPLY_TARGET_BLE) return 1;
-  if (target >= 0 && target < TCP_COMPANION_MAX_CLIENTS) return 2 + target;
-  if (target >= REPLY_TARGET_WS_0 && target < REPLY_TARGET_WS_0 + WS_COMPANION_MAX_CLIENTS)
-    return 2 + TCP_COMPANION_MAX_CLIENTS + (target - REPLY_TARGET_WS_0);
-  return -1;
-}
-
-int MultiTransportCompanionInterface::_targetOfSlot(int slot) {
-  if (slot == 0) return REPLY_TARGET_USB;
-  if (slot == 1) return REPLY_TARGET_BLE;
-  slot -= 2;
-  return slot < TCP_COMPANION_MAX_CLIENTS ? slot : REPLY_TARGET_WS_0 + (slot - TCP_COMPANION_MAX_CLIENTS);
-}
-
-void MultiTransportCompanionInterface::defaultClientId(int target, char* dest, size_t max_len) {
-  if (target == REPLY_TARGET_USB) snprintf(dest, max_len, "usb");
-  else if (target == REPLY_TARGET_BLE) snprintf(dest, max_len, "ble");
-  else if (target >= REPLY_TARGET_WS_0) snprintf(dest, max_len, "ws%d", target - REPLY_TARGET_WS_0);
-  else snprintf(dest, max_len, "tcp%d", target);
-}
-
 void MultiTransportCompanionInterface::_clientIdFor(int target, char* dest, size_t max_len) const {
   if (!dest || max_len == 0) return;
   dest[0] = '\0';
-  int slot = _clientIdSlot(target);
+  int slot = Targets::slotOf(target);
   if (slot < 0) return;
   // If app sent client_id in CMD_APP_START, use it; otherwise use connection-based id
   // so non-custom clients (HA, MeshCore app) still get per-connection history without sending anything.
   // This looks at the connection as it is now: if the client drops while its command is
   // handled, the answer changes from its own id to the default id.
-  const char* id = _client_ids.get(slot, getConnectionId(target));
-  if (id[0] != '\0')
-    snprintf(dest, max_len, "%s", id);
-  else
-    defaultClientId(target, dest, max_len);
+  Targets::clientId(target, _client_ids.get(slot, getConnectionId(target)), dest, max_len);
 }
 
 void MultiTransportCompanionInterface::setCurrentClientId(const char* id) {
-  _client_ids.set(_clientIdSlot(_last_reply_target), id);
+  _client_ids.set(Targets::slotOf(_last_reply_target), id);
 }
 
 void MultiTransportCompanionInterface::getCurrentClientId(char* dest, size_t max_len) const {
@@ -476,8 +471,8 @@ bool MultiTransportCompanionInterface::_isConnectedAs(int target, const char* id
 
 bool MultiTransportCompanionInterface::isClientIdConnected(const char* id) const {
   if (!id || id[0] == '\0') return false;
-  for (int slot = 0; slot < _client_slots; slot++)
-    if (_isConnectedAs(_targetOfSlot(slot), id)) return true;
+  for (int slot = 0; slot < Targets::SLOTS; slot++)
+    if (_isConnectedAs(Targets::targetOf(slot), id)) return true;
   return false;
 }
 
@@ -485,8 +480,10 @@ bool MultiTransportCompanionInterface::gotLastBroadcast(const char* id, bool all
   (void)all_ok;   // known per client here
   if (!id || id[0] == '\0') return false;
   bool got = false;
-  for (int slot = 0; slot < _client_slots; slot++) {
-    if (!_isConnectedAs(_targetOfSlot(slot), id)) continue;
+  for (int slot = 0; slot < Targets::SLOTS; slot++) {
+    const int target = Targets::targetOf(slot);
+    if (Targets::isBrowser(target)) continue;   // it only has the frame in its queue, if at all
+    if (!_isConnectedAs(target, id)) continue;
     if (!(_got_broadcast & (1u << slot))) return false;   // the same id twice: both must have it
     got = true;
   }

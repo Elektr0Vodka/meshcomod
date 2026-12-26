@@ -30,6 +30,7 @@
 #include <SPIFFS.h>
 #endif
 
+#include "CompanionBrowserPolicy.h"
 #include "CompanionFilter.h"
 #include "CompanionFrame.h"
 #include "CompanionContactLists.h"
@@ -84,7 +85,11 @@
 #define HISTORY_RING_SIZE 128
 #endif
 #ifndef MAX_HISTORY_CLIENTS
+#ifdef WITH_COMPANION_WEB
+#define MAX_HISTORY_CLIENTS 16   // up to 9 can be connected, and every browser has its own id
+#else
 #define MAX_HISTORY_CLIENTS 8
+#endif
 #endif
 #ifndef MAX_CLIENT_ID_LEN
 #define MAX_CLIENT_ID_LEN 31
@@ -308,7 +313,7 @@ protected:
   static const uint8_t MESHCOMOD_PUB_KEY_PREFIX[6];
   void getMeshcomodContact(ContactInfo& dest);
   bool isMeshcomodRecipient(const uint8_t* pub_key_prefix_6) const;
-  bool handleMeshcomodCommand(const char* text, int text_len);
+  bool handleMeshcomodCommand(const char* text, int text_len, CliOrigin origin);
   void pushMeshcomodReply(const char* text, bool immediate_current = false);
   /** `ota url` / `ota update`: download and flash an app image, with the Wi-Fi control-session rules. */
   void runCompanionHttpOta(const char* url);
@@ -800,7 +805,11 @@ private:
   }
 
   void checkCLIRescueCmd();
-  bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
+  /** `origin` is null for a command from the mesh. Not to be told from sender_timestamp, which the sender chooses. */
+  bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply, const CliOrigin* origin);
+#ifdef WITH_COMPANION_WEB
+  bool handleWebCommand(const char* command, CliOrigin origin, char* reply);
+#endif
   bool handleRadioCommand(const char* command, char* reply);
   bool printSharedCliReply();
   void checkSerialInterface();
@@ -810,6 +819,14 @@ private:
 
   /** The client whose command is being handled. */
   CompanionClientRef currentClient() const;
+  /** True while a command of a browser is being handled. Always false without the web client. */
+  bool isFromBrowser() const {
+#ifdef WITH_COMPANION_WEB
+    return _serial->isBrowserTarget(_serial->getReplyTarget());
+#else
+    return false;
+#endif
+  }
   /** False once this connection has ended, also if a new client took its place. */
   bool isClientConnected(const CompanionClientRef& who) const;
   /** Write to this client only. Returns 0 if it has left, or if it is the touch screen. */
@@ -893,6 +910,9 @@ private:
   uint32_t history_next_seq;
   ClientHistoryState history_clients[MAX_HISTORY_CLIENTS];
   int history_num_clients;
+#ifdef WITH_COMPANION_WEB
+  CompanionQueuedSyncs<COMPANION_MAX_SESSIONS> _queued_syncs;
+#endif
   CompanionProtoTable<MAX_HISTORY_CLIENTS> proto_clients;
   static_assert(sizeof(CompanionProtoState::client_id) == MAX_CLIENT_ID_LEN + 1,
                 "client ids must be cut at the same length in both tables");
@@ -926,10 +946,11 @@ private:
   uint32_t _ui_trace_ping_tag = 0;
 };
 
-#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && defined(WITH_MQTT_BRIDGE)
-  // MQTT builds need internal RAM for Wi-Fi and the TLS broker slots, so the mesh
-  // object (contacts, offline queue, frame buffers) lives in PSRAM instead. It is
-  // constructed at the start of setup(), because PSRAM is only up after static init.
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && (defined(WITH_MQTT_BRIDGE) || defined(WITH_COMPANION_WEB))
+  // MQTT builds need internal RAM for Wi-Fi and the TLS broker slots, web builds for the
+  // browser connections, so the mesh object (contacts, offline queue, frame buffers) lives
+  // in PSRAM instead. It is constructed at the start of setup(), because PSRAM is only up
+  // after static init.
   #define COMPANION_MESH_IN_PSRAM 1
 extern MyMesh* g_companion_mesh;
 #define the_mesh (*g_companion_mesh)

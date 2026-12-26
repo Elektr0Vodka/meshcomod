@@ -222,6 +222,33 @@ void wifiConfigSetSnmpEnabled(bool enabled) {
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
 }
 
+#ifdef WITH_COMPANION_WEB
+static const char *WIFI_CONFIG_WS_TICKET_KEY = "ws_ticket";   // WebSocket for browsers with a ticket only (default off)
+
+bool wifiConfigGetWsTicket() {
+  if (!s_begun) wifiConfigBegin();
+  return s_prefs.getUChar(WIFI_CONFIG_WS_TICKET_KEY, 0) != 0;
+}
+
+bool wifiConfigSetWsTicket(bool on) {
+  const bool before = wifiConfigGetWsTicket();
+  s_prefs.end();
+  bool ok = false;
+  if (s_prefs.begin(WIFI_CONFIG_NAMESPACE, false)) {
+    s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, on ? 1 : 0);
+    // Without NVS and without an SD card the value is only kept in RAM, and still counts as written. A new object
+    // reads what is really stored.
+    SdNvsPrefs stored;
+    ok = stored.begin(WIFI_CONFIG_NAMESPACE, true) && stored.getUChar(WIFI_CONFIG_WS_TICKET_KEY, 2) == (on ? 1 : 0);
+    stored.end();
+    if (!ok) s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, before ? 1 : 0);
+  }
+  s_prefs.end();
+  s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
+  return ok;
+}
+#endif
+
 bool wifiConfigGetMqttBooted() {
   if (!s_begun) wifiConfigBegin();
   return s_prefs.getUChar(WIFI_CONFIG_MQTT_BOOTED_KEY, 0) != 0;

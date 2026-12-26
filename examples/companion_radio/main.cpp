@@ -120,6 +120,24 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
     #ifndef WS_PORT
       #define WS_PORT 8765
     #endif
+    #ifdef WITH_COMPANION_WEB
+      #include "CompanionWebGate.h"
+      static_assert(WS_BROWSER_MAX_CLIENTS <= CompanionWebAuth::MaxSockets, "every browser place needs a login place");
+      struct CompanionWebEnv {
+        std::mutex mutex;
+        void lock() { mutex.lock(); }
+        void unlock() { mutex.unlock(); }
+        uint32_t now() { return millis(); }
+        void ip(char (&buf)[16]) {
+          const IPAddress a = WiFi.localIP();
+          snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+        }
+        const char* hostname() { return WiFi.getHostname(); }
+      };
+      static CompanionWebEnv web_env;                  // its lock guards web_auth
+      static CompanionWebAuth web_auth(esp_random);
+      static CompanionWebGate<CompanionWebEnv> web_gate(web_auth, web_env, WS_PORT, 80);
+    #endif
   #elif defined(WIFI_SSID)
     #include <helpers/wifi/SerialWifiInterface.h>
     SerialWifiInterface serial_interface;
@@ -187,7 +205,7 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
 StdRNG fast_rng;
 SimpleMeshTables tables;
 #ifdef COMPANION_MESH_IN_PSRAM
-// MQTT builds on PSRAM boards: the mesh object goes to PSRAM (see MyMesh.h), built
+// MQTT and web builds on PSRAM boards: the mesh object goes to PSRAM (see MyMesh.h), built
 // at the start of setup() because PSRAM is only up after static init.
 #include <esp_heap_caps.h>
 #include <new>
@@ -480,6 +498,10 @@ void setup() {
   board.setInhibitSleep(true);
   serial_interface.begin(Serial, TCP_PORT, WS_PORT);
   Serial.println("[BOOT] serial_interface ok");
+#ifdef WITH_COMPANION_WEB
+  serial_interface.setBrowserGate(&web_gate);
+  serial_interface.setRequireTicket(wifiConfigGetWsTicket());
+#endif
   serial_interface.setBroadcastResponses(true);  // RX log, channel messages, etc. go to all clients (USB + TCP + WS [+ BLE]), not only last sender
   /* Pick BLE vs WiFi at boot. The ESP32-S3 doesn't have enough internal heap
    * (esp_wifi_init needs ~50KB for DMA buffers) to run Bluedroid BLE +

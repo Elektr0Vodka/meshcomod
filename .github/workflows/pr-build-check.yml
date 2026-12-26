@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@v4
 
       # The list lives in companion_boards.ini: each board's pr_check envs plus
-      # [ci] pr_check_extra (the touch build and a classic ESP32).
+      # [ci] pr_check_extra (the touch build, a classic ESP32 and the web client).
       - name: List PR check envs
         id: envs
         run: echo "envs=$(python3 scripts/companion_boards.py pr-envs --json)" >> "$GITHUB_OUTPUT"
