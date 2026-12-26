@@ -1436,7 +1436,7 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 #if defined(DISPLAY_CLASS)
   // Diagnostic: log EVERY received frame so we can prove what reaches the
   // radio. Header byte layout is
-  //   [hasXportCodes:1][reserved:1][payload_type:4][route_type:2]
+  //   [version:2][payload_type:4][route_type:2]
   // so payload_type = (raw[0]>>2)&0x0F and route_type = raw[0]&0x03.
   if (_ui && len > 0) {
     const uint8_t ptype = (raw[0] >> 2) & 0x0F;
@@ -1464,18 +1464,10 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
     // gate without ever calling onPeerDataRecv.
     const uint8_t self_b0 = self_id.pub_key[0];
     uint8_t dest = 0xFF;
-    // Header is byte 0; transport codes (if present) are 1-4; path_len is
-    // next; then path bytes; then payload. We just want the first byte of
-    // the payload as dest_hash for TXT/RSP/ACK style packets.
-    const bool has_xport = (raw[0] & 0x80) != 0;
-    int payload_start = 1 + (has_xport ? 4 : 0);
-    if (payload_start < len) {
-      uint8_t path_byte = raw[payload_start];
-      uint8_t path_count = path_byte & 0x3F;
-      uint8_t hash_size = ((path_byte >> 6) & 0x03) + 1;
-      int payload_off = payload_start + 1 + path_count * hash_size;
-      if (payload_off < len) dest = raw[payload_off];
-    }
+    // We just want the first byte of the payload as dest_hash for TXT/RSP/ACK
+    // style packets.
+    const int payload_off = PathFrames::payloadOffset(raw, len);
+    if (payload_off >= 0) dest = raw[payload_off];
     char dbg[80];
     // ADV/GTX/GDT/ACK don't have a dest_hash — show "--" instead so the
     // operator isn't tricked into reading the first ack_crc byte as if
@@ -1498,13 +1490,8 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
   // and bump the matching sent message's count. The fp ring only holds our own
   // recent sends, so other nodes' traffic can't false-match.
   if (len > 0 && isMsgFloodType((raw[0] >> 2) & 0x0F)) {
-    const bool has_xp = (raw[0] & 0x80) != 0;
-    const int  ps     = 1 + (has_xp ? 4 : 0);
-    if (ps < len) {
-      const uint8_t pb   = raw[ps];
-      const int     poff = ps + 1 + (pb & 0x3F) * (((pb >> 6) & 0x03) + 1);
-      if (poff < len) uiCountEcho(fnv1a32(raw + poff, len - poff));
-    }
+    const int poff = PathFrames::payloadOffset(raw, len);
+    if (poff >= 0) uiCountEcho(fnv1a32(raw + poff, len - poff));
   }
 #endif
   if (len + 3 <= MAX_FRAME_SIZE) {
@@ -1796,7 +1783,7 @@ void MyMesh::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
 #endif
 
   // add inbound-path to mem cache
-  if (path && path_len <= sizeof(AdvertPath::path)) {  // check path is valid
+  if (path && mesh::Packet::isValidPathLen(path_len)) {  // check path is valid
     AdvertPath* p = advert_paths;
     uint32_t oldest = 0xFFFFFFFF;
     for (int i = 0; i < ADVERT_PATH_TABLE_SIZE; i++) {   // check if already in table, otherwise evict oldest
@@ -1817,8 +1804,7 @@ void MyMesh::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
     strncpy(p->name, contact.name, sizeof(p->name) - 1);
     p->name[sizeof(p->name) - 1] = '\0';
     p->recv_timestamp = getRTCClock()->getCurrentTime();
-    p->path_len = path_len;
-    memcpy(p->path, path, p->path_len);
+    p->path_len = mesh::Packet::copyPath(p->path, path, path_len);
   }
 
   if (_listener) _listener->onDiscoveredContact(contact, is_new, path_len, path);
@@ -2340,23 +2326,13 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
     if (tag == pending_discovery) {  // check for matching response tag)
       pending_discovery = 0;
 
-      if (in_path_len > MAX_PATH_SIZE || out_path_len > MAX_PATH_SIZE) {
+      size_t n = PathFrames::encodeDiscovery(out_frame, MAX_FRAME_SIZE, PUSH_CODE_PATH_DISCOVERY_RESPONSE,
+                                             contact.id.pub_key, out_path, out_path_len, in_path, in_path_len);
+      if (n == 0) {
         MESH_DEBUG_PRINTLN("onContactPathRecv, invalid path sizes: %d, %d", in_path_len, out_path_len);
       } else {
-        int i = 0;
-        out_frame[i++] = PUSH_CODE_PATH_DISCOVERY_RESPONSE;
-        out_frame[i++] = 0; // reserved
-        memcpy(&out_frame[i], contact.id.pub_key, 6);
-        i += 6; // pub_key_prefix
-        out_frame[i++] = out_path_len;
-        memcpy(&out_frame[i], out_path, out_path_len);
-        i += out_path_len;
-        out_frame[i++] = in_path_len;
-        memcpy(&out_frame[i], in_path, in_path_len);
-        i += in_path_len;
         // NOTE: telemetry data in 'extra' is discarded at present
-
-        _serial->writeFrame(out_frame, i);
+        _serial->writeFrame(out_frame, n);
       }
       return false;  // DON'T send reciprocal path!
     }
@@ -2472,7 +2448,7 @@ uint32_t MyMesh::calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const {
 uint32_t MyMesh::calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const {
   return SEND_TIMEOUT_BASE_MILLIS +
          ((pkt_airtime_millis * DIRECT_SEND_PERHOP_FACTOR + DIRECT_SEND_PERHOP_EXTRA_MILLIS) *
-          (path_len + 1));
+          (PathFrames::hopCount(path_len) + 1));
 }
 
 void MyMesh::onSendTimeout() {}
@@ -3779,7 +3755,9 @@ void MyMesh::handleCmdFrame(size_t len) {
         sendDirect(pkt, &cmd_frame[10], path_len);
 
         uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + pkt->path_len + 2);
-        uint32_t est_timeout = calcDirectTimeoutMillisFor(t, path_len >> path_sz);
+        // a plain hop count here; 64 hops would read as a 2-byte hash size
+        uint8_t hops = path_len >> path_sz;
+        uint32_t est_timeout = calcDirectTimeoutMillisFor(t, hops > 63 ? 63 : hops);
 
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = 0;
@@ -3855,12 +3833,11 @@ void MyMesh::handleCmdFrame(size_t len) {
         break;
       }
     }
-    if (found) {
-      out_frame[0] = RESP_CODE_ADVERT_PATH;
-      memcpy(&out_frame[1], &found->recv_timestamp, 4);
-      out_frame[5] = found->path_len;
-      memcpy(&out_frame[6], found->path, found->path_len);
-      _serial->writeFrame(out_frame, 6 + found->path_len);
+    size_t n = found ? PathFrames::encodeAdvertPath(out_frame, MAX_FRAME_SIZE, RESP_CODE_ADVERT_PATH,
+                                                    found->recv_timestamp, found->path, found->path_len)
+                     : 0;
+    if (n > 0) {
+      _serial->writeFrame(out_frame, n);
     } else {
       writeErrFrame(ERR_CODE_NOT_FOUND);
     }

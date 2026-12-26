@@ -50,7 +50,7 @@ public:
   // pre-v4 disk don't have these — meta_flags bit 0 distinguishes.
   enum : uint8_t {
     MSG_META_HAS_RX    = (1u << 0),  // snr_q4/rssi/path_len populated
-    MSG_META_IS_FLOOD  = (1u << 1),  // packet was flooded (path_len = hop count); else 0xFF / direct
+    MSG_META_IS_FLOOD  = (1u << 1),  // packet was flooded (path_len = encoded path length); else 0xFF / direct
     MSG_META_HAS_SCOPE = (1u << 2),  // in_scope holds a valid transport scope (transport_codes[0])
   };
 
@@ -61,7 +61,7 @@ public:
     uint32_t ack_hash;       // expected-ack for outgoing DMs (0 if none / channel / incoming)
     uint8_t  deliv_state;    // see DELIV_* above; defaults to DELIV_NONE
     uint8_t  meta_flags;     // see MSG_META_* (0 = no RX metadata)
-    uint8_t  path_len;       // hop count for flood packets; 0xFF for direct/routed; 0 if unknown
+    uint8_t  path_len;       // encoded for flood packets (hop count = path_len & 63); 0xFF for direct/routed; 0 if unknown
     int8_t   snr_q4;         // SNR × 4 (matches on-wire encoding); 0 if unknown
     int8_t   rssi;           // dBm; 0 if unknown
     // RAM-only (not persisted): route + repeats metadata, valid for the current
