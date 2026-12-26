@@ -90,6 +90,31 @@ async function testTabs() {
   assert(holder.active && !taker.active);
   next();
 
+  // "Use here" in several tabs at the same moment, with and without an active tab: the lowest number wins, once.
+  for (const numbers of [[1, 2], [2, 1], [3, 1, 2], [2, 3, 1]]) {
+    for (const holding of [false, true]) {
+      for (const delay of [0, 20]) {
+        const stopped = [], active = open(0, async () => {
+          await wait(50);
+          stopped.push("active");
+        });
+        if (holding) await active.claim();
+        const takers = numbers.map(number => open(number, () => stopped.push(number)));
+        const results = await Promise.all(takers.map(async (tab, i) => {
+          await wait(i * delay);
+          const mine = await tab.take();
+          if (mine && holding) assert(stopped.includes("active"), "the active tab has stopped first");
+          return mine;
+        }));
+        const what = JSON.stringify({numbers, holding, delay});
+        assert.deepEqual(results, numbers.map(number => number === 1), what);
+        assert.deepEqual(takers.map(tab => tab.active), results, what);
+        assert(!active.active, what);
+        next();
+      }
+    }
+  }
+
   // A frozen tab answers too late. The newer tab stays.
   const frozen = open(1), listener = frozen.channel;
   await frozen.claim();

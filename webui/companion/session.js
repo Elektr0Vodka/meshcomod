@@ -46,7 +46,7 @@ class ActiveTab {
     });
   }
 
-  // Resolves when the other tab has stopped, or does not answer.
+  // Resolves when the other tab has stopped, or does not answer. False if another tab took over meanwhile.
   async take() {
     this.active = true;
     await new Promise(resolve => {
@@ -54,6 +54,7 @@ class ActiveTab {
       setTimeout(resolve, 1500);
       this.post("take");
     });
+    this.free = null;
     return this.active;
   }
 
@@ -66,7 +67,13 @@ class ActiveTab {
     } else if (type === "active") this.decide?.(false);
     else if (type === "free") this.free?.();
     else if (this.decide) this.decide(false);
-    else if (this.active) {
+    // Two tabs take over at the same moment: the lower number wins. Tell the other one, it may have started later.
+    else if (this.free && number > this.number) this.post("take");
+    else if (this.free) {
+      // This tab did not start yet. Only the tab that has the radio says "free".
+      this.active = false;
+      this.free();
+    } else if (this.active) {
       this.active = false;
       await this.leave();
       this.post("free");
