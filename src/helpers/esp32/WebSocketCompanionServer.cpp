@@ -466,7 +466,8 @@ void WebSocketCompanionServer::disconnectClient(int client_index) {
 #ifdef WITH_COMPANION_WEB
 // --- Browsers, and the handshake of every client in web builds ---
 
-#define WS_BROWSER_CLOSE_MS         2000   // how long a close frame may wait for room in the socket
+#define WS_BROWSER_CLOSE_MS         2000   // for sending the close frame and for the answer to it, together
+#define WS_BROWSER_PLACE_WAIT_MS    3000   // how long a new browser waits for one that is leaving
 #define WS_BROWSER_GATE_MS          1000
 #define WS_BROWSER_DIRECT_WRITE_MS   120
 
@@ -507,46 +508,63 @@ void WebSocketCompanionServer::acceptNewClients() {
 }
 
 void WebSocketCompanionServer::tickBrowsers() {
+  // Browsers first: one that leaves makes room for a new one.
+  for (WSBrowserState& b : _browsers) {
+    if (b.in_use) tickBrowser(b);
+  }
   for (WSHandshake& h : _handshakes) {
     if (!h.in_use) continue;
     if (!stillConnected(h.client) || (uint32_t)(millis() - h.accept_ms) > WS_HANDSHAKE_TIMEOUT_MS) closeHandshake(h);
     else readHandshake(h);
   }
-  for (WSBrowserState& b : _browsers) {
-    if (b.in_use) tickBrowser(b);
-  }
 }
 
 void WebSocketCompanionServer::readHandshake(WSHandshake& h) {
   // Stops at the empty line: what follows belongs to the parser of the client.
-  while (h.client.available() && h.len < WS_HANDSHAKE_MAX_LEN - 1) {
+  auto at_end = [&h]() { return h.len >= 4 && memcmp(h.buf + h.len - 4, "\r\n\r\n", 4) == 0; };
+  while (!at_end() && h.len < WS_HANDSHAKE_MAX_LEN - 1 && h.client.available()) {
     h.buf[h.len++] = (char)h.client.read();
-    if (h.len < 4 || memcmp(h.buf + h.len - 4, "\r\n\r\n", 4) != 0) continue;
+  }
+  if (at_end()) {
     WsRequest r;
     wsParseRequest(h.buf, h.len, r);
-    if (r.complete) answerHandshake(h, r);
+    if (r.complete && !answerHandshake(h, r)) return;
     closeHandshake(h);
-    return;
+  } else if (h.len >= WS_HANDSHAKE_MAX_LEN - 1) {
+    closeHandshake(h);
   }
-  if (h.len >= WS_HANDSHAKE_MAX_LEN - 1) closeHandshake(h);
+}
+
+// When a page is reloaded, the close frame of its old connection can still be unread, behind commands that
+// pollRecvFrame() hands out one by one.
+bool WebSocketCompanionServer::placeMayGetFree() {
+  for (WSBrowserState& b : _browsers) {
+    if (b.closing || b.client.available() > 0) return true;
+  }
+  return false;
 }
 
 // Copies the socket to its place if the client is accepted.
-void WebSocketCompanionServer::answerHandshake(WSHandshake& h, const WsRequest& r) {
+bool WebSocketCompanionServer::answerHandshake(WSHandshake& h, const WsRequest& r) {
   WsSlotView places[WS_BROWSER_MAX_CLIENTS];
   for (int i = 0; i < WS_BROWSER_MAX_CLIENTS; i++) places[i] = {_browsers[i].in_use, _browsers[i].accept_ms};
   const int place = wsBrowserSlot(places, WS_BROWSER_MAX_CLIENTS);
+  // Before the gate is asked, because that uses up the ticket.
+  if (place < 0 && r.upgrade && r.offers_browser &&
+      (uint32_t)(millis() - h.accept_ms) < WS_BROWSER_PLACE_WAIT_MS && placeMayGetFree()) {
+    return false;
+  }
   const uint32_t conn = place >= 0 ? nextConnId() : 0;
 
   const WsVerdict verdict =
     wsDecide(r, _require_ticket, true, [&]() { return _gate != nullptr && _gate->admit(r, conn); });
   if (verdict == WsVerdict::InfoPage) {
     sendReply(h, WS_HTTP_INFO_PAGE, sizeof(WS_HTTP_INFO_PAGE) - 1);
-    return;
+    return true;
   }
   if (verdict == WsVerdict::Unauthorized) {
     sendReply(h, WS_UNAUTHORIZED_REPLY, sizeof(WS_UNAUTHORIZED_REPLY) - 1);
-    return;
+    return true;
   }
 
   char b64[32];
@@ -555,7 +573,7 @@ void WebSocketCompanionServer::answerHandshake(WSHandshake& h, const WsRequest& 
   if (verdict == WsVerdict::Legacy) {
     int len = snprintf(reply, sizeof(reply), "%s%s\r\n\r\n", WS_UPGRADE_REPLY, b64);
     if (sendReply(h, reply, len)) startLegacy(h);
-    return;
+    return true;
   }
 
   int len = snprintf(reply, sizeof(reply), "%s%s\r\nSec-WebSocket-Protocol: %s\r\n\r\n", WS_UPGRADE_REPLY, b64,
@@ -570,6 +588,7 @@ void WebSocketCompanionServer::answerHandshake(WSHandshake& h, const WsRequest& 
   } else {
     _gate->closed(conn);
   }
+  return true;
 }
 
 void WebSocketCompanionServer::startLegacy(WSHandshake& h) {
@@ -594,6 +613,7 @@ void WebSocketCompanionServer::startBrowser(WSHandshake& h, int place, uint32_t 
   b.client = h.client;
   b.in_use = true;
   b.closing = false;
+  b.peer_closed = false;
   b.accept_ms = h.accept_ms;
   b.gate_ms = millis();
   b.conn_id = conn;
@@ -622,14 +642,23 @@ void WebSocketCompanionServer::tickBrowser(WSBrowserState& b) {
   if (!flushBrowser(b)) {
     dropBrowser(b);
   } else if (b.closing) {
-    // Unread input would turn the close of the socket into a reset, and the browser could lose the close frame.
-    uint8_t unread[64];
-    for (int left = b.client.available(); left > 0; left -= sizeof(unread)) {
-      if (b.client.read(unread, sizeof(unread)) <= 0) break;
+    // Input that is unread, or comes in after the socket is closed, causes a reset, and the browser could lose the
+    // close frame. So read on until its own close frame. It then waits for the server to close the socket.
+    discardInput(b);
+    if ((b.queue.empty() && b.peer_closed) || (uint32_t)(millis() - b.close_ms) >= WS_BROWSER_CLOSE_MS) {
+      dropBrowser(b);
     }
-    if (b.queue.empty() || (uint32_t)(millis() - b.close_ms) >= WS_BROWSER_CLOSE_MS) dropBrowser(b);
   } else if (b.stall.expired(millis())) {
     dropBrowser(b);
+  }
+}
+
+void WebSocketCompanionServer::discardInput(WSBrowserState& b) {
+  while (!b.peer_closed && b.client.available()) {
+    const int in = b.client.read();
+    if (in < 0) break;
+    // After an error the reader finds no close frame any more. Then the browser closes the socket, or time runs out.
+    if (b.reader.feed((uint8_t)in) == WsEvent::Closed) b.peer_closed = true;
   }
 }
 
@@ -645,6 +674,9 @@ size_t WebSocketCompanionServer::pollBrowser(WSBrowserState& b, uint8_t dest[]) 
         b.queue.pushControl(0xA, b.reader.data(), b.reader.len());
         break;
       case WsEvent::Closed:
+        b.peer_closed = true;
+        closeBrowser(b, b.reader.closeCode(), "");
+        break;
       case WsEvent::Fail:
         closeBrowser(b, b.reader.closeCode(), "");
         break;

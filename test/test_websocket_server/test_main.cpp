@@ -260,6 +260,33 @@ TEST_F(ServerTest, AThirdBrowserIsToldThatThereIsNoPlace) {
   EXPECT_FALSE(a->closed || b->closed);
 }
 
+TEST_F(ServerTest, AReloadGetsThePlaceOfItsOldTab) {
+  for (const string& before : {string(), client(BINARY, "cmd1") + client(BINARY, "cmd2")}) {
+    Socket a = browser(), old_tab = browser();
+    old_tab->in = before + client(CLOSE, closeData(1001));
+    Socket reloaded = dial(BROWSER);
+    for (int i = 0; i < 6; i++) pass();
+    EXPECT_EQ(server(CLOSE, closeData(1001)), old_tab->out);
+    EXPECT_TRUE(old_tab->closed);
+    EXPECT_EQ(UPGRADED_BROWSER, reloaded->out);
+    EXPECT_FALSE(a->closed);
+    ws.stop();
+    ws.begin(8765);
+  }
+}
+
+TEST_F(ServerTest, AReloadDoesNotWaitForeverForAPlace) {
+  Socket a = browser(), b = browser(), c = dial(BROWSER);
+  // One frame is read in each pass, so there is always more to read.
+  for (int i = 0; i < 100 && c->out.empty(); i++) {
+    a->in = client(BINARY, "x") + client(BINARY, "x");
+    g_mock_millis += 100;
+    pass();
+  }
+  EXPECT_EQ(UPGRADED_BROWSER + server(CLOSE, closeData(4001, "busy")), c->out);
+  EXPECT_FALSE(a->closed || b->closed);
+}
+
 // --- frames of a browser ---
 
 TEST_F(ServerTest, ReadsFramesAndAnswersPings) {
@@ -301,6 +328,47 @@ TEST_F(ServerTest, AnswersACloseAndThenClosesTheSocket) {
   pass();
   EXPECT_EQ(server(CLOSE, closeData(1000)), s->out);
   EXPECT_TRUE(s->closed);   // the browser waits for that
+}
+
+TEST_F(ServerTest, KeepsReadingUntilTheBrowserHasSeenTheClose) {
+  for (bool answers : {true, false}) {
+    SCOPED_TRACE(answers);
+    Socket s = browser();
+    gate.ended = gate.bound;
+    g_mock_millis += 1000;
+    pass();
+    EXPECT_EQ(server(CLOSE, closeData(1008, "session ended")), s->out);
+    // Commands that were on their way: unread, they would turn the close of the socket into a reset.
+    for (int i = 0; i < 3; i++) {
+      EXPECT_FALSE(s->closed);
+      s->in = client(BINARY, "late");
+      EXPECT_EQ("", pass());
+      EXPECT_EQ("", s->in);
+      g_mock_millis += 500;
+    }
+    if (answers) s->in = client(BINARY, "late") + client(CLOSE, closeData(1008));
+    else s->gone = true;
+    pass();
+    EXPECT_TRUE(s->closed);
+    EXPECT_EQ("", s->in);
+  }
+}
+
+TEST_F(ServerTest, ClosesAfterTwoSecondsAtMost) {
+  for (size_t room : {0, 5760}) {
+    SCOPED_TRACE(room);
+    Socket s = browser();
+    s->room = room;
+    s->in = client(TEXT, "t");
+    pass();
+    pass();
+    g_mock_millis += 1999;
+    pass();
+    EXPECT_FALSE(s->closed);
+    g_mock_millis++;
+    pass();
+    EXPECT_TRUE(s->closed);
+  }
 }
 
 TEST_F(ServerTest, AsksTheGateOnceASecond) {

@@ -68,7 +68,8 @@ struct WSHandshake {
 struct WSBrowserState {
   mutable WiFiClient client;
   bool in_use = false;
-  bool closing;        // a close frame waits in the queue; for the callers the client is gone
+  bool closing;        // a close frame waits in the queue or was sent; for the callers the client is gone
+  bool peer_closed;    // its close frame was read, so nothing more comes in
   uint32_t accept_ms;
   uint32_t close_ms;   // since when it is closing
   uint32_t gate_ms;    // when the gate was last asked
@@ -145,14 +146,16 @@ private:
   uint32_t nextConnId();
   void tickBrowsers();
   void readHandshake(WSHandshake& h);
-  void answerHandshake(WSHandshake& h, const WsRequest& r);
+  bool answerHandshake(WSHandshake& h, const WsRequest& r);   // false: ask again in the next pass
+  bool placeMayGetFree();
   void startLegacy(WSHandshake& h);
   void startBrowser(WSHandshake& h, int place, uint32_t conn);
   void tickBrowser(WSBrowserState& b);
   size_t pollBrowser(WSBrowserState& b, uint8_t dest[]);
+  void discardInput(WSBrowserState& b);
   size_t writeToBrowser(WSBrowserState& b, const uint8_t src[], size_t len);
   bool flushBrowser(WSBrowserState& b);   // never waits; false if the socket is broken
-  void closeBrowser(WSBrowserState& b, uint16_t code, const char* reason);   // after the close frame is sent
+  void closeBrowser(WSBrowserState& b, uint16_t code, const char* reason);   // starts closing, see tickBrowser()
   void dropBrowser(WSBrowserState& b);    // at once
 #endif
 };

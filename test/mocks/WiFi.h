@@ -66,12 +66,6 @@ public:
     socket().in.erase(0, 1);
     return b;
   }
-  int read(uint8_t* buf, size_t len) {
-    if (available() == 0) return -1;
-    len = socket().in.copy((char*)buf, len);
-    socket().in.erase(0, len);
-    return (int)len;
-  }
   int setSocketOption(int level, int option, const void* value, size_t) {
     socket().options[{level, option}] = *(const int*)value;
     return 0;
