@@ -112,7 +112,7 @@ reads both.
 | `.1.1.0` | INTEGER | Uptime (seconds) |
 | `.1.2.0` | STRING | Firmware version |
 | `.1.3.0` | STRING | Node name |
-| `.1.4.0` | INTEGER | Battery voltage (mV). Read every 30 s. Registered on the first valid reading, so it reads `noSuchObject` on a board that cannot measure it; a later failed read keeps the last value |
+| `.1.4.0` | INTEGER | Battery voltage (mV). Read every 30 s. Present only while there is a reading: `noSuchObject` on a board that cannot measure it, and after 3 failed reads in a row (a removed battery); up to then the last value is kept |
 | `.1.5.0` | INTEGER | MCU die temperature (whole °C), -127 when the board has no sensor. Read every 30 s |
 | `.1.6.0` | INTEGER | Reset reason code for this boot (ESP-IDF `esp_reset_reason_t`: 1 power-on, 3 software, 4 panic, 5/6/7 watchdog, 9 brownout) |
 | `.1.7.0` | STRING | Reset reason as text, for example `Brownout (low voltage)` |
