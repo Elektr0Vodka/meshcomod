@@ -74,6 +74,7 @@ inline bool acceptsGzip(const char* accept) {
 }
 
 // For an If-None-Match header. `tag` with its quotes: also found in a list, and as a weak one (W/"...").
+// `*` is left out: no browser sends it for a page, and the answer is then the whole page.
 inline bool matchesTag(const char* header, const char* tag) { return header && strstr(header, tag); }
 
 // Returns 0, 401, 403 or 421.

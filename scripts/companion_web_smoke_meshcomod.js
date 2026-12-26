@@ -345,6 +345,8 @@ const cases = {
     assert.equal(first.headers["content-encoding"], "gzip");
     assert.equal(first.headers["cache-control"], "no-cache");
     const policy = first.headers["content-security-policy"];
+    // The port of the policy is part of the tag.
+    assert.match(first.headers.etag, new RegExp('^"[0-9a-f]{64}-' + policy.match(/\d+$/)[0] + '"$'));
     const again = await http1("GET", "/", {...gzip, "if-none-match":first.headers.etag});
     assert.equal(again.status, 304);
     assert.equal(again.body.length, 0);

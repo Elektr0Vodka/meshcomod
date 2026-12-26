@@ -98,8 +98,14 @@ def compress(page):
     return zopfli.gzip.compress(page, numiterations=ZOPFLI_ITERATIONS)
 
 
-def etag(gz):
-    return '"' + hashlib.sha256(gz).hexdigest() + '"'
+def page_hash(gz, page):
+    """Of the page and its policy, so that a browser never keeps an old policy with a page that did not change."""
+    return hashlib.sha256(gz + b"\0" + policy(page).encode()).hexdigest()
+
+
+def etag(gz, page, ws_port):
+    """As PAGE_ETAG in CompanionWebServer.cpp."""
+    return f'"{page_hash(gz, page)}-{ws_port}"'
 
 
 def policy(page):
@@ -127,7 +133,7 @@ def header(digest, gz, page, symbol="COMPANION_WEB_UI"):
         "#include <stdint.h>",
         "#include <pgmspace.h>",
         f"const uint32_t {symbol}_GZ_LEN = {len(gz)};",
-        f'const char {symbol}_ETAG[] = "' + etag(gz).replace('"', '\\"') + '";',
+        f'#define {symbol}_HASH "{page_hash(gz, page)}"',
         "// The server adds the host and port of the WebSocket.",
         f'const char {symbol}_POLICY[] = "{policy(page)}";',
         f"const uint8_t {symbol}_GZ[] PROGMEM = {{",

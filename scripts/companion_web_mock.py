@@ -752,6 +752,7 @@ class Mock:
         self.locked = self.failures = 0
         page = shipped_page()
         self.page = None if args.no_ui else compress(page)
+        self.etag = etag(self.page or b"", page, args.ws_port)
         self.policy = policy(page) + "{}:" + str(args.ws_port)
 
     def revoke(self, sid):
@@ -911,7 +912,7 @@ class Mock:
             if not accepts_gzip(headers.get("accept-encoding", "")):
                 return respond(writer, 406, b"This page needs a browser that accepts gzip.\n",
                                **{"Content-Type": "text/plain", "Cache-Control": "no-store"})
-            tag = etag(self.page)
+            tag = self.etag
             same = {"ETag": tag, "Cache-Control": "no-cache",
                     "Content-Security-Policy": self.policy.format(headers["host"].rsplit(":", 1)[0])}
             if tag in headers.get("if-none-match", ""):

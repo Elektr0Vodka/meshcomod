@@ -363,6 +363,11 @@ static void sendJson(AsyncWebServerRequest* request, int status, const String& j
   sendText(request, status, "application/json", json, cookie);
 }
 
+// With the port, because the policy has it too. A 304 may leave the browser with its stored policy.
+#define PAGE_TEXT_(x) #x
+#define PAGE_TEXT(x) PAGE_TEXT_(x)
+static const char PAGE_ETAG[] = "\"" COMPANION_WEB_UI_HASH "-" PAGE_TEXT(WS_PORT) "\"";
+
 // Straight from flash. The library copies it in pieces of at most 2872 bytes, and lwIP keeps at most 5760 bytes that
 // the browser has not confirmed. So a slow download holds about 6 KB, by estimate up to 9 KB with its request.
 static void sendPage(AsyncWebServerRequest* request) {
@@ -370,12 +375,12 @@ static void sendPage(AsyncWebServerRequest* request) {
   if (!CompanionWebRequest::acceptsGzip(request->header("Accept-Encoding").c_str())) {
     return sendText(request, 406, "text/plain", "This page needs a browser that accepts gzip.\n");
   }
-  const bool cached = CompanionWebRequest::matchesTag(request->header("If-None-Match").c_str(), COMPANION_WEB_UI_ETAG);
+  const bool cached = CompanionWebRequest::matchesTag(request->header("If-None-Match").c_str(), PAGE_ETAG);
   auto* response = cached ? request->beginResponse(304)
                           : request->beginResponse(200, "text/html; charset=utf-8", COMPANION_WEB_UI_GZ,
                                                    COMPANION_WEB_UI_GZ_LEN);
   if (!cached) response->addHeader("Content-Encoding", "gzip");
-  response->addHeader("ETag", COMPANION_WEB_UI_ETAG);
+  response->addHeader("ETag", PAGE_ETAG);
   response->addHeader("Cache-Control", "no-cache");
   addSafetyHeaders(response);
   // The Host is our address or our name here, the middleware has checked it.
