@@ -200,7 +200,9 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     if (id === "name") return el.value.trim();
     return el.value === "" ? "" : Number(el.value);
   }
-  const edited = id => chosen(id) !== shown(id);
+  // The name counts without outer spaces, as it is saved.
+  const current = id => id === "name" ? shown(id).trim() : shown(id);
+  const edited = id => chosen(id) !== current(id);
   function fill(id) {
     const el = $(id), value = shown(id);
     if (el.type === "checkbox") el.checked = value;

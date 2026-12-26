@@ -344,6 +344,20 @@ const cases = {
     assert.deepEqual(await page.evaluate(() => window.sent.filter(data => [8, 14].includes(data[0]))), []);
   },
 
+  async "a name with outer spaces is not an edit"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    await ask(phone, [[8, ...text(" Spaced ")]]);
+    await login(page);
+    await page.click("[data-view=device]");
+    await ask(phone, [[8, ...text("Phone name")]]);
+    await page.fill("#lat", "41");
+    await page.click("#identity button.primary");
+    await page.getByText("Public info saved.").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(data => data[0] === 8)), []);
+    assert.equal(await page.inputValue("#name"), "Phone name");
+  },
+
   async "a message that comes again shows once"(page) {
     await freshRadio(page);
     await login(page);
