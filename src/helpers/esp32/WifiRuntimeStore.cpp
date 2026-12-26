@@ -224,28 +224,41 @@ void wifiConfigSetSnmpEnabled(bool enabled) {
 
 #ifdef WITH_COMPANION_WEB
 static const char *WIFI_CONFIG_WS_TICKET_KEY = "ws_ticket";   // WebSocket for browsers with a ticket only (default off)
+static const char *WIFI_CONFIG_WEB_EN_KEY = "web_en";         // web client on port 80 (default on)
 
 bool wifiConfigGetWsTicket() {
   if (!s_begun) wifiConfigBegin();
   return s_prefs.getUChar(WIFI_CONFIG_WS_TICKET_KEY, 0) != 0;
 }
 
-bool wifiConfigSetWsTicket(bool on) {
-  const bool before = wifiConfigGetWsTicket();
+bool wifiConfigGetWebEnabled() {
+  if (!s_begun) wifiConfigBegin();
+  return s_prefs.getUChar(WIFI_CONFIG_WEB_EN_KEY, 1) != 0;
+}
+
+static bool saveWebSetting(const char *key, bool on, bool before) {
   s_prefs.end();
   bool ok = false;
   if (s_prefs.begin(WIFI_CONFIG_NAMESPACE, false)) {
-    s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, on ? 1 : 0);
+    s_prefs.putUChar(key, on ? 1 : 0);
     // Without NVS and without an SD card the value is only kept in RAM, and still counts as written. A new object
     // reads what is really stored.
     SdNvsPrefs stored;
-    ok = stored.begin(WIFI_CONFIG_NAMESPACE, true) && stored.getUChar(WIFI_CONFIG_WS_TICKET_KEY, 2) == (on ? 1 : 0);
+    ok = stored.begin(WIFI_CONFIG_NAMESPACE, true) && stored.getUChar(key, 2) == (on ? 1 : 0);
     stored.end();
-    if (!ok) s_prefs.putUChar(WIFI_CONFIG_WS_TICKET_KEY, before ? 1 : 0);
+    if (!ok) s_prefs.putUChar(key, before ? 1 : 0);
   }
   s_prefs.end();
   s_begun = s_prefs.begin(WIFI_CONFIG_NAMESPACE, true);
   return ok;
+}
+
+bool wifiConfigSetWsTicket(bool on) {
+  return saveWebSetting(WIFI_CONFIG_WS_TICKET_KEY, on, wifiConfigGetWsTicket());
+}
+
+bool wifiConfigSetWebEnabled(bool on) {
+  return saveWebSetting(WIFI_CONFIG_WEB_EN_KEY, on, wifiConfigGetWebEnabled());
 }
 #endif
 

@@ -8,6 +8,8 @@
 #include <string.h>
 
 namespace CompanionWebRequest {
+constexpr char LoginPath[] = "/api/login";
+constexpr char FormType[] = "application/x-www-form-urlencoded";
 constexpr char SessionPath[] = "/api/session";
 constexpr char TicketPath[] = "/api/ws-ticket";
 
@@ -44,6 +46,12 @@ inline bool matches(const char* host, const char* name, unsigned port) {
   char suffix[12];
   snprintf(suffix, sizeof(suffix), ":%u", port);
   return strcmp(host + n, suffix) == 0;
+}
+
+// The only request that may have a body. `multipart`: the library has seen a multipart type, also when another
+// Content-Type header came after it.
+inline bool isLoginForm(bool post, const char* path, const char* type, bool multipart) {
+  return post && !multipart && !strcmp(path, LoginPath) && !strcmp(type, FormType);
 }
 
 // Returns 0, 401, 403 or 421.

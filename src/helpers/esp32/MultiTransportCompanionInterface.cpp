@@ -251,6 +251,10 @@ void MultiTransportCompanionInterface::prepareForHttpOta() {
   }
 #endif
 
+#ifdef WITH_COMPANION_WEB
+  if (_ota_prepare_hook) _ota_prepare_hook();   // after the notice to the browsers
+#endif
+
   snprintf(line, sizeof(line), "OTA: minimal companion after heap=%u max=%u", (unsigned)ESP.getFreeHeap(),
            (unsigned)ESP.getMaxAllocHeap());
   meshcoreRepeaterTcpOtaEmitLine(line);
@@ -293,6 +297,9 @@ void MultiTransportCompanionInterface::restoreAfterHttpOta() {
     _ota_ws_suspended = false;
     meshcoreRepeaterTcpOtaEmitLine("OTA: restored companion WebSocket server");
   }
+#ifdef WITH_COMPANION_WEB
+  if (_ota_restore_hook) _ota_restore_hook();
+#endif
 }
 
 bool MultiTransportCompanionInterface::isConnected() const {

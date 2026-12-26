@@ -19,6 +19,9 @@
 #include <helpers/WifiCredentialText.h>
 #include "CompanionSNMP.h"
 #include "CompanionMqtt.h"
+#ifdef WITH_COMPANION_WEB
+#include "CompanionWebServer.h"
+#endif
 #ifdef ESP32
 #if defined(WIFI_SSID) || defined(MULTI_TRANSPORT_COMPANION)
 #include <WiFi.h>
@@ -233,6 +236,11 @@ static const char* kMeshcomodHelpMsg =
 #ifdef WITH_COMPANION_WEB
   "get ws.auth\n"
   "set ws.auth <open|ticket>\n"
+  "get web.status\n"
+  "set web.enabled <0|1>\n"
+  "get web.password\n"
+  "set web.password <new>\n"
+  "web.password reset\n"
 #endif
   "mac";
 
@@ -453,6 +461,52 @@ void MyMesh::pushMeshcomodReply(const char* text, bool immediate_current) {
   }
 }
 
+#ifdef WITH_COMPANION_WEB
+void MyMesh::pushPrivateReply(const char* text) {
+  PrivateReply& r = _private_reply;
+  r.who = currentClient();
+  r.since_ms = millis();
+  // The same frame as in pushMeshcomodReply().
+  int j = 0;
+  r.frame[j++] = RESP_CODE_CONTACT_MSG_RECV_V3;
+  r.frame[j++] = 0;
+  r.frame[j++] = 0;
+  r.frame[j++] = 0;
+  memcpy(&r.frame[j], MESHCOMOD_PUB_KEY_PREFIX, 6);
+  j += 6;
+  r.frame[j++] = 0xFF;
+  r.frame[j++] = TXT_TYPE_PLAIN;
+  uint32_t ts = getRTCClock()->getCurrentTimeUnique();
+  if (ts <= s_meshcomod_last_reply_ts) ts = s_meshcomod_last_reply_ts + 1;
+  s_meshcomod_last_reply_ts = ts;
+  memcpy(&r.frame[j], &ts, 4);
+  j += 4;
+  const size_t len = strnlen(text, sizeof(r.frame) - j);
+  memcpy(&r.frame[j], text, len);
+  r.len = j + len;
+
+  const uint8_t tickle[1] = { PUSH_CODE_MSG_WAITING };
+  _serial->writeFrame(tickle, sizeof(tickle));
+}
+
+bool MyMesh::sendPrivateReply() {
+  PrivateReply& r = _private_reply;
+  if (r.len == 0) return false;
+  const bool expired = (uint32_t)(millis() - r.since_ms) > 60000 || !isClientConnected(r.who);
+  if (!expired) {
+    if (!sameClient(r.who, currentClient())) return false;
+    char client_id[MAX_CLIENT_ID_LEN + 1];
+    _serial->getCurrentClientId(client_id, sizeof(client_id));
+    uint8_t adapted[MAX_FRAME_SIZE];
+    const size_t len = adaptHistoryFrameForClient(client_id, r.frame, r.len, adapted);
+    if (_serial->writeFrame(adapted, len) != len) return true;   // no room: the client asks again
+  }
+  memset(r.frame, 0, sizeof(r.frame));
+  r.len = 0;
+  return !expired;
+}
+#endif
+
 void MyMesh::runCompanionHttpOta(const char* url) {
 #ifdef ESP32
 #if defined(WIFI_SSID) || defined(MULTI_TRANSPORT_COMPANION)
@@ -583,9 +637,11 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin or
 
 #ifdef WITH_COMPANION_WEB
   {
-    char r[48];
-    if (handleWebCommand(p, origin, r)) {   // before the "get" and "set" below, which take everything
-      pushMeshcomodReply(r);
+    char r[CompanionWebServer::MaxReply];
+    if (handleWebCommand(p, origin, r, sizeof(r))) {   // before the "get" and "set" below, which take everything
+      // The screen is no client. It only ever gets a refusal here.
+      if (isWebPasswordCommand(parseWebCommand(p).cmd) && origin != CliOrigin::Screen) pushPrivateReply(r);
+      else pushMeshcomodReply(r);
       return true;
     }
   }
@@ -815,9 +871,19 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin or
         return true;
       }
 #endif
+#ifdef WITH_COMPANION_WEB
+      // The update page takes port 80 and keeps it until a restart.
+      companion_web.suspend(WebPortHold::UpdatePage);
+#endif
       if (board.startOTAUpdate(_prefs.node_name, reply)) {
+#ifdef WITH_COMPANION_WEB
+        if (strncmp(reply, "ERR:", 4) == 0) companion_web.resume(WebPortHold::UpdatePage);
+#endif
         pushMeshcomodReply(reply);
       } else {
+#ifdef WITH_COMPANION_WEB
+        companion_web.resume(WebPortHold::UpdatePage);
+#endif
         pushMeshcomodReply("ERR: OTA not supported in this build");
       }
       return true;
@@ -2906,6 +2972,11 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (tlen > 0) {
         text[tlen] = 0;
         if (!isMeshcomodDuplicate(msg_timestamp, text)) {
+#ifdef WITH_COMPANION_WEB
+          // No password in the cache. A repeated reset has to be caught, or it makes one more password.
+          const WebCommand web = parseWebCommand(text).cmd;
+          if (web == WebCommand::ResetPassword || !isWebPasswordCommand(web))
+#endif
           rememberMeshcomodCommand(msg_timestamp, text);
           handleMeshcomodCommand(text, tlen, origin);
         }
@@ -3267,6 +3338,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
   } else if (cmd_frame[0] == CMD_SYNC_NEXT_MESSAGE) {
+#ifdef WITH_COMPANION_WEB
+    if (sendPrivateReply()) return;
+#endif
     char client_id[MAX_CLIENT_ID_LEN + 1];
     _serial->getCurrentClientId(client_id, sizeof(client_id));
 #if COMPANION_SYNC_DEBUG
@@ -4066,7 +4140,9 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 
 #ifdef WITH_COMPANION_WEB
-  if (origin && handleWebCommand(command, *origin, reply)) return true;
+  // reply_buf has room for this after the prefix.
+  static_assert(sizeof(reply_buf) >= 3 + CompanionWebServer::MaxReply, "reply_buf is too small");
+  if (origin && handleWebCommand(command, *origin, reply, CompanionWebServer::MaxReply)) return true;
 #else
   (void)origin;
 #endif
@@ -4274,16 +4350,28 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 
 #ifdef WITH_COMPANION_WEB
 // Settings of the web client, for local clients only.
-bool MyMesh::handleWebCommand(const char* command, CliOrigin origin, char* reply) {
+bool MyMesh::handleWebCommand(const char* command, CliOrigin origin, char* reply, size_t size) {
   const char* text;
-  if (!wsAuthCommand(command, origin, wifiConfigGetWsTicket,
-                     [this](bool ticket) {
-                       if (!wifiConfigSetWsTicket(ticket)) return false;
-                       _serial->setRequireTicket(ticket);
-                       return true;
-                     }, text)) return false;
-  strcpy(reply, text);
-  return true;
+  if (wsAuthCommand(command, origin, wifiConfigGetWsTicket,
+                    [this](bool ticket) {
+                      if (!wifiConfigSetWsTicket(ticket)) return false;
+                      _serial->setRequireTicket(ticket);
+                      return true;
+                    }, text)) {
+    StrHelper::strncpy(reply, text, size);
+    return true;
+  }
+  const WebCommandParsed c = parseWebCommand(command);
+  if (c.cmd == WebCommand::None) return false;
+  if (!webCommandAllowed(c.cmd, origin)) {
+    StrHelper::strncpy(reply, "ERR: only over USB or Bluetooth", size);
+    return true;
+  }
+  if (c.cmd == WebCommand::Invalid || c.cmd == WebCommand::InvalidPassword) {
+    StrHelper::strncpy(reply, c.arg, size);
+    return true;
+  }
+  return companion_web.handleCommand(c, reply, size);
 }
 #endif
 
@@ -4522,7 +4610,11 @@ void MyMesh::checkCLIRescueCmd() {
     }
   }
   if (len == sizeof(cli_command)-1) {  // command buffer full
-    if (!line_complete && SerialCliRouting::isWifiValueLine(cli_command)) {
+    bool stores = SerialCliRouting::isWifiValueLine(cli_command);
+#ifdef WITH_COMPANION_WEB
+    stores = stores || mentionsWebPassword(cli_command);
+#endif
+    if (!line_complete && stores) {
       cli_command[0] = 0;   // never store a cut SSID or password
       Serial.println("\n  Error: line too long");
       return;

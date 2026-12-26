@@ -67,6 +67,9 @@ bool wifiConfigSetSnmpCommunity(const char *community);
 /* `ws.auth`: true if the WebSocket only takes browsers with a ticket (default false). */
 bool wifiConfigGetWsTicket();
 bool wifiConfigSetWsTicket(bool on);   // false if it could not be saved
+/* `web.enabled`: the web client on port 80 (default true). */
+bool wifiConfigGetWebEnabled();
+bool wifiConfigSetWebEnabled(bool on);
 #endif
 
 /* MQTT observer builds (_mqtt envs): set after the first boot of such an image, so

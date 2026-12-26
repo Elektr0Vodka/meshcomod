@@ -68,6 +68,11 @@ public:
   /** Null: no browser is let in. */
   void setBrowserGate(WebSocketBrowserGate* gate) { _ws.setBrowserGate(gate); }
   void setRequireTicket(bool on) override { _ws.setRequireTicket(on); }
+  /** `prepare` runs at the end of prepareForHttpOta(), `restore` at the end of restoreAfterHttpOta(). */
+  void setHttpOtaHooks(void (*prepare)(), void (*restore)()) {
+    _ota_prepare_hook = prepare;
+    _ota_restore_hook = restore;
+  }
   bool isBrowserTarget(int target) const override { return Targets::isBrowser(target); }
   bool isBrowserClientId(const char* id) const override { return Targets::isBrowserId(id); }
 #endif
@@ -116,6 +121,10 @@ private:
   bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
   void _trackBleConnection();
   RadioStartPolicy::Reason launchBle(char* name, bool at_boot, bool check_memory);
+#endif
+#ifdef WITH_COMPANION_WEB
+  void (*_ota_prepare_hook)() = nullptr;
+  void (*_ota_restore_hook)() = nullptr;
 #endif
   static const size_t _max_client_id_len = 32;
 

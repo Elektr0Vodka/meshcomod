@@ -4,7 +4,10 @@
 #include <string>
 #include <vector>
 #include "../../examples/companion_radio/CompanionWebAuth.h"
+#include "../../examples/companion_radio/CompanionWebGate.h"
+#include "../../examples/companion_radio/CompanionWebLogin.h"
 #include "../../examples/companion_radio/CompanionWebRequest.h"
+#include "../../examples/companion_radio/CompanionWebRequestLimit.h"
 
 using Auth = CompanionWebAuth;
 using Result = Auth::Result;
@@ -381,6 +384,233 @@ TEST(WebRequest, RejectsDuplicateOrTruncatedHeaders) {
   headers.push_back({"SEC-WEBSOCKET-PROTOCOL", "meshcore-companion-v1"});
   EXPECT_EQ(nullptr, uniqueHeader(headers, "Host"));
   EXPECT_EQ(nullptr, uniqueHeader(headers, "Sec-WebSocket-Protocol"));
+}
+
+// --- The login that the HTTP task, the main loop and the WebSocket gate share ---
+
+struct LoginEnv {
+  uint32_t time = 1000;
+  bool locked = false;
+  void lock() { EXPECT_FALSE(locked); locked = true; }
+  void unlock() { EXPECT_TRUE(locked); locked = false; }
+  uint32_t now() { EXPECT_TRUE(locked) << "read before the lock was taken"; return time; }
+  void ip(char (&buf)[16]) { snprintf(buf, sizeof(buf), "192.0.2.10"); }
+  const char* hostname() { return "radio"; }
+};
+
+struct WebLogin : ::testing::Test {
+  using Reply = CompanionWebLogin<LoginEnv>::Reply;
+  Auth auth{nextWord};
+  LoginEnv env;
+  CompanionWebLogin<LoginEnv> web{auth, env};
+  CompanionWebGate<LoginEnv> gate{auth, env, 8765, 80};
+  Token id, ticket;
+  unsigned retry = 0;
+
+  void SetUp() override { web.setPassword("old password"); }
+  void TearDown() override { EXPECT_FALSE(env.locked); }
+  Reply login(const char* password, Token& token) { return web.login(password, strlen(password), token, retry); }
+  bool admit(const Token& t, uint32_t conn) {
+    WsRequest r;
+    memset(&r, 0, sizeof(r));
+    r.complete = r.valid = r.upgrade = r.offers_browser = r.exact_protocol = true;
+    strcpy(r.host, "radio:8765");
+    strcpy(r.origin, "http://radio");
+    memcpy(r.ticket, t, sizeof(Token));
+    return gate.admit(r, conn);
+  }
+};
+
+TEST_F(WebLogin, ALoginDuringAPasswordChangeLeavesNoSession) {
+  // The new password is being written to flash. The old one still works, until setPassword().
+  ASSERT_EQ(Reply::Ok, login("old password", id));
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  Token open;
+  ASSERT_EQ(Result::Ok, web.session(id, &open));
+  ASSERT_TRUE(admit(open, 1));
+
+  web.setPassword("new password");
+  EXPECT_EQ(Result::Denied, web.session(id));
+  EXPECT_FALSE(admit(ticket, 2));
+  EXPECT_TRUE(gate.revoked(1));
+  EXPECT_FALSE(web.takeLoggedIn());   // or a new generated password would count as seen
+  EXPECT_EQ(Reply::BadPassword, login("old password", id));
+  EXPECT_EQ(Reply::Ok, login("new password", id));
+  EXPECT_TRUE(web.takeLoggedIn());
+  EXPECT_FALSE(web.takeLoggedIn());
+}
+
+TEST_F(WebLogin, AShorterPasswordLeavesNothingOfTheOldOne) {
+  web.setPassword("12345678");
+  EXPECT_EQ(Reply::Ok, login("12345678", id));
+  char now[65];
+  web.getPassword(now);
+  EXPECT_STREQ("12345678", now);
+}
+
+TEST_F(WebLogin, WithoutAPasswordNobodyLogsIn) {
+  web.setPassword("");
+  for (int i = 0; i < 10; i++) EXPECT_EQ(Reply::Unavailable, login("", id));
+  web.setPassword("new password");
+  EXPECT_EQ(Reply::Ok, login("new password", id));   // that was no wrong password, so nothing is locked
+}
+
+TEST_F(WebLogin, OffEndsLiveTicketsSessionsAndConnections) {
+  Token open;
+  ASSERT_EQ(Reply::Ok, login("old password", id));
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  ASSERT_EQ(Result::Ok, web.session(id, &open));
+  ASSERT_TRUE(admit(open, 1));
+  EXPECT_EQ(1, web.browsers());
+
+  web.setEnabled(false);
+  EXPECT_FALSE(web.enabled());
+  EXPECT_FALSE(admit(ticket, 2));
+  EXPECT_TRUE(gate.revoked(1));
+  // A request that came in before the listener closed.
+  EXPECT_EQ(Reply::Unavailable, login("old password", id));
+  EXPECT_EQ(Result::Denied, web.session(id));
+  gate.closed(1);
+  EXPECT_EQ(0, web.browsers());
+
+  web.setEnabled(true);
+  EXPECT_FALSE(admit(ticket, 3));
+  EXPECT_EQ(Reply::Ok, login("old password", id));
+}
+
+TEST_F(WebLogin, ASessionThatExpiredIsNotRefreshedByItsConnection) {
+  ASSERT_EQ(Reply::Ok, login("old password", id));
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  ASSERT_TRUE(admit(ticket, 1));
+  env.time += 86399999;
+  EXPECT_FALSE(gate.revoked(1));       // counts as activity
+  env.time += 86400000;                // the main loop stood still for a day, and HTTP asks first
+  EXPECT_EQ(Result::Denied, web.session(id));
+  Token next;
+  ASSERT_EQ(Reply::Ok, login("old password", next));   // takes the place of the old session
+  EXPECT_TRUE(gate.revoked(1));
+  EXPECT_TRUE(gate.revoked(1));
+  EXPECT_EQ(Result::Ok, web.session(next));
+}
+
+TEST_F(WebLogin, RevokeDoesNotWaitForExpiry) {
+  ASSERT_EQ(Reply::Ok, login("old password", id));
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  ASSERT_TRUE(admit(ticket, 1));
+  web.logout(id);
+  EXPECT_TRUE(gate.revoked(1));
+  env.time += 86400000;
+  EXPECT_TRUE(gate.revoked(1));        // still, however late the main loop asks
+}
+
+// The body parser of the library crashes on some multipart bodies, so it must not see any.
+TEST(CompanionWebRequest, OnlyTheLoginFormMayHaveABody) {
+  using CompanionWebRequest::isLoginForm;
+  const char* const form = "application/x-www-form-urlencoded";
+  EXPECT_TRUE(isLoginForm(true, "/api/login", form, false));
+  EXPECT_FALSE(isLoginForm(false, "/api/login", form, false));   // a GET with a body
+  EXPECT_FALSE(isLoginForm(true, "/api/login", form, true));     // two Content-Type headers, multipart first
+  for (const char* path : {"", "/", "/api/logout", "/api/ws-ticket", "/api/login/", "/api/login/x", "/API/login", "/x"})
+    EXPECT_FALSE(isLoginForm(true, path, form, false)) << path;
+  for (const char* type : {"", "multipart/form-data", "Multipart/form-data", "text/plain", "application/json",
+                           "application/x-www-form-urlencodedx", "application/x-www-form-urlencode"})
+    EXPECT_FALSE(isLoginForm(true, "/api/login", type, false)) << type;
+}
+
+// --- Limits on a request ---
+
+using Limit = CompanionWebRequestLimit;
+
+static std::string requestHead(size_t first_line, int headers, const char* end) {
+  std::string s = std::string(first_line - strlen(end) + 1, 'G') + end;
+  for (int i = 0; i < headers; i++) s += std::string("A: b") + end;
+  return s + end;
+}
+
+// In two pieces, cut at every position.
+static void expectLimit(bool allowed, const std::string& request) {
+  for (size_t cut = 0; cut <= request.size(); cut++) {
+    Limit limit;
+    limit.begin(0);
+    const bool ok = limit.take(request.data(), cut) && limit.take(request.data() + cut, request.size() - cut);
+    ASSERT_EQ(allowed, ok) << "cut at " << cut;
+  }
+}
+
+TEST(CompanionWebRequestLimit, CountsTheFirstLineAndTheHeaders) {
+  for (const char* end : {"\r\n", "\n"}) {
+    expectLimit(true, requestHead(Limit::MaxFirstLine, Limit::MaxHeaders, end));
+    expectLimit(false, requestHead(Limit::MaxFirstLine + 1, 0, end));
+    expectLimit(false, requestHead(20, Limit::MaxHeaders + 1, end));
+  }
+  expectLimit(false, "GET /?" + std::string(200, '&'));   // the line does not have to end
+}
+
+TEST(CompanionWebRequestLimit, CountsByteByByte) {
+  const std::string request = requestHead(20, Limit::MaxHeaders + 1, "\r\n");
+  Limit limit;
+  limit.begin(0);
+  size_t taken = 0;
+  while (taken < request.size() && limit.take(&request[taken], 1)) taken++;
+  EXPECT_EQ(request.size() - strlen("A: b\r\n\r\n"), taken);
+}
+
+TEST(CompanionWebRequestLimit, DoesNotCountTheBody) {
+  std::string body;
+  for (int i = 0; i < 100; i++) body += "a line\n\n";
+  body += std::string(300, 'x');
+  expectLimit(true, requestHead(20, 5, "\r\n") + body);
+  expectLimit(true, "POST / HTTP/1.1\nA: b\n \t\r\n" + body);   // the library trims a line, so this one is empty
+}
+
+TEST(CompanionWebRequestLimit, ALineWithAControlByteIsAHeader) {
+  std::string request = "GET / HTTP/1.1\r\n";
+  for (int i = 0; i <= Limit::MaxHeaders; i++) request += "\x01\r\n";
+  expectLimit(false, request);
+}
+
+// The library throws a second request away, so it costs nothing. The next connection starts at zero.
+TEST(CompanionWebRequestLimit, ASecondRequestOnTheConnectionIsNotCounted) {
+  const std::string request = requestHead(20, 30, "\r\n");
+  expectLimit(true, request + request);
+  Limit limit;
+  limit.begin(0);
+  EXPECT_TRUE(limit.take(request.data(), request.size() - 2));
+  limit.begin(0);
+  EXPECT_TRUE(limit.take(request.data(), request.size()));
+}
+
+TEST(CompanionWebRequestLimit, CountsTheFieldsOfAForm) {
+  const std::string head = requestHead(20, 5, "\r\n");
+  expectLimit(true, head + "a&a&a&a");
+  expectLimit(false, head + "a&a&a&a&a");
+  expectLimit(false, head + "&&&&");
+  expectLimit(false, head + std::string(500, '&'));
+  expectLimit(false, head + std::string(4, '\0'));   // the library takes a zero byte as an &
+  // Only the body counts, and each connection for itself.
+  const std::string other_head = "GET /?a&a&a&a&a HTTP/1.1\r\nA: b&b&b&b&b\r\n\r\n";
+  expectLimit(true, other_head + "a&a&a&a");
+  expectLimit(false, other_head + "a&a&a&a&a");
+  Limit limit;
+  for (int i = 0; i < 3; i++) {
+    limit.begin(0);
+    EXPECT_TRUE(limit.take((head + "a&a&a").data(), head.size() + 5));
+  }
+}
+
+// A browser sends an & in a password as %26.
+TEST(CompanionWebRequestLimit, APasswordMayHoldAnyNumberOfAmpersands) {
+  std::string body = "password=";
+  for (int i = 0; i < 64; i++) body += "%26";
+  expectLimit(true, requestHead(20, 17, "\r\n") + body);
+}
+
+TEST(CompanionWebRequestLimit, IsLateAfterTenSeconds) {
+  Limit limit;
+  limit.begin(0xFFFFF000u);
+  EXPECT_FALSE(limit.late(0xFFFFF000u));
+  EXPECT_FALSE(limit.late(0xFFFFF000u + 10000));
+  EXPECT_TRUE(limit.late(0xFFFFF000u + 10001));
 }
 
 int main(int argc, char** argv) {
