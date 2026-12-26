@@ -3,15 +3,35 @@
 #include <stdint.h>
 #include <helpers/CompanionClientRef.h>
 
+// Write attempts per pass, so that a buffer that is full for a moment does not cost a pass.
+static const int COMPANION_LIST_WRITE_ATTEMPTS = 10;
+// After this many failed passes in a row, go on without what the client does not take. Without a limit, a single
+// transport that cannot see its client leave would hold up the mesh for as long as nobody connects.
+static const uint8_t COMPANION_LIST_MAX_FAILED_PASSES = 3;
+
 // A contact list that is being sent to one client.
 template <class Iter>
 struct CompanionContactList {
   bool active;             // set to false when the list is finished
-  uint8_t failed_passes;   // passes in a row in which the client took no contact
+  uint8_t failed_passes;   // passes in a row in which the client took nothing, stops at the limit
+  bool own_contact_done;   // the Meshcomod contact had its turn, only the end frame is left
   CompanionClientRef who;
   Iter iter;
   uint32_t since;          // only contacts changed after this
   uint32_t most_recent;    // newest change seen so far, for the end frame
+
+  // At the limit only one, until a write succeeds again.
+  int writeAttempts() const {
+    return failed_passes < COMPANION_LIST_MAX_FAILED_PASSES ? COMPANION_LIST_WRITE_ATTEMPTS : 1;
+  }
+
+  void writeSucceeded() { failed_passes = 0; }
+
+  // Call when all attempts of a pass failed. True: send the same frame again in the next pass, false: skip it.
+  bool retryAfterFailure() {
+    if (failed_passes < COMPANION_LIST_MAX_FAILED_PASSES) failed_passes++;
+    return failed_passes < COMPANION_LIST_MAX_FAILED_PASSES;
+  }
 };
 
 // The contact lists in progress, at most one per target.
@@ -40,6 +60,7 @@ public:
 
     place->active = true;
     place->failed_passes = 0;
+    place->own_contact_done = false;
     place->who = who;
     place->iter = iter;
     place->since = since;

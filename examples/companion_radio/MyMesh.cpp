@@ -4738,16 +4738,11 @@ void MyMesh::checkSerialInterface() {
 }
 
 // Retry so transient full buffers (TCP/WebSocket) don't drop CONTACT frames
-static const int CONTACT_WRITE_ATTEMPTS = 10;
-// After this many failed passes in a row, skip contacts the client does not take. Without a limit, a single
-// transport that cannot see its client leave would hold up the mesh for as long as nobody connects.
-static const uint8_t CONTACT_MAX_FAILED_PASSES = 3;
-
-size_t MyMesh::writeContactWithRetry(const CompanionClientRef& who, const ContactInfo& contact) {
+size_t MyMesh::writeContactWithRetry(const CompanionContactList<ContactsIterator>& list, const ContactInfo& contact) {
   size_t sent = 0;
-  for (int r = 0; r < CONTACT_WRITE_ATTEMPTS && sent == 0; r++) {
+  for (int r = 0; r < list.writeAttempts() && sent == 0; r++) {
     if (r > 0) delay(5);
-    if (!isClientConnected(who)) break;
+    if (!isClientConnected(list.who)) break;
     sent = writeContactRespFrame(RESP_CODE_CONTACT, contact);
   }
   return sent;
@@ -4768,10 +4763,9 @@ void MyMesh::sendNextContact(CompanionContactList<ContactsIterator>& list) {
 
   if (found) {
     if (contact.lastmod > list.since) { // apply the 'since' filter
-      if (writeContactWithRetry(list.who, contact) > 0) {
-        list.failed_passes = 0;
-      } else if (list.failed_passes + 1 < CONTACT_MAX_FAILED_PASSES) {
-        list.failed_passes++;
+      if (writeContactWithRetry(list, contact) > 0) {
+        list.writeSucceeded();
+      } else if (list.retryAfterFailure()) {
         list.iter = before;   // same contact again in the next pass
         return;
       }
@@ -4780,19 +4774,23 @@ void MyMesh::sendNextContact(CompanionContactList<ContactsIterator>& list) {
       }
     }
   } else { // EOF
-    ContactInfo meshcomod;
-    getMeshcomodContact(meshcomod);
     // Retry meshcomod CONTACT and END so WiFi/WebSocket get full sequence
-    writeContactWithRetry(list.who, meshcomod);
+    if (!list.own_contact_done) {   // not again when only END is repeated
+      ContactInfo meshcomod;
+      getMeshcomodContact(meshcomod);
+      if (writeContactWithRetry(list, meshcomod) > 0) list.writeSucceeded();
+      list.own_contact_done = true;
+    }
     out_frame[0] = RESP_CODE_END_OF_CONTACTS;
     memcpy(&out_frame[1], &list.most_recent,
            4); // include the most recent lastmod, so app can update their 'since'
     size_t sent = 0;
-    for (int r = 0; r < CONTACT_WRITE_ATTEMPTS && sent != 5; r++) {
+    for (int r = 0; r < list.writeAttempts() && sent != 5; r++) {
       if (r > 0) delay(5);
       if (!isClientConnected(list.who)) break;
       sent = _serial->writeFrame(out_frame, 5);
     }
+    if (sent != 5 && list.retryAfterFailure()) return;   // END again in the next pass
     list.active = false;
   }
 }

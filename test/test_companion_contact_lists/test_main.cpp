@@ -64,5 +64,52 @@ TEST(CompanionContactLists, FullTableRefusesAndFinishedListFreesItsPlace) {
   l.next(yes, yes)->active = false;
   EXPECT_TRUE(l.start(RTFM, 0, 0));
 }
+TEST(CompanionContactLists, ContactIsRetriedForThreePassesAndThenSkipped) {
+  Lists l;
+  l.start(PHONE, 0, 0);
+  auto* a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  EXPECT_TRUE(a->retryAfterFailure());
+  EXPECT_TRUE(a->retryAfterFailure());
+  EXPECT_FALSE(a->retryAfterFailure());
+}
+TEST(CompanionContactLists, FailuresStayAtTheLimitAndThenGetOneAttempt) {
+  Lists l;
+  l.start(PHONE, 0, 0);
+  auto* a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  EXPECT_EQ(COMPANION_LIST_WRITE_ATTEMPTS, a->writeAttempts());
+  a->retryAfterFailure(); a->retryAfterFailure();
+  EXPECT_EQ(COMPANION_LIST_WRITE_ATTEMPTS, a->writeAttempts());
+  for (int i = 0; i < 300; i++) {   // more than fits in the counter
+    EXPECT_FALSE(a->retryAfterFailure());
+    EXPECT_EQ(1, a->writeAttempts());
+  }
+}
+TEST(CompanionContactLists, SuccessResetsTheFailures) {
+  Lists l;
+  l.start(PHONE, 0, 0);
+  auto* a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  for (int i = 0; i < 5; i++) a->retryAfterFailure();
+  a->writeSucceeded();
+  EXPECT_EQ(COMPANION_LIST_WRITE_ATTEMPTS, a->writeAttempts());
+  EXPECT_TRUE(a->retryAfterFailure());
+  EXPECT_TRUE(a->retryAfterFailure());
+  EXPECT_FALSE(a->retryAfterFailure());
+}
+TEST(CompanionContactLists, NewListStartsWithoutFailuresAndOwnContact) {
+  Lists l;
+  l.start({0, 1}, 0, 0);
+  auto* a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  for (int i = 0; i < 5; i++) a->retryAfterFailure();
+  a->own_contact_done = true;
+  ASSERT_TRUE(l.start({0, 2}, 0, 0));
+  a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  EXPECT_FALSE(a->own_contact_done);
+  EXPECT_EQ(COMPANION_LIST_WRITE_ATTEMPTS, a->writeAttempts());
+}
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

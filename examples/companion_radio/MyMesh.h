@@ -804,7 +804,7 @@ private:
   bool printSharedCliReply();
   void checkSerialInterface();
   void sendNextContact(CompanionContactList<ContactsIterator>& list);
-  size_t writeContactWithRetry(const CompanionClientRef& who, const ContactInfo& contact);
+  size_t writeContactWithRetry(const CompanionContactList<ContactsIterator>& list, const ContactInfo& contact);
   bool isValidClientRepeatFreq(uint32_t f) const;
 
   /** The client whose command is being handled. */
