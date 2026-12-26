@@ -16,6 +16,15 @@ Newest first. Each entry names the PR that landed it.
 
 ### Added
 
+- **Login for the web client on port 80 (`heltec_v4_companion_radio_usb_tcp_web`)** (PR pending): the second part of the web page that the radio serves itself. It is only in this env, which is built by the PR check and is not in the releases yet. Port 80 has a login now. The page itself follows in a later PR, and until then `/` shows a short text. **Nothing of this has been tested on hardware:** native tests and builds only.
+  - The first password is random. It is shown on USB serial at each start until the first login.
+  - `get web.password`, `set web.password <new>` (8 to 64 bytes) and `web.password reset` work only over USB or Bluetooth. `set web.enabled <0|1>`, `get web.enabled` and `get web.status` work from every local client. None of these commands exist from the mesh.
+  - After 5 wrong passwords there is a wait that grows to 5 minutes. Anyone on the network can cause it. `web.password reset` over USB or Bluetooth clears it.
+  - HTTP only, so use it on a trusted network only. Apps on the network can read the Bluetooth PIN, so "only over Bluetooth" does not stop someone who is on the network and also near the radio.
+  - `ota start` takes over port 80 until a restart. After a failed online update the login comes back by itself.
+  - At most 3 browser connections to port 80 at once.
+
+  The login server and the password file are ported from the companion web client of [agessaman](https://github.com/agessaman/MeshCore) (branch `observer-firmware-dev`, commit 28a57bb2, MIT).
 - **WebSocket for the coming web client (`heltec_v4_companion_radio_usb_tcp_web`)** (#53): the first part of a web page that the radio serves itself. It cannot be used yet. The page and its login follow in later PRs, and until the login is there every browser is refused with 401. The env is built by the PR check only and is not in the releases yet. **Nothing of this has been tested on hardware.** What this env adds to the `usb_tcp` companion:
   - Port 8765 has two extra places for browsers, next to the two for other WebSocket apps. A browser never pushes another app out. A third browser is told that there is no place.
   - A browser needs a ticket from the login, and the right address in its request. Other WebSocket apps connect without a ticket, as before.
