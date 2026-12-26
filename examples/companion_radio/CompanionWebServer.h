@@ -20,6 +20,7 @@ class AsyncClient;
 class AsyncServer;
 class AsyncWebServer;
 class AsyncWebServerRequest;
+struct tcp_pcb;
 
 // See CompanionWebGate.h. Its lock guards the CompanionWebAuth.
 struct CompanionWebEnv {
@@ -62,6 +63,9 @@ private:
   struct Connection {
     AsyncClient* client = nullptr;   // null: free
     AsyncWebServerRequest* request = nullptr;
+    tcp_pcb* pcb;                    // with the next two only to find it again, see resetLeftover()
+    uint32_t remote_address;
+    uint16_t remote_port;
     size_t received;
     CompanionWebRequestLimit limit;
     bool feeding, gone, refused;
@@ -104,6 +108,9 @@ private:
 
   void accept(AsyncClient* client);
   void release(Connection& c);
+  void resetLeftover(const Connection& c);
+  void acknowledged(Connection& c, size_t len, uint32_t time);
+  void poll(Connection& c);
   void receive(Connection& c, void* data, size_t len);
   void addRoutes();
   void login(AsyncWebServerRequest* request);

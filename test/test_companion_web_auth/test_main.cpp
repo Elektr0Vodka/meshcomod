@@ -638,6 +638,22 @@ TEST(CompanionWebRequestLimit, IsOverAfterAMinute) {
   EXPECT_TRUE(limit.over(0xFFFFF000u + 60001));
 }
 
+// A client that never closes its side must not keep its place.
+TEST(CompanionWebRequestLimit, IsSilentWithoutDataOrConfirmations) {
+  Limit limit;
+  const uint32_t start = 0xFFFFF000u;
+  limit.begin(start);
+  EXPECT_FALSE(limit.silent(start + 3000, false));
+  EXPECT_TRUE(limit.silent(start + 3001, false));
+  limit.heard(start + 3000);
+  EXPECT_FALSE(limit.silent(start + 6000, false));
+  EXPECT_FALSE(limit.silent(start + 8000, true));    // longer once the answer is out
+  EXPECT_TRUE(limit.silent(start + 8001, true));
+  EXPECT_TRUE(limit.over(start + 60001));            // hearing something does not extend that
+  limit.begin(start + 70000);
+  EXPECT_FALSE(limit.silent(start + 70000, false));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

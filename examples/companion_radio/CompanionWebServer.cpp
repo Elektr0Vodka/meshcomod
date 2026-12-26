@@ -12,6 +12,7 @@
 #include <ESPAsyncWebServer.h>
 #include <esp_random.h>
 #include <helpers/esp32/RadioStart.h>
+#include <lwip/priv/tcp_priv.h>
 #include <lwip/priv/tcpip_priv.h>
 #include <lwip/tcp.h>
 #include <new>
@@ -253,7 +254,7 @@ void CompanionWebServer::close() {
   resetConnections(all);
 }
 
-// A browser that takes the page byte by byte would otherwise keep its place, and the memory of its send buffer.
+// For a client that takes the page byte by byte: it confirms something now and then, so nothing else ends it.
 void CompanionWebServer::endSlowAnswers() {
   std::lock_guard<std::mutex> guard(_connections_mutex);
   const uint32_t now = millis();   // with the lock held: an older value would wrap and end a new connection
@@ -315,19 +316,74 @@ void CompanionWebServer::accept(AsyncClient* client) {
     delete client;
     return;
   }
+  place->pcb = client->pcb();
+  place->remote_address = client->getRemoteAddress();
+  place->remote_port = client->getRemotePort();
   place->received = 0;
   place->feeding = place->gone = place->refused = false;
-  client->setRxTimeout(3);
-  // Both in place of the handlers that the request has just installed.
+  // All in place of the handlers that the request has just installed. Those close a connection as soon as the last
+  // piece of the answer is queued, or when the client confirms nothing for 5 seconds. The place is then free, but lwIP
+  // keeps the connection and up to 5760 bytes: for ever, if the client takes nothing and still answers the probes. A
+  // few of those take all TCP connections of the radio. So here the client closes first, as all browsers do after
+  // "Connection: close", and a connection that this side ends is reset, which leaves nothing.
+  client->onAck([](void* c, AsyncClient*, size_t len, uint32_t time) {
+    companion_web.acknowledged(*static_cast<Connection*>(c), len, time);
+  }, place);
+  client->onPoll([](void* c, AsyncClient*) { companion_web.poll(*static_cast<Connection*>(c)); }, place);
+  client->onTimeout([](void*, AsyncClient* client, uint32_t) { client->abort(); }, nullptr);
   client->onData([](void* c, AsyncClient*, void* data, size_t len) {
     companion_web.receive(*static_cast<Connection*>(c), data, len);
   }, place);
   client->onDisconnect([](void* c, AsyncClient*) {
     Connection& connection = *static_cast<Connection*>(c);
     // The parser of the library goes on after an abort(), so the request has to stay until it returns.
+    companion_web.resetLeftover(connection);
     if (connection.feeding) connection.gone = true;
     else companion_web.release(connection);
   }, place);
+}
+
+// The client confirmed `len` bytes. Never closes: see accept().
+void CompanionWebServer::acknowledged(Connection& c, size_t len, uint32_t time) {
+  c.limit.heard(millis());
+  AsyncWebServerResponse* response = c.request->getResponse();
+  if (response != nullptr && !response->_finished()) response->_ack(c.request, len, time);
+}
+
+// About twice a second.
+void CompanionWebServer::poll(Connection& c) {
+  const bool sent = c.request->isSent();
+  AsyncWebServerResponse* response = c.request->getResponse();
+  if (sent && response != nullptr && !response->_finished()) {
+    // A client that confirms nothing meanwhile ends in onTimeout().
+    if (c.client->canSend()) response->_ack(c.request, 0, 0);
+  } else if (c.limit.silent(millis(), sent)) {
+    c.client->abort();   // calls release()
+  }
+}
+
+// When the client closes its side, the library closes ours at once and leaves the unconfirmed rest to lwIP, for up to
+// 2 minutes. The client does not want that rest, so reset the connection. Not if all is confirmed: then only our own
+// goodbye is on its way. After a reset lwIP does not have the connection any more, and this finds nothing.
+void CompanionWebServer::resetLeftover(const Connection& c) {
+  struct Call {
+    tcpip_api_call_data call;   // first
+    const Connection* c;
+  } data;
+  data.c = &c;
+  tcpip_api_call([](tcpip_api_call_data* call) -> err_t {
+    const Connection& c = *reinterpret_cast<Call*>(call)->c;
+    for (tcp_pcb* pcb = tcp_active_pcbs; pcb != nullptr; pcb = pcb->next) {
+      if (pcb != c.pcb) continue;
+      // The same memory can hold a new connection by now. One with a callback_arg belongs to somebody.
+      if (pcb->local_port == Port && pcb->remote_port == c.remote_port && pcb->callback_arg == nullptr &&
+          ip_2_ip4(&pcb->remote_ip)->addr == c.remote_address && pcb->snd_buf < TCP_SND_BUF) {
+        tcp_abort(pcb);
+      }
+      break;
+    }
+    return ERR_OK;
+  }, &data.call);
 }
 
 void CompanionWebServer::release(Connection& c) {
@@ -369,7 +425,8 @@ static void sendJson(AsyncWebServerRequest* request, int status, const String& j
 static const char PAGE_ETAG[] = "\"" COMPANION_WEB_UI_HASH "-" PAGE_TEXT(WS_PORT) "\"";
 
 // Straight from flash. The library copies it in pieces of at most 2872 bytes, and lwIP keeps at most 5760 bytes that
-// the browser has not confirmed. So a slow download holds about 6 KB, by estimate up to 9 KB with its request.
+// the browser has not confirmed. So a download holds about 6 KB, by estimate up to 9 KB with its request. It gives
+// that back when it ends, however it ends, see accept().
 static void sendPage(AsyncWebServerRequest* request) {
   if (request->isSent()) return;   // see sendText()
   if (!CompanionWebRequest::acceptsGzip(request->header("Accept-Encoding").c_str())) {
@@ -428,8 +485,9 @@ public:
 void CompanionWebServer::receive(Connection& c, void* data, size_t len) {
   if (c.refused) return;   // answered, and the connection closes when the browser has the answer
   if (len == 0) return;    // the library would write before the buffer
+  c.limit.heard(millis());
   c.received += len;
-  // setRxTimeout() starts again with every packet, so it does not end a request that comes in byte by byte.
+  // silent() starts again with every packet, so it does not end a request that comes in byte by byte.
   if (c.received > MAX_REQUEST || !c.limit.take(static_cast<const char*>(data), len) ||
       (!c.request->isSent() && c.limit.late(millis()))) {
     c.client->abort();     // calls release()
