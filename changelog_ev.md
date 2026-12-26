@@ -53,7 +53,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
-- **Apps connected at the same time no longer get in each other's way** (PR pending), on all companion builds:
+- **Apps connected at the same time no longer get in each other's way** (#51), on all companion builds:
   - The reply to a login, status, telemetry, path or trace request goes to the app that asked for it. Before, a second request from another app replaced the first, and replies went to whoever sent the last command.
   - Two apps can load contacts at the same time. Before, the second app got an error or stopped the list of the first.
   - Control data, raw data and replies that nobody asked for go to every app.
