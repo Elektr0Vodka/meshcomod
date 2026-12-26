@@ -132,6 +132,11 @@ jobs:
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
 
+      # A build with the web client makes its page, scripts/generate_companion_web.py. No other build needs this.
+      - name: Install zopfli for the web page
+        if: endsWith(matrix.env, '_web')
+        run: pip install zopfli==0.4.3
+
       - name: Build ${{ matrix.env }}
         env:
           FIRMWARE_VERSION: ${{ needs.prepare.outputs.version }}

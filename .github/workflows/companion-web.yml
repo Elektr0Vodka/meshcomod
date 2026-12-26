@@ -30,7 +30,7 @@ on:
 permissions:
   contents: read
 
-# zopfli: as in scripts/generate_companion_web.py and pr-build-check.yml.
+# zopfli: as in scripts/generate_companion_web.py, pr-build-check.yml and build-companion-firmwares.yml.
 env:
   ZOPFLI: zopfli==0.4.3
   CRYPTOGRAPHY: cryptography==51.0.1
