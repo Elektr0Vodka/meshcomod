@@ -1438,6 +1438,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../superpowers/plans/2026-12-26-companion-web-login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Web Login (PR 3 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../superpowers/plans/2026-12-26-companion-web-socket/" class="md-nav__link">
         
   
@@ -1691,7 +1719,8 @@ plus DMC's patched <code>lib/PsychicMqttClient</code>. Left out on purpose: DMC'
 <code>SNMPAgent</code> (the companion has its own), <code>NodeDiagCLI</code>, the web config portal,
 DMC's manifest OTA and the GPS guard.</p>
 <p>The vendored <code>.cpp</code> files are kept out of <code>[arduino_base]</code> and added back only by
-<code>[mqtt_observer]</code>, so no other env compiles them. The DMC native test suites
+<code>[mqtt_observer]</code>, so no other env compiles them (except <code>ESP32TcpBindReuse.cpp</code>,
+which <code>[port80_reuse]</code> adds for the web client). The DMC native test suites
 for this code (<code>test/test_mqtt_*</code>, <code>test/test_observer_*</code>, <code>test/test_network_*</code>,
 <code>test/test_ntp_validation</code>, <code>test/test_wifi_*</code>) are copied unchanged.</p>
 <p>DMC's <code>ConfigSerializer</code> parses more strictly than this fork's and adds
@@ -1724,6 +1753,10 @@ at it.</p>
 <tr>
 <td><code>0004-mqttprefs-include-and-no-alerts.patch</code></td>
 <td><code>MQTTBridge.h</code> includes <code>MQTTPrefsStorage.h</code> itself (DMC gets it through its larger <code>CommonCLI.h</code>). With <code>OBSERVER_NO_FAULT_ALERTS</code> the <code>AlertReporter</code> class compiles out (it needs the repeater's prefs); the banned-channel helpers the observer CLI uses stay.</td>
+</tr>
+<tr>
+<td><code>0005-tcp-bind-reuse-guard.patch</code></td>
+<td>Gives <code>ESP32TcpBindReuse.cpp</code> its guard, in place of the one the script adds to the other files: builds with <code>WITH_COMPANION_WEB</code> use it too, for port 80.</td>
 </tr>
 </tbody>
 </table>
