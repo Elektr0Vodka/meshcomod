@@ -80,7 +80,14 @@ int RAK13800EthernetInterface::read() {
 }
 
 size_t RAK13800EthernetInterface::write(const uint8_t *buf, size_t size) {
+  // The library waits until everything fits, so ask first.
+  if (client.availableForWrite() < (int)size) return 0;
   return client.write(buf, size);
+}
+
+void RAK13800EthernetInterface::dropClient() {
+  client.stop();
+  _isConnected = false;
 }
 
 bool RAK13800EthernetInterface::isConnected() const {

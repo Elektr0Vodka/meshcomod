@@ -10,7 +10,9 @@ class FakeEthernet : public SerialEthernetInterface {
 public:
   size_t room = 1000;
   std::string sent;
-  bool isConnected() const override { return true; }
+  bool connected = true;
+  bool isConnected() const override { return connected; }
+  void dropClient() override { connected = false; }
   int available() override { return 0; }
   int read() override { return -1; }
   size_t write(const uint8_t* buf, size_t size) override {
@@ -73,6 +75,45 @@ TEST(EthernetSendQueue, EnableFinishesAFrameThatIsPartlySent) {
   e.room = 1000;
   e.poll(3);
   EXPECT_EQ(framed("hello"), e.sent);
+}
+TEST(EthernetSendQueue, ClientIsDroppedAfterSecondsWithoutProgress) {
+  FakeEthernet e;
+  g_mock_millis += 60000;   // an idle time before the frame does not count
+  e.send("hello");
+  e.room = 0;
+  g_mock_millis += SerialEthernetInterface::TX_STALL_MS - 1;
+  e.poll(1);
+  EXPECT_TRUE(e.connected);
+  g_mock_millis += 1;
+  e.poll(1);
+  EXPECT_FALSE(e.connected);
+  e.connected = true;       // next client
+  e.onClientConnected();
+  e.room = 1000;
+  e.send("world");
+  e.poll(2);
+  EXPECT_EQ(framed("world"), e.sent);
+}
+TEST(EthernetSendQueue, SlowClientStaysConnected) {
+  FakeEthernet e;
+  e.send("hello");
+  e.room = 1;
+  for (int i = 0; i < 8; i++) {
+    g_mock_millis += SerialEthernetInterface::TX_STALL_MS - 1;
+    e.poll(1);
+  }
+  EXPECT_TRUE(e.connected);
+  EXPECT_EQ(framed("hello"), e.sent);
+}
+TEST(EthernetSendQueue, BusyWhileTheQueueIsFull) {
+  FakeEthernet e;
+  for (int i = 0; i < FRAME_QUEUE_SIZE; i++) {
+    EXPECT_FALSE(e.isWriteBusy());
+    e.send("hello");
+  }
+  EXPECT_TRUE(e.isWriteBusy());
+  e.poll(1);
+  EXPECT_FALSE(e.isWriteBusy());
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

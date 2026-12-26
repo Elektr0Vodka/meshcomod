@@ -159,6 +159,7 @@ struct FakeEthernet : SerialEthernetInterface {
   bool isConnected() const override { return connected; }
   int available() override { return 0; }
   int read() override { return -1; }
+  void dropClient() override { }
   size_t write(const uint8_t* buf, size_t size) override { sent.append((const char*)buf, size); return size; }
 };
 

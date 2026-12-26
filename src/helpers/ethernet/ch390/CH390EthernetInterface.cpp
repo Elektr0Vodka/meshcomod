@@ -1,4 +1,5 @@
 #include "CH390EthernetInterface.h"
+#include "../../esp32/SocketSendNow.h"
 
 void onWiFiEvent(WiFiEvent_t event) {
   switch(event){
@@ -79,7 +80,12 @@ int CH390EthernetInterface::read() {
 }
 
 size_t CH390EthernetInterface::write(const uint8_t *buf, size_t size) {
-  return client.write(buf, size);
+  return socketSendNow(client.fd(), buf, size);
+}
+
+void CH390EthernetInterface::dropClient() {
+  client.stop();
+  _isConnected = false;
 }
 
 bool CH390EthernetInterface::isConnected() const {

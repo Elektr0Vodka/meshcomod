@@ -13,6 +13,7 @@ void SerialEthernetInterface::enable() {
   if (_isEnabled) return;
   _isEnabled = true;
   clearBuffers();
+  _last_progress = millis();
 }
 
 void SerialEthernetInterface::disable() {
@@ -31,6 +32,7 @@ size_t SerialEthernetInterface::writeFrame(const uint8_t src[], size_t len) {
       return 0;
     }
 
+    if (send_queue_len == 0) _last_progress = millis();
     send_queue[send_queue_len].len = len;  // add to send queue
     memcpy(send_queue[send_queue_len].buf, src, len);
     send_queue_len++;
@@ -41,7 +43,7 @@ size_t SerialEthernetInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 bool SerialEthernetInterface::isWriteBusy() const {
-  return false;
+  return send_queue_len >= FRAME_QUEUE_SIZE;
 }
 
 void SerialEthernetInterface::onClientConnected() {
@@ -58,7 +60,6 @@ size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
   if (isConnected()) {
     if (send_queue_len > 0) {   // first, check send queue
 
-      _last_write = millis();
       int len = send_queue[0].len;
 
 #if ETHERNET_RAW_LINE
@@ -79,8 +80,20 @@ size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
       #endif
 #endif
       // The socket can take less than all of it. Keep the rest for the next poll, before anything else.
-      _tx_sent += write(&pkt[_tx_sent], sizeof(pkt) - _tx_sent);
-      if (_tx_sent < sizeof(pkt)) return 0;
+      size_t n = write(&pkt[_tx_sent], sizeof(pkt) - _tx_sent);
+      if (n > 0) {
+        _tx_sent += n;
+        _last_progress = millis();
+      }
+      if (_tx_sent < sizeof(pkt)) {
+        if ((uint32_t)(millis() - _last_progress) >= TX_STALL_MS) {
+          ETHERNET_DEBUG_PRINTLN("Client does not read, dropping it");
+          dropClient();
+          _tx_sent = 0;
+          clearBuffers();
+        }
+        return 0;
+      }
       _tx_sent = 0;
       send_queue_len--;
       for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue

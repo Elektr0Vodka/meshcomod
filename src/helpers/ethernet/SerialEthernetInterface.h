@@ -9,7 +9,7 @@
 
 class SerialEthernetInterface : public BaseSerialInterface {
   bool _isEnabled;
-  unsigned long _last_write;
+  uint32_t _last_progress;   // when the client last took bytes, or the queue started to fill
   uint8_t _state;
   uint16_t _frame_len;
   uint16_t _rx_len;
@@ -36,9 +36,12 @@ class SerialEthernetInterface : public BaseSerialInterface {
   protected:
 
   public:
+    // A client that takes nothing for this long, with frames waiting, is dropped.
+    static const uint32_t TX_STALL_MS = 5000;
+
     SerialEthernetInterface() {
         _isEnabled = false;
-        _last_write = 0;
+        _last_progress = 0;
         send_queue_len = 0;
         _tx_sent = 0;
         _state = 0;
@@ -69,7 +72,10 @@ class SerialEthernetInterface : public BaseSerialInterface {
 
     virtual int available() = 0;
     virtual int read() = 0;
+    // Must not wait. Returns how many bytes the client took, 0 if it has no room.
     virtual size_t write(const uint8_t *buf, size_t size) = 0;
+    // Closes the connection. isConnected() is false after this.
+    virtual void dropClient() = 0;
 };
 
 
