@@ -5,6 +5,7 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/MeshTouchTxTrace.h>
 #include <helpers/ui/AbstractUITask.h>
+#include "PathFrames.h"
 
 /*------------ Frame Protocol --------------*/
 // Keep the fork's companion-protocol lineage (27 — a superset of upstream's 13)
@@ -561,9 +562,7 @@ public:
    *  Returns 0 on failure. */
   uint32_t uiSendTracePing(const uint8_t pub_key[32]) {
     if (!pub_key) return 0;
-    uint8_t hash_sz = (uint8_t)(_prefs.path_hash_mode + 1);
-    if (hash_sz == 0 || hash_sz > 4) hash_sz = 1;
-    uint8_t flags = (uint8_t)(_prefs.path_hash_mode & 0x03);
+    const uint8_t flags = PathFrames::pingTraceFlags(_prefs.path_hash_mode);
     uint32_t tag = 0;
     getRNG()->random((uint8_t*)&tag, sizeof(tag));
     if (tag == 0) tag = 1;
@@ -571,7 +570,7 @@ public:
     _ui_trace_ping_tag = tag;
     mesh::Packet* pkt = createTrace(tag, 0, flags);
     if (!pkt) { _ui_trace_ping_tag = 0; return 0; }
-    sendDirect(pkt, pub_key, hash_sz);
+    sendDirect(pkt, pub_key, PathFrames::traceHashSize(flags));
     return tag;
   }
 
@@ -582,20 +581,18 @@ public:
    *  to a single-hop trace when the path to `c` is unknown (flood-routed
    *  contact — there's no fixed path to walk). Returns the tag, 0 on failure. */
   uint32_t uiSendTraceRoute(const ContactInfo& c) {
-    uint8_t flags = (uint8_t)(_prefs.path_hash_mode & 0x03);
+    uint8_t route[MAX_PATH_SIZE];
+    uint8_t flags = 0;
+    uint8_t route_len = PathFrames::buildTraceRoute(route, c.out_path, c.out_path_len, flags);
+    if (route_len == 0) return uiSendTracePing(c.id.pub_key);  // unknown path or no hops
+
     uint32_t tag = 0;
     getRNG()->random((uint8_t*)&tag, sizeof(tag));
     if (tag == 0) tag = 1;
     _ui_trace_ping_tag = tag;
     mesh::Packet* pkt = createTrace(tag, 0, flags);
     if (!pkt) { _ui_trace_ping_tag = 0; return 0; }
-    if (c.out_path_len != OUT_PATH_UNKNOWN && c.out_path_len > 0) {
-      sendDirect(pkt, c.out_path, c.out_path_len);   // walk the full route
-    } else {
-      uint8_t hash_sz = (uint8_t)(_prefs.path_hash_mode + 1);
-      if (hash_sz == 0 || hash_sz > 4) hash_sz = 1;
-      sendDirect(pkt, c.id.pub_key, hash_sz);         // unknown path → single hop
-    }
+    sendDirect(pkt, route, route_len);   // walk the full route
     return tag;
   }
 

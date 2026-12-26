@@ -4078,7 +4078,7 @@ static void openDiscoveredModalCb(lv_event_t* e) {
     keyhex[8] = '\0';
     char meta_buf[64];
     snprintf(meta_buf, sizeof(meta_buf), "%s · %u hop · %s…",
-             type_label, (unsigned)e_disc.path_len, keyhex);
+             type_label, (unsigned)(e_disc.path_len & 63), keyhex);
     lv_label_set_text(meta, meta_buf);
     lv_obj_set_style_text_color(meta, lv_color_hex(COLOR_SUB), LV_PART_MAIN);
     lv_obj_set_style_text_font(meta, &g_font_12, LV_PART_MAIN);
@@ -15465,7 +15465,7 @@ static void refreshContactsList() {
     Entry& e = s_entries[n_entries++];
     e.mesh_idx   = i;
     e.type       = c.type;
-    e.has_dir    = (c.out_path_len != OUT_PATH_UNKNOWN && c.out_path_len > 0);
+    e.has_dir    = (c.out_path_len != OUT_PATH_UNKNOWN && (c.out_path_len & 63) > 0);
     e.has_gps    = (c.gps_lat != 0 || c.gps_lon != 0);
     e.gps_lat    = c.gps_lat;
     e.gps_lon    = c.gps_lon;
@@ -20123,11 +20123,18 @@ void UITask::onTracePingResult(uint32_t tag, int8_t their_snr, int8_t our_snr,
     s_trace_route_pending = false;
     char body[256];
     int p = 0;
-    p += snprintf(body + p, sizeof(body) - p, "Per-hop RX SNR\n");
-    p += snprintf(body + p, sizeof(body) - p, "Hop 1   %+.1f dB", (double)their_dB);
-    for (int i = 0; i < extra_hops && extra_snrs && p < (int)sizeof(body); ++i) {
+    // snprintf returns the untruncated length, so a long route would push p past body
+    // and wrap the size of the next write. Keep p on the terminator instead, and in
+    // place when snprintf fails (negative).
+    auto advance = [&](int n) {
+      if (n > 0) p += n;
+      if (p > (int)sizeof(body) - 1) p = (int)sizeof(body) - 1;
+    };
+    advance(snprintf(body + p, sizeof(body) - p, "Per-hop RX SNR\n"));
+    advance(snprintf(body + p, sizeof(body) - p, "Hop 1   %+.1f dB", (double)their_dB));
+    for (int i = 0; i < extra_hops && extra_snrs && p < (int)sizeof(body) - 1; ++i) {
       const float dB = ((float)extra_snrs[i]) / 4.0f;
-      p += snprintf(body + p, sizeof(body) - p, "\nHop %d   %+.1f dB", i + 2, (double)dB);
+      advance(snprintf(body + p, sizeof(body) - p, "\nHop %d   %+.1f dB", i + 2, (double)dB));
     }
     snprintf(body + p, sizeof(body) - p, "\nReturn  %+.1f dB  (us)", (double)our_dB);
     openTraceResultPopup("Trace route", body);
