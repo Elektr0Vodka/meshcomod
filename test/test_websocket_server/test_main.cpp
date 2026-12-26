@@ -1,0 +1,355 @@
+// Runs the real WebSocket server of a web build against fake sockets (test/mocks/WiFi.h). They show what the server
+// does, not what lwIP and the network do with it.
+
+#include <gtest/gtest.h>
+#include <Arduino.h>
+#include <set>
+#include <stdio.h>
+#include <string>
+#include <vector>
+
+static struct {
+  void printf(const char*, ...) {}
+} Serial;
+
+#define WITH_COMPANION_WEB 1
+#include "../../src/helpers/esp32/WebSocketCompanionServer.cpp"
+
+using Socket = std::shared_ptr<FakeSocket>;
+using std::string;
+
+static const string KEY = "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+static const string OTHER_CLIENT = "GET / HTTP/1.1\r\nHost: radio:8765\r\n" + KEY + "\r\n";
+static const string BROWSER = "GET /companion?t=0123456789abcdef0123456789abcdef HTTP/1.1\r\nHost: radio:8765\r\n"
+                              "Origin: http://radio\r\n" + KEY + "Sec-WebSocket-Protocol: meshcore-companion-v1\r\n\r\n";
+static const string UPGRADED = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                               "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n";
+static const string UPGRADED_BROWSER = UPGRADED + "Sec-WebSocket-Protocol: meshcore-companion-v1\r\n\r\n";
+
+enum { TEXT = 1, BINARY = 2, CLOSE = 8, PING = 9, PONG = 10 };
+
+// A short frame as a client sends it.
+static string client(int opcode, const string& payload) {
+  const char mask[] = {0x11, 0x22, 0x33, 0x44};
+  string out = {(char)(0x80 | opcode), (char)(0x80 | payload.size())};
+  out.append(mask, 4);
+  for (size_t i = 0; i < payload.size(); i++) out += (char)(payload[i] ^ mask[i & 3]);
+  return out;
+}
+// The same as the server sends it.
+static string server(int opcode, const string& payload) {
+  return string{(char)(0x80 | opcode), (char)payload.size()} + payload;
+}
+static string closeData(int code, const string& reason = "") {
+  return string{(char)(code >> 8), (char)code} + reason;
+}
+// A command of a client that is not a browser.
+static string command(const string& text) {
+  return client(BINARY, string{'<', (char)text.size(), 0} + text);
+}
+
+struct Gate : WebSocketBrowserGate {
+  bool right_ticket = true;
+  std::vector<uint32_t> admitted;    // also 0
+  std::set<uint32_t> bound, ended;
+  int asked = 0;
+  bool admit(const WsRequest&, uint32_t conn) override {
+    admitted.push_back(conn);
+    if (right_ticket && conn) bound.insert(conn);
+    return right_ticket;
+  }
+  bool revoked(uint32_t conn) override {
+    asked++;
+    return ended.count(conn) > 0;
+  }
+  void closed(uint32_t conn) override { EXPECT_EQ(1u, bound.erase(conn)) << "not bound, or closed twice"; }
+};
+
+struct ServerTest : ::testing::Test {
+  static constexpr int WEB0 = WS_COMPANION_MAX_CLIENTS;
+  WebSocketCompanionServer ws;
+  Gate gate;
+  int from = -1;   // who sent the last frame
+
+  void SetUp() override {
+    errno = 0;
+    g_mock_millis = 100000;
+    FakeSocket::listenQueue().clear();
+    ws.setBrowserGate(&gate);
+    ws.begin(8765);
+  }
+  void TearDown() override {
+    ws.stop();
+    EXPECT_TRUE(gate.bound.empty());
+  }
+
+  Socket dial(const string& text) {
+    static int next_fd = 3;
+    Socket s = std::make_shared<FakeSocket>();
+    s->in = text;
+    FakeSocket::byFd()[next_fd] = s;
+    FakeSocket::listenQueue().push_back(next_fd++);
+    return s;
+  }
+  // One pass of the main loop.
+  string pass() {
+    uint8_t buf[MAX_FRAME_SIZE];
+    from = -1;
+    const size_t len = ws.pollRecvFrame(buf, &from);
+    return string((const char*)buf, len);
+  }
+  Socket connect(const string& request, const string& reply) {
+    Socket s = dial(request);
+    pass();
+    EXPECT_EQ(reply, s->out);
+    s->out.clear();
+    return s;
+  }
+  Socket browser() { return connect(BROWSER, UPGRADED_BROWSER); }
+  Socket otherClient() { return connect(OTHER_CLIENT, UPGRADED + "\r\n"); }
+  size_t write(int index, const string& frame) {
+    return ws.writeToClient(index, (const uint8_t*)frame.data(), frame.size());
+  }
+};
+
+// --- other clients ---
+
+TEST_F(ServerTest, ServesOtherClientsAsBefore) {
+  Socket s = connect(OTHER_CLIENT + command("hi"), UPGRADED + "\r\n");
+  s->in = command("one") + command("two");
+  EXPECT_EQ("one", pass());
+  EXPECT_EQ(0, from);
+  EXPECT_EQ("two", pass());
+  EXPECT_EQ(3u, write(0, "abc"));
+  EXPECT_EQ(server(BINARY, "abc"), s->out);
+}
+
+TEST_F(ServerTest, TheOldestOtherClientMakesRoom) {
+  Socket a = otherClient(), b;
+  g_mock_millis += 10;
+  b = otherClient();
+  const uint32_t id = ws.connectionId(0);
+  g_mock_millis += 10;
+  Socket c = otherClient();
+  EXPECT_TRUE(a->closed);
+  EXPECT_FALSE(b->closed);
+  EXPECT_FALSE(c->closed);
+  EXPECT_NE(id, ws.connectionId(0));
+}
+
+TEST_F(ServerTest, ANormalPageRequestGetsTheInfoPage) {
+  Socket s = dial("GET / HTTP/1.1\r\n\r\n");
+  pass();
+  EXPECT_EQ(0u, s->out.find("HTTP/1.1 200 OK\r\n"));
+  EXPECT_TRUE(s->closed);
+}
+
+TEST_F(ServerTest, RequiringATicketClosesTheOtherClients) {
+  Socket other = otherClient(), web = browser();
+  ws.setRequireTicket(true);
+  EXPECT_TRUE(other->closed);
+  EXPECT_FALSE(web->closed);
+  Socket refused = dial(OTHER_CLIENT);
+  pass();
+  EXPECT_EQ(0u, refused->out.find("HTTP/1.1 401 "));
+  EXPECT_TRUE(refused->closed);
+  ws.setRequireTicket(false);
+  otherClient();
+}
+
+// --- handshake ---
+
+TEST_F(ServerTest, WaitsFiveSecondsForTheRequest) {
+  Socket slow = dial(BROWSER.substr(0, 40)), silent = dial("GET /");
+  pass();
+  slow->in = BROWSER.substr(40);
+  g_mock_millis += WS_HANDSHAKE_TIMEOUT_MS;
+  pass();
+  EXPECT_EQ(UPGRADED_BROWSER, slow->out);
+  EXPECT_FALSE(silent->closed);
+  g_mock_millis++;
+  pass();
+  EXPECT_TRUE(silent->closed);
+  EXPECT_EQ("", silent->out);
+}
+
+TEST_F(ServerTest, ClosesATooLongRequest) {
+  Socket s = dial(string(WS_HANDSHAKE_MAX_LEN - 1, 'x'));
+  pass();
+  EXPECT_TRUE(s->closed);
+}
+
+TEST_F(ServerTest, OnlyTwoHandshakesAtATime) {
+  Socket a = dial("GET"), b = dial("GET"), web = dial(BROWSER);
+  pass();
+  EXPECT_EQ("", web->out);
+  a->gone = true;
+  pass();
+  pass();
+  EXPECT_EQ(UPGRADED_BROWSER, web->out);
+  EXPECT_FALSE(b->closed);
+}
+
+TEST_F(ServerTest, ABrowserNeedsTheGate) {
+  Socket a = otherClient(), b = otherClient();
+  gate.right_ticket = false;
+  Socket wrong = dial(BROWSER);
+  pass();
+  ws.setBrowserGate(nullptr);
+  Socket no_gate = dial(BROWSER);
+  pass();
+  for (const Socket& s : {wrong, no_gate}) {
+    EXPECT_EQ(0u, s->out.find("HTTP/1.1 401 "));
+    EXPECT_TRUE(s->closed);
+  }
+  EXPECT_FALSE(a->closed || b->closed);
+}
+
+TEST_F(ServerTest, ABrowserThatIsGoneBeforeTheAnswerIsNotBound) {
+  Socket s = dial(BROWSER);
+  s->room = 10;
+  pass();
+  EXPECT_TRUE(s->closed);
+  EXPECT_TRUE(gate.bound.empty());
+}
+
+// --- browser places ---
+
+TEST_F(ServerTest, ABrowserPushesNobodyOut) {
+  Socket a = otherClient(), b = otherClient(), web = browser();
+  EXPECT_FALSE(a->closed || b->closed || web->closed);
+  EXPECT_EQ(3, ws.connectedCount());
+  EXPECT_FALSE(ws.isBrowser(WEB0 - 1));
+  EXPECT_TRUE(ws.isBrowser(WEB0));
+  EXPECT_EQ(1u, gate.bound.count(ws.connectionId(WEB0)));
+  EXPECT_EQ(1, (web->options[{SOL_SOCKET, SO_KEEPALIVE}]));
+  EXPECT_EQ(10, (web->options[{IPPROTO_TCP, TCP_KEEPIDLE}]));
+  EXPECT_EQ(10, (web->options[{IPPROTO_TCP, TCP_KEEPINTVL}]));
+  EXPECT_EQ(3, (web->options[{IPPROTO_TCP, TCP_KEEPCNT}]));
+  EXPECT_EQ(1, (web->options[{IPPROTO_TCP, TCP_NODELAY}]));
+}
+
+TEST_F(ServerTest, AThirdBrowserIsToldThatThereIsNoPlace) {
+  Socket a = browser(), b = browser();
+  Socket c = dial(BROWSER);
+  pass();
+  EXPECT_EQ(UPGRADED_BROWSER + server(CLOSE, closeData(4001, "busy")), c->out);
+  EXPECT_TRUE(c->closed);
+  EXPECT_EQ(0u, gate.admitted.back());   // checked, not bound
+  EXPECT_FALSE(a->closed || b->closed);
+}
+
+// --- frames of a browser ---
+
+TEST_F(ServerTest, ReadsFramesAndAnswersPings) {
+  Socket s = browser();
+  s->in = client(BINARY, "one") + client(PING, "pp") + client(BINARY, "two");
+  EXPECT_EQ("one", pass());
+  EXPECT_EQ(WEB0, from);
+  EXPECT_EQ("two", pass());
+  pass();
+  EXPECT_EQ(server(PONG, "pp"), s->out);
+}
+
+TEST_F(ServerTest, ClosesABrowserThatBreaksTheRules) {
+  const struct { string in; int code; } cases[] = {
+    {client(TEXT, "t"), 1003}, {client(BINARY, ""), 1003}, {string("\x82\x01", 2), 1002},
+    {string("\x82\xfe\x00\xb1", 4), 1009},
+  };
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.code);
+    Socket s = browser();
+    s->in = c.in;
+    pass();
+    pass();
+    EXPECT_EQ(server(CLOSE, closeData(c.code)), s->out);
+    s->gone = true;
+    pass();
+    EXPECT_TRUE(s->closed);
+  }
+}
+
+// --- closing ---
+
+TEST_F(ServerTest, AnswersACloseAndThenClosesTheSocket) {
+  Socket s = browser();
+  s->in = client(CLOSE, closeData(1000));
+  pass();
+  EXPECT_EQ(0u, ws.connectionId(WEB0));
+  EXPECT_EQ(0u, write(WEB0, "x"));
+  pass();
+  EXPECT_EQ(server(CLOSE, closeData(1000)), s->out);
+  EXPECT_TRUE(s->closed);   // the browser waits for that
+}
+
+TEST_F(ServerTest, AsksTheGateOnceASecond) {
+  Socket s = browser();
+  for (int i = 0; i < 100; i++) {
+    g_mock_millis += 100;
+    pass();
+  }
+  EXPECT_EQ(10, gate.asked);
+  EXPECT_FALSE(s->closed);
+}
+
+// --- the send queue ---
+
+TEST_F(ServerTest, OnlyTheMainLoopWritesToTheSocket) {
+  Socket s = browser();
+  EXPECT_EQ(3u, write(WEB0, "abc"));
+  EXPECT_EQ("", s->out);
+  ws.tickHandshake();
+  EXPECT_EQ(server(BINARY, "abc"), s->out);
+}
+
+TEST_F(ServerTest, AFullQueueClosesTheBrowser) {
+  Socket s = browser();
+  s->room = 0;
+  for (int i = 0; i < 8; i++) {
+    EXPECT_EQ(i <= 4, ws.hasRoom(WEB0)) << i;
+    EXPECT_EQ(1u, write(WEB0, "a"));
+  }
+  EXPECT_EQ(1u, write(WEB0, "\x88"));   // RX log: left out
+  EXPECT_EQ(0u, write(WEB0, "a"));
+  EXPECT_FALSE(ws.isClientConnected(WEB0));
+  s->room = 1000;
+  pass();
+  EXPECT_EQ(server(CLOSE, closeData(1013, "queue full")), s->out);
+}
+
+TEST_F(ServerTest, DropsABrowserWithoutProgress) {
+  Socket s = browser();
+  s->room = 0;
+  write(WEB0, "aaaa");
+  pass();
+  g_mock_millis += StallTimer::LIMIT_MS - 1;
+  s->room = 1;   // starts again
+  pass();
+  pass();
+  g_mock_millis += StallTimer::LIMIT_MS - 1;
+  pass();
+  EXPECT_FALSE(s->closed);
+  g_mock_millis++;
+  pass();
+  EXPECT_TRUE(s->closed);
+}
+
+TEST_F(ServerTest, DirectWritesEmptyTheQueueForAShortTime) {
+  Socket s = browser();
+  ws.setDirectWrites(true);
+  write(WEB0, "abc");
+  EXPECT_EQ(server(BINARY, "abc"), s->out);
+  s->out.clear();
+  s->room = 0;
+  const uint32_t started = g_mock_millis;
+  write(WEB0, "x");
+  EXPECT_EQ(120u, g_mock_millis - started);
+  s->room = 1000;
+  write(WEB0, "y");
+  EXPECT_EQ(server(BINARY, "x") + server(BINARY, "y"), s->out);
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
