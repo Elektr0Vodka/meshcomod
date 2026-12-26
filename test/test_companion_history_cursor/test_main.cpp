@@ -54,9 +54,24 @@ TEST(CompanionHistoryCursor, BroadcastDoesNotSkipABacklog) {
   EXPECT_EQ(17u, c[0].last_delivered_seq);
 }
 TEST(CompanionHistoryCursor, FirstMessageAfterBootCountsAsDelivered) {
-  Cursor c[] = {{"phone", companionHistoryStart(COMPANION_FIRST_HISTORY_SEQ, 0)}};
-  companionHistoryAdvance(c, 1, COMPANION_FIRST_HISTORY_SEQ, everyone);
-  EXPECT_EQ(COMPANION_FIRST_HISTORY_SEQ, c[0].last_delivered_seq);
+  Cursor c[2] = {};
+  int n = 0;
+  companionHistoryCursor(c, n, 2, "phone", COMPANION_FIRST_HISTORY_SEQ, 0, everyone);   // sync with an empty history
+  companionHistoryAdvance(c, n, COMPANION_FIRST_HISTORY_SEQ, everyone);                 // the message comes live
+  int slot = companionHistoryCursor(c, n, 2, "phone", COMPANION_FIRST_HISTORY_SEQ + 1, 1, everyone);
+  EXPECT_EQ(1, n);
+  EXPECT_EQ(COMPANION_FIRST_HISTORY_SEQ, c[slot].last_delivered_seq);
+}
+TEST(CompanionHistoryCursor, NewClientTakesThePlaceOfAnEvictedOne) {
+  Cursor c[4];
+  memcpy(c, CURSORS, sizeof(c));
+  int n = 4;
+  const std::string longer(40, 'x');   // longer than an id can be
+  int slot = companionHistoryCursor(c, n, 4, longer.c_str(), 51, 5, [](const char* id) { return strcmp(id, "old") != 0; });
+  EXPECT_EQ(2, slot);
+  EXPECT_EQ(4, n);
+  EXPECT_EQ(longer.substr(0, 31), c[2].client_id);
+  EXPECT_EQ(45u, c[2].last_delivered_seq);
 }
 TEST(CompanionHistoryCursor, EntryThatWasNotStoredMovesNothing) {
   Cursor c[] = {{"phone", 0}, {"web", 0xFFFFFFFF}};

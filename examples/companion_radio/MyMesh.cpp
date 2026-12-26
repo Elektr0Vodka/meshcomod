@@ -1229,32 +1229,10 @@ static uint32_t getMessageTimestampFromFrame(const uint8_t* buf, int len) {
 
 // Delivers history to client for sync. Includes channel messages (0x08, 0x11); clients without channel support should skip those frame types.
 int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq, bool do_advance) {
-  if (history_count <= 0) return 0;
   const char* cid = (client_id && client_id[0]) ? client_id : "";
-
-  // Find or create client state
-  int slot = -1;
-  for (int i = 0; i < history_num_clients; i++) {
-    if (clientIdEqual(history_clients[i].client_id, cid)) {
-      slot = i;
-      break;
-    }
-  }
-  if (slot < 0) {
-    if (history_num_clients >= MAX_HISTORY_CLIENTS) {
-      // Full (every browser running the web client keeps its own cursor): reuse the
-      // cursor that is furthest behind, the client least recently synced, instead of
-      // never syncing a new one again. That client just starts from the oldest kept message.
-      // Clients that are away go first.
-      slot = companionHistoryEvict(history_clients, history_num_clients,
-                                   [this](const char* id) { return _serial->isClientIdConnected(id); });
-    } else {
-      slot = history_num_clients++;
-    }
-    strncpy(history_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
-    history_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    history_clients[slot].last_delivered_seq = companionHistoryStart(history_next_seq, (uint32_t)history_count);
-  }
+  int slot = companionHistoryCursor(history_clients, history_num_clients, MAX_HISTORY_CLIENTS, cid, history_next_seq,
+                                    (uint32_t)history_count,
+                                    [this](const char* id) { return _serial->isClientIdConnected(id); });
 
   uint32_t last = history_clients[slot].last_delivered_seq;
   int tail = (history_head - history_count + HISTORY_RING_SIZE) % HISTORY_RING_SIZE;
