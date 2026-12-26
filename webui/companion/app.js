@@ -186,10 +186,12 @@
       const response = await fetch("/api/" + endpoint, {
         method:endpoint === "session" ? "GET" : "POST", body, signal:controller.signal, cache:"no-store"
       });
-      const result = await response.json();
+      // Another server, like the update page, answers without JSON.
+      const result = response.ok ? await response.json() : await response.json().catch(() => ({}));
       if (!response.ok || !result.ok) {
         const message = result.retry_s ? "Too many attempts. Try again in " + result.retry_s + " seconds."
-          : apiErrors[result.error] || "Session unavailable. Log in again.";
+          : apiErrors[result.error] || (response.status === 404 ? "The radio shows its update page."
+            : "Session unavailable. Log in again.");
         throw Object.assign(Error(message), {status:response.status});
       }
       return result;
@@ -598,7 +600,8 @@
 
   const waitingText = () => ({restart:"The radio is restarting", update:"Waiting for the radio"})[waiting];
 
-  function retry(code) {
+  // reason: why the radio refused, if it answered.
+  function retry(code, reason = "Disconnected.") {
     if (code === 1008) return signIn("Your session ended. Log in again.");
     if (code === 4001) {
       // The radio can take 40 s to notice that this browser's old connection died.
@@ -609,7 +612,7 @@
     // About a minute without the radio is no longer a restart. An update can take three.
     if (waiting === "restart" ? delay === 60 : Date.now() - waitingSince > 180000) waiting = "";
     offline();
-    $("status").textContent = waitingText() || "Disconnected. Retrying in " + delay + " s…";
+    $("status").textContent = waitingText() || reason + " Retrying in " + delay + " s…";
     reconnect = setTimeout(connect, delay * 1000);
     delay = Math.min(waiting === "update" ? 15 : 60, delay * 2);
   }
@@ -701,7 +704,7 @@
         if (!resume) return location.reload();
         signIn();
       } else if (!worked && (error.status || retried)) showError(error.message);
-      else retry();
+      else retry(0, error.status && error.message);
     }
   }
 
@@ -742,8 +745,11 @@
     try {
       await api("logout");
       location.reload();
-    } catch {
-      $("status").textContent = "Could not end session. Try logging out again.";
+    } catch (error) {
+      // The update page of the radio has the port of the login and stays until a restart.
+      $("status").textContent = error.status === 404
+        ? "Disconnected. The login could not be ended on the radio. It ends when the radio restarts."
+        : "Could not end session. Try logging out again.";
     }
   });
 

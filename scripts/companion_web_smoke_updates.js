@@ -137,7 +137,7 @@ const cases = {
       await radio({update:[], by:"tcp"});
       await updating(page);
       await byAnother(page);
-      // The socket is gone and the radio answers ws_unavailable. The page keeps trying and keeps the notice.
+      // The socket is gone and the HTTP port is closed. The page keeps trying and keeps the notice.
       await until(async () => (await radio()).length === 0, "the socket is dropped");
       await page.waitForTimeout(2200);
       await updating(page);
@@ -157,10 +157,11 @@ const cases = {
     for (const wait of [4000, 8000, 15000, 16000]) await shorten(page, wait, 300);
     for (const failed of [true, false]) {
       await login(page);
-      // Older firmware does not tell why. Its HTTP port is closed the second time.
+      // No notice came through. The first time the HTTP port stays open, and answers ws_unavailable.
       await radio({update:[], by:"tcp", notice:false, http:failed});
-      await status(page, "Disconnected. Retrying in 2 s");
-      await status(page, "Disconnected. Retrying in 4 s");
+      const reason = failed ? "The radio’s WebSocket listener is unavailable." : "Disconnected.";
+      await status(page, reason + " Retrying in 2 s");
+      await status(page, reason + " Retrying in 4 s");
       assert(await page.isHidden("#retry"));
       if (failed) {
         await radio({resume:true});
@@ -170,6 +171,40 @@ const cases = {
         await restarted(page);
       }
     }
+  },
+
+  async "a WebSocket listener that stays off"(page) {
+    for (const wait of [4000, 8000, 16000, 32000]) await shorten(page, wait, 300);
+    await shorten(page, 60000, 3000);
+    await login(page);
+    await radio({ws:false});
+    await status(page, "Disconnected. Retrying in 1 s");
+    for (const seconds of [2, 60]) {
+      await status(page, "The radio’s WebSocket listener is unavailable. Retrying in " + seconds + " s");
+    }
+    assert(await page.isHidden("#update"));
+    await radio({resume:true});
+    await back(page);
+  },
+
+  async "log out while the update page has port 80"(page) {
+    await login(page);
+    await radio({update_page:true});
+    await page.click("#logout");
+    await status(page, "Disconnected. The login could not be ended on the radio. It ends when the radio restarts.");
+    await until(async () => (await radio()).length === 0, "the socket is closed");
+    // The page does not come back by itself.
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await radio(), []);
+    assert.equal(await page.locator("main section:visible").count(), 0);
+  },
+
+  async "a radio that shows its update page"(page) {
+    await login(page);
+    await radio({update_page:true, close:1013});
+    await status(page, "The radio shows its update page. Retrying in 2 s");
+    await radio({update_page:false});
+    await back(page);
   },
 
   async "a WebSocket that is refused after it worked"(page) {
