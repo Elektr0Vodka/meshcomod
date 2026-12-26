@@ -419,7 +419,17 @@ static void openUpdatePage(AsyncWebServer& server, char reply[]) {
 
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   inhibit_sleep = true;   // prevent sleep during OTA
+#ifdef WITH_COMPANION_WEB
+  static AsyncWebServer* kept = nullptr;   // also after an error, for the next try
+  if (!WiFi.softAP("MeshCore-OTA", NULL)) {
+    if (kept != nullptr) kept->end();      // from an earlier `ota start`: the web login gets the port back
+    WiFi.softAPdisconnect(true);
+    strcpy(reply, "ERR: the access point did not start");
+    return true;
+  }
+#else
   WiFi.softAP("MeshCore-OTA", NULL);
+#endif
 
   sprintf(reply, "Started: http://%s/update", WiFi.softAPIP().toString().c_str());
   MESH_DEBUG_PRINTLN("startOTAUpdate: %s", reply);
@@ -430,7 +440,6 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   sprintf(home_buf, "<H2>Hi! I am a MeshCore Repeater. ID: %s</H2>", id);
 
 #ifdef WITH_COMPANION_WEB
-  static AsyncWebServer* kept = nullptr;   // also after an error, for the next try
   if (kept != nullptr) {
     openUpdatePage(*kept, reply);
     return true;
