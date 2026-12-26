@@ -1870,7 +1870,7 @@
     return link;
   }
   const located = () => [...contacts.values(),...discovered.values()].filter(c => !isMeshcomod(c.key));
-  const map = createMap($("mapView"), () => {
+  const map = createMap($("mapView"), $("mapTiles"), () => {
     const points = located().filter(hasPosition).map(c => ({key:c.key, name:contactNameOf(c), type:c.type,
       lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)}));
     if (hasPosition(self)) points.push({key:self.key, name:self.name, lat:self.lat, lon:self.lon, own:true});
@@ -1885,7 +1885,17 @@
         $("map").close();
         viewRecord("contacts",key);
       }),mapAnchor(contact));
-  });
+  }, arrived => $("mapNote").textContent = arrived ? mapPrivacy : "No background. This device needs internet for it.");
+  const mapPrivacy = "The map server sees your internet address, this page’s address and the area you view.";
+  const background = $("mapBackground");
+  background.onchange = () => {
+    $("mapNote").textContent = mapPrivacy;
+    $("mapCredit").hidden = !background.checked;
+    $("mapBox").classList.toggle("backed",background.checked);
+    map.background(background.checked);
+    try { localStorage.setItem("mapBackground",background.checked ? "on" : "off"); } catch {}
+  };
+  try { background.checked = localStorage.getItem("mapBackground") === "on"; } catch {}
   function updateMap() {
     const all = located(), shown = all.filter(hasPosition).length;
     $("mapCount").textContent = countLabel(shown,"contact") + " on the map · " + (all.length - shown) + " without a position" +
@@ -1897,6 +1907,7 @@
     map.fit();
     map.select(key,true);
     updateMap();
+    background.onchange();
     $("mapView").focus();
   }
   types.slice(1).forEach((type,i) => $("mapTypes").append(element("span",type,"role-" + (i + 1))));

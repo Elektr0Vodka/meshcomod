@@ -169,8 +169,9 @@ own login and its own copy of your messages.
 * Contacts: add by public key, find nodes nearby, favorites, permissions, paths,
   remove.
 * Map: your radio and the contacts that share a position, with distance and
-  direction. It has no streets or terrain and needs no internet. The link
-  "OpenStreetMap" opens one position there, and that site then sees it.
+  direction. It needs no internet. "Background from openstreetmap.org" adds
+  streets and terrain, see [Safety](#safety). It is off until you turn it on. The
+  link "OpenStreetMap" opens one position there, and that site then sees it.
 * Channels: join by hashtag or shared key, share a key, remove, restore Public.
 * Repeaters and rooms: log in, status, telemetry, neighbors, ACL, console.
 * Settings: name and position, adverts, radio, tuning, contact settings,
@@ -254,6 +255,11 @@ A factory reset also removes the web password, and the radio makes a new one.
   gets it, and that app may keep it in its messages. The login goes over plain HTTP. The page is on the radio's
   own open access point and on its Wi-Fi address, and it stays open until you
   restart the radio. Restart it when you are done.
+* **The map background comes from the internet.** Your browser gets it, not the
+  radio. The server of OpenStreetMap then sees your internet address, the address
+  of the page, such as `http://meshcomod.local/`, and which area you look at. It does
+  not get names, messages or the positions of your contacts. With the switch off,
+  the page asks that server for nothing.
 * Wrong passwords: after 5, there is a wait that doubles up to 5 minutes. Anyone
   on the network can cause that wait.
 
@@ -354,8 +360,9 @@ If `ota start` answers "ERR: port 80 is busy, try again in a minute", do that.
 * `scripts/generate_companion_web.py` packs the page into one gzipped header at
   build time. The header is not committed. `--check` checks it, `--emit <path>`
   writes the page for a look.
-* The page must stay under 65,536 bytes gzipped (zopfli 0.4.3). It loads nothing
-  from other hosts, and text from the radio is never inserted as HTML.
+* The page must stay under 65,536 bytes gzipped (zopfli 0.4.3). The only
+  thing from another host is the map background, as pictures and only when it is
+  turned on, and text from the radio is never inserted as HTML.
 * `scripts/companion_web_mock.py` is a simulated radio on
   `http://127.0.0.1:8080` (web password `meshcore`, needs the Python package
   `cryptography`).

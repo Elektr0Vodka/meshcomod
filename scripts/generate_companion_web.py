@@ -112,7 +112,8 @@ def etag(gz, page, ws_port):
 def policy(page):
     """The Content-Security-Policy of the page, up to the host of the WebSocket: the server adds <host>:<port>.
 
-    Only the scripts and the style of this very page run. It can reach its own server and that WebSocket, nothing else.
+    Only the scripts and the style of this very page run. It can reach its own server and that WebSocket. The only thing
+    from elsewhere is the background of the map, as pictures, and the page asks for those when the user turned them on.
     """
     def hashes(tag):
         found = re.findall(rf"<{tag}>(.*?)</{tag}>", page.decode("utf8"), re.S)
@@ -122,7 +123,7 @@ def policy(page):
         return " ".join(f"'sha256-{digest}'" for digest in digests)
 
     return ("default-src 'none'; "
-            f"script-src {hashes('script')}; style-src {hashes('style')}; img-src data:; "
+            f"script-src {hashes('script')}; style-src {hashes('style')}; img-src data: https://tile.openstreetmap.org; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'self' ws://")
 
 

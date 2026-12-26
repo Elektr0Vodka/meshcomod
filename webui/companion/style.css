@@ -196,11 +196,17 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 a { color:var(--blue); font-size:.875rem; font-weight:600; display:inline-flex; align-items:center; min-height:44px; padding:0 .5rem }
 #map { width:min(96%,64rem) }
 #mapView {
-  display:block; width:100%; height:min(52dvh,38rem); margin:.75rem 0; background:var(--bg); border:1px solid var(--rule);
-  border-radius:4px; touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; stroke:none;
+  display:block; position:relative; width:100%; height:min(52dvh,38rem);
+  touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; stroke:none;
 }
+#mapBox { position:relative; overflow:hidden; margin:.75rem 0; background:var(--bg); border:1px solid var(--rule); border-radius:4px }
+#mapTiles { position:absolute; inset:0 }
+#mapTiles img { position:absolute }
+:root[data-theme="dark"] #mapTiles { filter:invert(1) hue-rotate(180deg) brightness(.8) contrast(.85) }
+.backed .ring { stroke:var(--muted) !important }
+#mapCredit { position:absolute; right:0; bottom:0; min-height:0; padding:0 .375rem; font-size:.75rem; background:var(--bg) }
 #mapView:focus { outline:none }
-#mapView:focus-visible { outline:2px solid var(--focus); outline-offset:0 }
+#mapView:focus-visible { outline:2px solid var(--focus); outline-offset:-2px }
 #mapView circle { fill:var(--bg); stroke:currentColor; stroke-width:2 }
 #mapView .saved { fill:currentColor }
 #mapView .own { fill:var(--ink); stroke:var(--bg); stroke-width:3 }
@@ -212,7 +218,8 @@ a { color:var(--blue); font-size:.875rem; font-weight:600; display:inline-flex; 
 #mapTypes span:before { content:"\25CF"; margin-right:.35rem }
 #mapTypes .heard:before { content:"\25CB" }
 #mapInfo .grow { flex:1 1 11rem }
-#mapInfo { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; min-height:3.75rem; margin-top:.5rem; padding-top:.5rem; border-top:1px solid var(--rule) }
+#mapInfo { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.5rem; padding-top:.5rem; border-top:1px solid var(--rule) }
+#mapInfo:empty { display:none }
 #pathInfo p, #pathInfo h3 { margin-top:1rem }
 #pathInfo h3 { color:var(--blue) }
 #pathInfo ol, #pathInfo button { margin:.5rem 0 }
@@ -459,7 +466,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #jump { font-size:1rem; padding:.375rem }
   #login, #elsewhere, #nearby, #contactEditor, #channelEditor { padding:1rem }
   #map { padding:.75rem }
-  #mapView { height:44dvh }
+  #mapView { height:38dvh }
   #contactKey { height:5.5rem }
   #contactKey:read-only { height:4rem }
   #discoverTypes button { padding:.375rem }

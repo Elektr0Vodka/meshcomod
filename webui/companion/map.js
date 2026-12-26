@@ -1,4 +1,4 @@
-// Where the contacts are, without a background: nothing on this page comes from a map server.
+// Where the contacts are. The background comes from OpenStreetMap, only after the user turned it on.
 "use strict";
 
 // A position is what a node says about itself, so it can be any number. 0, 0 is "not set".
@@ -29,8 +29,10 @@ const mercatorY = lat => -Math.log(Math.tan(Math.PI / 4 + radians(Math.max(-85, 
 const wrap = degrees => ((degrees + 540) % 360 + 360) % 360 - 180;
 
 // points() gives {key, name, type, lat, lon, own, saved, first}. onselect gets the key of a dot.
-function createMap(svg, points, onselect) {
-  let x = 0, y = 0, scale = 1, selected, frame;
+// ontiles hears whether the last picture of the background arrived.
+function createMap(svg, box, points, onselect, ontiles) {
+  let x = 0, y = 0, scale = 1, selected, frame, backdrop = false, settle;
+  const tiles = new Map();
   const size = () => [svg.clientWidth, svg.clientHeight];
   const place = point => {
     const [width, height] = size();
@@ -42,6 +44,50 @@ function createMap(svg, points, onselect) {
     el.setAttribute("class", style);
     el.textContent = text;
     svg.append(el);
+  }
+
+  function placeTiles() {
+    const [width, height] = size();
+    for (const [name, tile] of tiles) {
+      const [z, i, j] = name.split("/").map(Number), span = 360 / 2 ** z;
+      // Whole pixels, or lines show between the pictures.
+      const left = n => Math.round(width / 2 + (n * span - 180 - x) * scale);
+      const top = n => Math.round(height / 2 + (n * span - 180 - y) * scale);
+      tile.style.left = left(i) + "px";
+      tile.style.top = top(j) + "px";
+      tile.style.width = left(i + 1) - left(i) + "px";
+      tile.style.height = top(j + 1) - top(j) + "px";
+    }
+  }
+  // Only what is in view, and only once the map stands still: the server is run by volunteers.
+  function loadTiles() {
+    const [width, height] = size(), wanted = new Set();
+    if (backdrop && width) {
+      const z = Math.max(0, Math.min(19, Math.round(Math.log2(scale * 360 / 256)))), n = 2 ** z;
+      const index = (middle, offset) => Math.floor((middle + 180 + offset / scale) * n / 360);
+      for (let i = index(x, -width / 2); i <= index(x, width / 2); i++)
+        for (let j = Math.max(0, index(y, -height / 2)); j <= Math.min(n - 1, index(y, height / 2)); j++) wanted.add(z + "/" + i + "/" + j);
+    }
+    for (const [name, tile] of tiles) if (!wanted.has(name)) {
+      tile.remove();
+      tiles.delete(name);
+    }
+    for (const name of wanted) if (!tiles.has(name)) {
+      const tile = document.createElement("img"), [z, i, j] = name.split("/"), n = 2 ** z;
+      tile.alt = "";
+      tile.draggable = false;
+      // The page sends no referrer. This server asks for one: it gets the address of the radio, without a path.
+      tile.referrerPolicy = "origin";
+      tile.onload = () => ontiles(true);
+      tile.onerror = () => {
+        tile.hidden = true;
+        if (tiles.get(name) === tile) ontiles(false);
+      };
+      tile.src = "https://tile.openstreetmap.org/" + z + "/" + (i % n + n) % n + "/" + j + ".png";
+      tiles.set(name, tile);
+      box.append(tile);
+    }
+    placeTiles();
   }
 
   function draw() {
@@ -61,6 +107,9 @@ function createMap(svg, points, onselect) {
       const [cx, cy] = place(own);
       for (let i = 1; i < 5; i++) shape("circle", {cx, cy, r:i * step * perKm}, "ring");
     }
+    placeTiles();
+    clearTimeout(settle);
+    settle = setTimeout(loadTiles, 200);
     const taken = [];
     const rank = point => (point.key === selected) * 4 + !!point.own * 3 + !!point.first * 2 + !!point.saved;
     const sorted = all.sort((a, b) => rank(b) - rank(a)).map(point => [point, ...place(point)])
@@ -175,5 +224,9 @@ function createMap(svg, points, onselect) {
     event.preventDefault();
   };
   new ResizeObserver(redraw).observe(svg);
-  return {fit, zoom, select, redraw};
+  function background(on) {
+    backdrop = on;
+    loadTiles();
+  }
+  return {fit, zoom, select, redraw, background};
 }

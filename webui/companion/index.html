@@ -437,10 +437,16 @@ try {
     <button id="mapAll">Show all</button>
     <button id="closeMap" class="close">Close</button>
   </div>
-  <svg id="mapView" role="img" tabindex="0" aria-label="Positions of your contacts. Arrow keys move, plus and minus zoom."></svg>
+  <div id="mapBox">
+    <div id="mapTiles"></div>
+    <svg id="mapView" role="img" tabindex="0" aria-label="Positions of your contacts. Arrow keys move, plus and minus zoom."></svg>
+    <a id="mapCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+  </div>
   <small id="mapTypes"></small>
   <small id="mapCount" role="status"></small>
   <div id="mapInfo" aria-live="polite"></div>
+  <label class="check"><input id="mapBackground" type="checkbox">Background from openstreetmap.org</label>
+  <small id="mapNote" role="status"></small>
 </dialog>
 <script src="protocol.js"></script>
 <!-- Keep admin and settings together for compression. App starts after all helpers load. -->
