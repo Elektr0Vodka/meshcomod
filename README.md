@@ -23,7 +23,7 @@ This is the **Elektr0Vodka fork** of [ALLFATHER-BV/meshcomod](https://github.com
 | [Runtime CAD toggle](docs/companion_cad_toggle.md) | Turn Channel Activity Detection before TX on or off from the app or the device, no reboot. On by default. | Verified on Heltec V4 and V3 (ui-new). Other UIs build only. |
 | [Receive filter](docs/companion_receive_filter.md) | `filter` CLI that drops junk group text (malformed, too old, relayed by a blocked repeater) and hides channel text by sender or content. Off by default. | Builds, not tested on hardware. |
 | [SNMP agent](docs/companion_snmp.md) | Read-only SNMPv2c on UDP 161, same OID layout as the Dutch-MeshCore observer. Off by default (`set snmp on`). Not in the touch build. | Builds, not tested on hardware. |
-| [Web client](docs/companion_web.md) | The radio serves its own web client on port 80, next to the phone app and other clients. Heltec V4 only, env `heltec_v4_companion_radio_usb_tcp_web`, not in the releases. | Builds, not tested on hardware. |
+| [Web client](docs/companion_web.md) | The radio serves its own web client on port 80, next to the phone app and other clients. Heltec V4 only, env `heltec_v4_companion_radio_usb_tcp_web`. | Builds, not tested on hardware. |
 | [Manifest OTA](docs/companion_manifest_ota.md) | `ota check` and `ota update` against the DutchMeshCore OTA server. Never downgrades, refuses a partition layout change. | Builds, not tested on hardware. |
 | Extra boards | `usb_tcp` builds for V4 R8, V4 R8 TFT, V4 TFT (no touch), Wireless Stick Lite V3 and Wireless Tracker, plus experimental ones for Wireless Tracker V2, Vision Master E213, Xiao S3, RAK3112, T-ETH Elite, T-Beam S3 Supreme, Vision Master E290 and T190, RC32, T-Beam 1W, Meshnology W12, Station G2 and G3, and ThinkNode M9. BLE and USB builds for 17 nRF52840 boards, among them the Wio Tracker L1, T-Echo family, RAK4631, T1000-E, Heltec T114 and ThinkNode M1 / M8. | Builds, not tested on hardware. |
 | CI | One runner per board, cached toolchains, pre-releases for test builds. | In use. |
@@ -59,7 +59,7 @@ Boards marked **experimental** go one step further out: their env is the board's
 
 | Device | MCU | Display | Build env | Fork build |
 |---|---|---|---|---|
-| **Heltec WiFi LoRa 32 V4** | ESP32-S3 | 128×64 OLED | `heltec_v4_companion_radio_usb_tcp`, `heltec_v4_companion_radio_usb_tcp_mqtt` (`_mqtt`: MQTT observer uplink, build only, see docs/companion_mqtt.md) | Hardware tested (v1.17.0.4-DMC-EV) |
+| **Heltec WiFi LoRa 32 V4** | ESP32-S3 | 128×64 OLED | `heltec_v4_companion_radio_usb_tcp`, `heltec_v4_companion_radio_usb_tcp_mqtt`, `heltec_v4_companion_radio_usb_tcp_web` (`_mqtt`: MQTT observer uplink, build only, see docs/companion_mqtt.md; `_web`: web client on port 80, build only, see docs/companion_web.md) | Hardware tested (v1.17.0.4-DMC-EV) |
 | **Heltec WiFi LoRa 32 V3** | ESP32-S3 | 128×64 OLED | `Heltec_v3_companion_radio_usb_tcp`, `Heltec_v3_companion_radio_usb_tcp_mqtt` (`_mqtt`: MQTT observer uplink, build only, see docs/companion_mqtt.md) | Hardware tested (v1.17.0.4-DMC-EV) |
 | **Heltec Wireless Paper** | ESP32-S3 | 213×104 e-ink | `Heltec_Wireless_Paper_companion_radio_usb_tcp` | Build only |
 | **Seeed Xiao S3 WIO** | ESP32-S3 | optional 128×64 OLED | `Xiao_S3_WIO_companion_radio_usb_tcp`, `Xiao_S3_WIO_companion_radio_usb_tcp_mqtt` (`_mqtt`: MQTT observer uplink, build only, see docs/companion_mqtt.md) | Build only |
@@ -251,7 +251,7 @@ export FIRMWARE_VERSION=v1.19.0.1
 sh build.sh build-firmware Heltec_v3_companion_radio_usb_tcp
 ```
 
-Other targets use the same flow with their env name from the [Supported devices](#supported-devices) table. Build all shipped companions at once with `sh build.sh build-meshcomod-companion-firmwares`.
+Other targets use the same flow with their env name from the [Supported devices](#supported-devices) table. Build all shipped companions at once with `sh build.sh build-meshcomod-companion-firmwares` (the `_web` env needs `zopfli==0.4.3`, see [Web client](docs/companion_web.md)).
 
 **Outputs** (ESP32 targets): app-only `out/<env>-<version>-<sha>.bin` and **merged** `out/<env>-<version>-<sha>-merged.bin` (flash from `0x0`). The merged image is also at `.pio/build/<env>/firmware-merged.bin`. The `*_companion_radio_usb_tcp` targets also get `out/<env>.partsig` (partition layout, used by `ota update`) and have the OTA manifest base baked in (`OTA_MANIFEST_BASE_URL` overrides it). nRF52 targets produce `out/<env>-<version>-<sha>.uf2` and a DFU `.zip` instead.
 
