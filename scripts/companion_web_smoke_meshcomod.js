@@ -155,7 +155,8 @@ const cases = {
     await run(page, "filter");
     await page.locator("#localTranscript").getByText(/Filter off: Hidden/).waitFor();
     await run(page, "set web.enabled 0");
-    await page.locator("#question").filter({hasText:"set web.enabled 0"}).waitFor();
+    await page.locator("#question").getByText("Turn off the web page? This page stops working. " +
+      "Turn it on again from another app, or over USB or Bluetooth.", {exact:true}).waitFor();
     await page.keyboard.press("Escape");
     await run(page, "wifi.apply");
     await page.locator("#question").filter({hasText:"wifi.apply"}).waitFor();
@@ -212,13 +213,24 @@ const cases = {
     }, value);
     assert.equal(await valid("299.999"), false);
     assert.equal(await valid("300"), true);
+    // Refused at once, from the quick action and typed, with or without a reply tag.
+    const refused = async count => {
+      await page.locator("#localTranscript .error").filter({hasText:"Check frequency"}).nth(count - 1).waitFor();
+      assert.equal(await page.locator("dialog[open]").count(), 0);
+    };
     await page.selectOption("#localQuick", {label:"Change radio"});
     await page.fill("#localCommand", "169.5,62.5,8,5");
     await page.click("#localCliRun");
-    await page.locator("#question").filter({hasText:"set radio 169.5"}).waitFor();
-    await page.click("#approve");
-    await page.locator("#localTranscript .error").filter({hasText:"Check frequency"}).waitFor();
-    assert(!(await localLines(page)).some(line => line.startsWith("set radio")));
+    await refused(1);
+    await page.selectOption("#localQuick", "0");
+    await run(page, "set radio 169.5,62.5,8,5");
+    await refused(2);
+    await run(page, "xx|set radio 299.999,62.5,8,5");
+    await refused(3);
+    assert(!(await localLines(page)).some(line => line.includes("set radio")));
+    await run(page, "set radio 300,62.5,8,5");
+    await page.locator("#question").filter({hasText:"set radio 300"}).waitFor();
+    await page.keyboard.press("Escape");
   },
 
   async "Meshcomod is a chat only"(page) {

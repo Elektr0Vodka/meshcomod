@@ -459,14 +459,20 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
   ];
   const cli = setupConsole({
     form:$("localConsoleForm"), prefix:"local", limit:175, element, confirmAction, actions, active:isCurrent,
-    minFreq:300,
     isPrivate:line => /set pin /i.test(line),
     question(line,secret) {
       const {command,disconnect} = localCommand(line);
+      // The CLI accepts 150 MHz and up, but this radio starts at 300.
+      if (command.startsWith("set radio ") && !(parseFloat(command.slice(10)) >= 300)) {
+        throw Error("Check frequency, bandwidth, SF and coding rate.");
+      }
+      if (command === "set web.enabled 0") {
+        return "Turn off the web page? This page stops working. Turn it on again from another app, or over USB or Bluetooth.";
+      }
       if (disconnect === "poweroff") return "Power off this radio and disconnect all sessions?";
       if (disconnect === "reboot") return "Reboot this radio and disconnect all sessions?";
       if (secret) return command.startsWith("get ") ? "Show the private reply on this screen?" : "Send this private command to your radio?";
-      if (/^(set (radio |wifi\.|web\.enabled 0)|wifi\.(apply|clear)|filter reset$)/.test(command)) {
+      if (/^(set (radio |wifi\.)|wifi\.(apply|clear)|filter reset$)/.test(command)) {
         return "Run “" + command + "” on this radio?";
       }
     },
