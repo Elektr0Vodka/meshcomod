@@ -1,4 +1,6 @@
 #include "MyMesh.h"
+#include <helpers/CompanionBattery.h>
+#include <helpers/CompanionTelemetry.h>
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -12,6 +14,8 @@
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/RepeaterTcpOtaEmit.h>
 #include "WiFiConfig.h"
+#include <helpers/SerialCliRouting.h>
+#include <helpers/WifiCredentialText.h>
 #include "CompanionSNMP.h"
 #include "CompanionMqtt.h"
 #ifdef ESP32
@@ -262,37 +266,8 @@ enum MeshcomodPendingAction {
 };
 static MeshcomodPendingAction s_meshcomod_pending_action = MESHCOMOD_PENDING_NONE;
 static uint32_t s_meshcomod_pending_until_ms = 0;
+static uint32_t s_cli_byte_ms = 0;   // last byte taken into cli_command
 
-
-static char* trimWsInPlace(char* s) {
-  if (!s) return s;
-  while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
-  int n = (int)strlen(s);
-  while (n > 0) {
-    char c = s[n - 1];
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-      s[n - 1] = '\0';
-      n--;
-    } else {
-      break;
-    }
-  }
-  return s;
-}
-
-static char* unquoteInPlace(char* s) {
-  s = trimWsInPlace(s);
-  if (!s) return s;
-  int n = (int)strlen(s);
-  if (n >= 2) {
-    char q = s[0];
-    if ((q == '"' || q == '\'') && s[n - 1] == q) {
-      s[n - 1] = '\0';
-      s++;
-    }
-  }
-  return s;
-}
 
 static bool isMeshcomodDuplicate(uint32_t msg_ts, const char* text) {
   if (!text || !*text) return false;
@@ -882,7 +857,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     if (strncasecmp(p, "ssid", 4) == 0 && (p[4] == '\0' || p[4] == ' ' || p[4] == '\t')) {
       p += 4;
       while (*p == ' ' || *p == '\t') p++;
-      char* ssid = unquoteInPlace((char*)p);
+      char* ssid = WifiCredentialText::unquoteInPlace((char*)p);
       if (wifiConfigSetSsid(ssid)) {
         char ok[168];
         snprintf(ok, sizeof(ok),
@@ -897,7 +872,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     if (strncasecmp(p, "pwd", 3) == 0 && (p[3] == '\0' || p[3] == ' ' || p[3] == '\t')) {
       p += 3;
       while (*p == ' ' || *p == '\t') p++;
-      char* pwd = unquoteInPlace((char*)p);
+      char* pwd = WifiCredentialText::unquoteInPlace((char*)p);
       if (wifiConfigSetPwd(pwd)) {
         pushMeshcomodReply("OK\npwd set\nnext: wifi apply");
       } else {
@@ -1005,7 +980,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     wifiConfigGetSsid(ssid, sizeof(ssid));
     bool has_runtime = wifiConfigHasRuntime();
     int re = wifiConfigGetRadioEnabled() ? 1 : 0;
-    char reply[112];
+    char reply[160];
     if (!has_runtime || ssid[0] == '\0') {
       snprintf(reply, sizeof(reply), "radio_enabled=%d ssid=(none) runtime=0", re);
     } else {
@@ -1017,6 +992,11 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
       } else {
         snprintf(reply, sizeof(reply), "radio_enabled=%d ssid=%s connected=0", re, ssid);
       }
+    }
+    char why[48];   // last on the line: tools read the fields before it
+    if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
+      size_t used = strlen(reply);
+      snprintf(reply + used, sizeof(reply) - used, " reason=%s", why);
     }
     pushMeshcomodReply(reply);
     return true;
@@ -2124,6 +2104,12 @@ void MyMesh::onChannelDataRecv(const mesh::GroupChannel &channel, mesh::Packet *
   }
 }
 
+static McuTemperatureCache mcu_temperature;   // stays empty when COMPANION_CHIP_TEMP is 0
+
+static void addChipTemperature(CayenneLPP& lpp, int max_size) {
+  companion_telemetry::addMcuTemperature(lpp, TELEM_CHANNEL_SELF, mcu_temperature.get(), max_size);
+}
+
 uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_timestamp, const uint8_t *data,
                                  uint8_t len, uint8_t *reply) {
   if (data[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
@@ -2153,9 +2139,11 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
 
     if (permissions & TELEM_PERM_BASE) { // only respond if base permission bit is set
       telemetry.reset();
-      telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+      companion_battery::addVoltage(telemetry, TELEM_CHANNEL_SELF, board);
       // query other sensors -- target specific
       sensors.querySensors(permissions, telemetry);
+      // base permission, as upstream; after the sensors so a temperature of theirs wins
+      addChipTemperature(telemetry, companion_telemetry::maxRemoteData(_req_flood_path_bytes));
 
       memcpy(reply, &sender_timestamp,
              4); // reflect sender_timestamp back in response packet (kind of like a 'tag')
@@ -3589,9 +3577,10 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
   } else if (cmd_frame[0] == CMD_SEND_TELEMETRY_REQ && len == 4) {  // 'self' telemetry request
     telemetry.reset();
-    telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+    companion_battery::addVoltage(telemetry, TELEM_CHANNEL_SELF, board);
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);
+    addChipTemperature(telemetry, MAX_FRAME_SIZE - 8);   // 8 byte frame header
 
     int i = 0;
     out_frame[i++] = PUSH_CODE_TELEMETRY_RESPONSE;
@@ -4384,12 +4373,31 @@ void MyMesh::checkCLIRescueCmd() {
     len = 0;
   }
   while (Serial.available() && len < sizeof(cli_command)-1) {
-    if (Serial.peek() == '<') {
+    // The rescue CLI has no frame reader behind it, so a pause means nothing there.
+    const uint32_t idle_ms = _cli_rescue ? 0 : millis() - s_cli_byte_ms;
+    const auto kind = SerialCliRouting::classify(len > 0 ? cli_command : "", Serial.peek(), idle_ms);
+    if (kind == SerialCliRouting::Byte::FrameStart) {
       cli_command[0] = 0;
       return;
     }
     char c = Serial.read();
-    if (c == '\r' || c == '\n') {
+    s_cli_byte_ms = millis();
+    if (kind == SerialCliRouting::Byte::Reject) {
+      cli_command[0] = 0;
+      Serial.println("\n  Error: control character, line dropped");
+      return;
+    }
+    if (kind == SerialCliRouting::Byte::EndOfLine) {
+      if (len > 0 && SerialCliRouting::mayBeFrameHeader(cli_command)) {
+        const uint32_t start = millis();
+        while (!Serial.available() && millis() - start < 10) delay(1);
+        if (SerialCliRouting::isFrameHeader(cli_command, Serial.peek())) {
+          // That frame is lost (its first bytes are already read): the app retries.
+          cli_command[0] = 0;
+          Serial.println("\n  Error: app frame in a Wi-Fi value, line dropped");
+          return;
+        }
+      }
       line_complete = true;
       Serial.print(c);  // echo
       break;
@@ -4400,6 +4408,11 @@ void MyMesh::checkCLIRescueCmd() {
     }
   }
   if (len == sizeof(cli_command)-1) {  // command buffer full
+    if (!line_complete && SerialCliRouting::isWifiValueLine(cli_command)) {
+      cli_command[0] = 0;   // never store a cut SSID or password
+      Serial.println("\n  Error: line too long");
+      return;
+    }
     line_complete = true;
   }
 
@@ -4511,6 +4524,10 @@ void MyMesh::checkCLIRescueCmd() {
       } else {
         Serial.println("  > connected=0");
       }
+      char why[48];
+      if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
+        Serial.printf("  > reason=%s\n", why);
+      }
 #else
         Serial.println("  Error: WiFi config not enabled in this build");
 #endif
@@ -4531,6 +4548,10 @@ void MyMesh::checkCLIRescueCmd() {
         Serial.printf("  > connected=1 ip=%d.%d.%d.%d\n", ip[0], ip[1], ip[2], ip[3]);
       } else {
         Serial.println("  > connected=0");
+      }
+      char why[48];
+      if (re && wifiConfigGetStatusReason(why, sizeof(why))) {
+        Serial.printf("  > reason=%s\n", why);
       }
 #else
         Serial.println("  Error: WiFi config not enabled in this build");
@@ -4798,6 +4819,9 @@ void MyMesh::sendNextContact(CompanionContactList<ContactsIterator>& list) {
 void MyMesh::loop() {
   BaseChatMesh::loop();
   fcLoop();
+#if COMPANION_CHIP_TEMP
+  if (mcu_temperature.due(millis())) mcu_temperature.store(board.getMCUTemperature(), millis());
+#endif
 #ifdef WITH_MQTT_BRIDGE
   companionMqttLoop();
 #endif
@@ -4812,16 +4836,24 @@ void MyMesh::loop() {
 #if defined(ESP32)
     if (Serial.available() > 0) {
       int first = Serial.peek();
+      // A command can arrive in pieces, and its next byte may be a space, digit
+      // or line ending.
+      const uint32_t idle_ms = millis() - s_cli_byte_ms;
+      if (cli_command[0] && SerialCliRouting::lineIsStale(idle_ms)) cli_command[0] = 0;
+      const bool pending = SerialCliRouting::continuesLine(cli_command, first, idle_ms);
       // Web consoles often send CRLF. Drop a leading line-ending byte so a
       // stale '\r'/'\n' cannot block the next plain-text command.
-      if (first == '\r' || first == '\n') {
+      if (!pending && (first == '\r' || first == '\n')) {
         Serial.read();
         if (Serial.available() > 0) {
           first = Serial.peek();
         }
       }
-      if (first == '<') {
+      if (pending) {
+        checkCLIRescueCmd();
+      } else if (first == '<') {
         // Companion frame marker: handled below by checkSerialInterface().
+        cli_command[0] = 0;   // drop an unfinished line so it cannot take frame bytes
       } else if ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
         checkCLIRescueCmd();
       }

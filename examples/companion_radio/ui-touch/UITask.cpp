@@ -1,4 +1,8 @@
 #include "UITask.h"
+#if defined(ESP32)
+#include <helpers/NtpClockSync.h>
+extern NtpClockSync ntp_clock_sync;   // main.cpp
+#endif
 
 #include "../MyMesh.h"
 
@@ -3852,8 +3856,11 @@ static void saveExperimentalCb(lv_event_t* e) {
 
 static void syncClockCb(lv_event_t* e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || !g_lv.task) return;
-  g_lv.task->setDeviceTimeFromSystemClock();
-  g_lv.task->showAlert(TR("Clock synced"), 900);
+  if (g_lv.task->setDeviceTimeFromSystemClock()) {
+    g_lv.task->showAlert(TR("Clock synced"), 900);
+  } else {
+    g_lv.task->showAlert(TR("No internet time yet"), 1500);
+  }
 }
 
 static void advertNowCb(lv_event_t* e) {
@@ -21274,14 +21281,15 @@ bool UITask::setWifiRadio(bool on) {
   return false;
 }
 
-void UITask::setDeviceTimeFromSystemClock() {
+bool UITask::setDeviceTimeFromSystemClock() {
 #if defined(ESP32)
-  time_t t = time(nullptr);
-  if (t < 100000) return;
-  the_mesh.getRTCClock()->setCurrentTime((uint32_t)t);
+  // Before the first NTP answer the system time may be one restored at boot.
+  if (!ntp_clock_sync.synced()) return false;
+  the_mesh.getRTCClock()->setCurrentTime((uint32_t)time(nullptr));
 #else
   the_mesh.getRTCClock()->setCurrentTime((uint32_t)(millis() / 1000));
 #endif
+  return true;
 }
 
 /* Screen sleep = backlight off (not full panel reset). Keeps the LVGL frame
