@@ -10,7 +10,8 @@
 
 struct WsRequest {
   bool complete;       // the empty line was found
-  bool valid;          // GET, HTTP/1.1, no header repeated that must be unique
+  bool valid;          // GET, HTTP/1.1, no header repeated that must be unique, no folded line,
+                       // no blanks between the name and the colon of a Sec-WebSocket-Protocol
   bool upgrade;        // has a Sec-WebSocket-Key
   bool offers_browser; // some Sec-WebSocket-Protocol value contains meshcore-companion-v1
   bool exact_protocol; // exactly one such header with exactly that value
@@ -47,7 +48,7 @@ inline bool contains(const char* s, size_t n, const char* word) {
 }
 
 // Leaves `field` empty when the value does not fit, so a cut value can never pass a check.
-template <size_t N> void store(char (&field)[N], const char* value, size_t n) {
+template <size_t N> void storeField(char (&field)[N], const char* value, size_t n) {
   if (n >= N || memchr(value, '\0', n)) return;
   memcpy(field, value, n);
   field[n] = '\0';
@@ -66,7 +67,7 @@ inline bool requestLine(const char* s, size_t n, WsRequest& out) {
   for (size_t i = path_len; i < len; ++i) {
     if (!target[i] || !strchr("0123456789abcdefABCDEF", target[i])) return true;
   }
-  store(out.ticket, target + path_len, 32);
+  storeField(out.ticket, target + path_len, 32);
   return true;
 }
 
@@ -88,7 +89,7 @@ inline void wsParseRequest(const char* text, size_t len, WsRequest& out) {
   out.complete = true;
 
   unsigned keys = 0, versions = 0, hosts = 0, origins = 0, protocols = 0;
-  bool first = true, folded = false, in_protocol = false;
+  bool first = true, folded = false, in_protocol = false, odd_protocol = false;
   for (size_t pos = 0; pos < end;) {
     const char* line = text + pos;
     // Always found: the byte before `end` is a line feed.
@@ -113,7 +114,7 @@ inline void wsParseRequest(const char* text, size_t len, WsRequest& out) {
     in_protocol = false;
     const char* colon = static_cast<const char*>(memchr(line, ':', n));
     if (!colon) continue;
-    const size_t name_len = colon - line;
+    size_t name_len = colon - line;
     const char* value = colon + 1;
     size_t value_len = n - name_len - 1;
     while (value_len && isBlank(value[0])) {
@@ -123,23 +124,33 @@ inline void wsParseRequest(const char* text, size_t len, WsRequest& out) {
     while (value_len && isBlank(value[value_len - 1])) --value_len;
 
     if (nameIs(line, name_len, "sec-websocket-key")) {
-      if (++keys == 1) store(out.key, value, value_len);
+      // Ends at the first NUL or CR, as it always has for the other clients.
+      size_t key_len = 0;
+      while (key_len < value_len && value[key_len] != '\0' && value[key_len] != '\r') ++key_len;
+      while (key_len && isBlank(value[key_len - 1])) --key_len;
+      if (++keys == 1) storeField(out.key, value, key_len);
     } else if (nameIs(line, name_len, "sec-websocket-version")) {
-      if (++versions == 1) store(out.version, value, value_len);
+      if (++versions == 1) storeField(out.version, value, value_len);
     } else if (nameIs(line, name_len, "host")) {
-      if (++hosts == 1) store(out.host, value, value_len);
+      if (++hosts == 1) storeField(out.host, value, value_len);
     } else if (nameIs(line, name_len, "origin")) {
-      if (++origins == 1) store(out.origin, value, value_len);
-    } else if (nameIs(line, name_len, "sec-websocket-protocol")) {
+      if (++origins == 1) storeField(out.origin, value, value_len);
+    } else {
+      // The one name that is also found with blanks before the colon: who offers the browser protocol in an odd
+      // way must not pass as another client.
+      const size_t full_len = name_len;
+      while (name_len && isBlank(line[name_len - 1])) --name_len;
+      if (!nameIs(line, name_len, "sec-websocket-protocol")) continue;
+      if (name_len != full_len) odd_protocol = true;
       in_protocol = true;
       if (contains(value, value_len, BrowserProtocol)) out.offers_browser = true;
-      out.exact_protocol = ++protocols == 1 && value_len == strlen(BrowserProtocol) &&
+      out.exact_protocol = ++protocols == 1 && !odd_protocol && value_len == strlen(BrowserProtocol) &&
                            !memcmp(value, BrowserProtocol, value_len);
     }
   }
 
   out.upgrade = out.key[0] != '\0';
-  if (folded || keys > 1 || versions > 1 || hosts > 1 || origins > 1) out.valid = false;
+  if (folded || odd_protocol || keys > 1 || versions > 1 || hosts > 1 || origins > 1) out.valid = false;
 }
 
 // `gate_ok` is called at most once, and only when everything else is right.

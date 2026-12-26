@@ -118,7 +118,7 @@ private:
   WsEvent second(uint8_t b) {
     if (!(b & 0x80)) return fail(1002); // a client has to mask
     const uint8_t len7 = b & 0x7F;
-    if (isControl() && len7 > MaxControl) return fail(1002);
+    if (isControl() && len7 > MaxControl) return fail(1002); // also with a 64 bit length
     if (len7 == 127) return fail(1009); // 64 bit length
     if (len7 == 126) {
       _state = State::LengthHigh;

@@ -926,10 +926,11 @@ private:
   uint32_t _ui_trace_ping_tag = 0;
 };
 
-#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && defined(WITH_MQTT_BRIDGE)
-  // MQTT builds need internal RAM for Wi-Fi and the TLS broker slots, so the mesh
-  // object (contacts, offline queue, frame buffers) lives in PSRAM instead. It is
-  // constructed at the start of setup(), because PSRAM is only up after static init.
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && (defined(WITH_MQTT_BRIDGE) || defined(WITH_COMPANION_WEB))
+  // MQTT builds need internal RAM for Wi-Fi and the TLS broker slots, web builds for the
+  // browser connections, so the mesh object (contacts, offline queue, frame buffers) lives
+  // in PSRAM instead. It is constructed at the start of setup(), because PSRAM is only up
+  // after static init.
   #define COMPANION_MESH_IN_PSRAM 1
 extern MyMesh* g_companion_mesh;
 #define the_mesh (*g_companion_mesh)

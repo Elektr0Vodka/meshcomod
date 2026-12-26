@@ -1,5 +1,8 @@
 #include "WebSocketCompanionServer.h"
 #include "SocketSendNow.h"
+#ifdef WITH_COMPANION_WEB
+#include "WebSocketSlots.h"
+#endif
 #include <Arduino.h>
 #include <mbedtls/sha1.h>
 #include <string.h>
@@ -47,6 +50,23 @@ static void base64Encode20(const uint8_t* in, char* out) {
   *out = '\0';
 }
 
+// The Sec-WebSocket-Accept value for a key of at most 128 characters.
+static void acceptValue(const char* key, size_t key_len, char* b64) {
+  char concat[128 + sizeof(WS_MAGIC)];
+  memcpy(concat, key, key_len);
+  memcpy(concat + key_len, WS_MAGIC, sizeof(WS_MAGIC) - 1);
+  size_t concat_len = key_len + sizeof(WS_MAGIC) - 1;
+  uint8_t hash[20];
+  mbedtls_sha1((const unsigned char*)concat, concat_len, hash);
+  base64Encode20(hash, b64);
+}
+
+static const char WS_UPGRADE_REPLY[] =
+  "HTTP/1.1 101 Switching Protocols\r\n"
+  "Upgrade: websocket\r\n"
+  "Connection: Upgrade\r\n"
+  "Sec-WebSocket-Accept: ";
+
 WebSocketCompanionServer::WebSocketCompanionServer()
   : _server(WiFiServer()), _port(0), _listening(false), _poll_start_idx(0), _next_conn_id(1) {
   for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++) {
@@ -54,7 +74,9 @@ WebSocketCompanionServer::WebSocketCompanionServer()
     _clients[i].accept_ms = 0;
     _clients[i].conn_id = 0;
     _clients[i].handshake_done = false;
+#ifndef WITH_COMPANION_WEB
     _clients[i].handshake_len = 0;
+#endif
     _clients[i].ws_state = WS_STATE_HEADER_0;
     _clients[i].comp_state = COMP_STATE_IDLE;
   }
@@ -67,6 +89,14 @@ void WebSocketCompanionServer::begin(uint16_t port) {
   Serial.printf("[WS] listening port=%u (plain)\n", (unsigned)port);
 }
 
+#ifdef WITH_COMPANION_WEB
+// Closes the connection, or only frees the place after the socket was copied to another one.
+static void closeHandshake(WSHandshake& h) {
+  h.client.stop();
+  h.in_use = false;
+}
+#endif
+
 void WebSocketCompanionServer::stop() {
   _listening = false;
   _server.stop();
@@ -76,6 +106,10 @@ void WebSocketCompanionServer::stop() {
       _clients[i].in_use = false;
     }
   }
+#ifdef WITH_COMPANION_WEB
+  for (WSHandshake& h : _handshakes) closeHandshake(h);
+  for (WSBrowserState& b : _browsers) dropBrowser(b);
+#endif
 }
 
 void WebSocketCompanionServer::pauseListen() {
@@ -91,6 +125,7 @@ void WebSocketCompanionServer::resumeListen() {
   Serial.printf("[WS] listen resumed port=%u (plain)\n", (unsigned)_port);
 }
 
+#ifndef WITH_COMPANION_WEB   // the web build has its own, below
 void WebSocketCompanionServer::acceptNewClients() {
   if (!_listening) return;
   while (_server.hasClient()) {
@@ -132,6 +167,7 @@ void WebSocketCompanionServer::acceptNewClients() {
     _clients[slot].comp_state = COMP_STATE_IDLE;
   }
 }
+#endif
 
 void WebSocketCompanionServer::pruneDisconnected() {
   uint32_t now = millis();
@@ -156,6 +192,7 @@ bool WebSocketCompanionServer::sendNow(int idx, const uint8_t* buf, size_t len, 
                          [this, idx]() { disconnectClient(idx); });
 }
 
+#ifndef WITH_COMPANION_WEB   // the web build has readHandshake(), below
 bool WebSocketCompanionServer::doHandshake(int idx) {
   WSClientState* c = &_clients[idx];
   WiFiClient* cl = &c->client;
@@ -179,21 +216,11 @@ bool WebSocketCompanionServer::doHandshake(int idx) {
           size_t key_len = key_end - key_start;
           if (key_len == 0 || key_len > 128) break;
 
-          char concat[128 + sizeof(WS_MAGIC)];
-          memcpy(concat, key_start, key_len);
-          memcpy(concat + key_len, WS_MAGIC, sizeof(WS_MAGIC) - 1);
-          size_t concat_len = key_len + sizeof(WS_MAGIC) - 1;
-          uint8_t hash[20];
-          mbedtls_sha1((const unsigned char*)concat, concat_len, hash);
           char b64[32];
-          base64Encode20(hash, b64);
+          acceptValue(key_start, key_len, b64);
 
-          const char* resp = "HTTP/1.1 101 Switching Protocols\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            "Sec-WebSocket-Accept: ";
           char reply[160];
-          int reply_len = snprintf(reply, sizeof(reply), "%s%s\r\n\r\n", resp, b64);
+          int reply_len = snprintf(reply, sizeof(reply), "%s%s\r\n\r\n", WS_UPGRADE_REPLY, b64);
           if (!sendNow(idx, (const uint8_t*)reply, reply_len, FrameKind::Reply)) return false;
 
           c->handshake_done = true;
@@ -215,28 +242,42 @@ bool WebSocketCompanionServer::doHandshake(int idx) {
   }
   return false;
 }
+#endif
 
 void WebSocketCompanionServer::tickHandshake() {
   acceptNewClients();
   pruneDisconnected();
+#ifdef WITH_COMPANION_WEB
+  tickBrowsers();
+#endif
 }
 
 size_t WebSocketCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index_out) {
-  acceptNewClients();
-  pruneDisconnected();
+  tickHandshake();
 
   int start = _poll_start_idx;
-  if (start < 0 || start >= WS_COMPANION_MAX_CLIENTS) start = 0;
+  if (start < 0 || start >= WS_ALL_CLIENTS) start = 0;
 
-  for (int off = 0; off < WS_COMPANION_MAX_CLIENTS; off++) {
-    int idx = (start + off) % WS_COMPANION_MAX_CLIENTS;
+  for (int off = 0; off < WS_ALL_CLIENTS; off++) {
+    int idx = (start + off) % WS_ALL_CLIENTS;
+#ifdef WITH_COMPANION_WEB
+    if (isBrowser(idx)) {
+      size_t len = pollBrowser(_browsers[idx - WS_COMPANION_MAX_CLIENTS], dest);
+      if (len == 0) continue;
+      if (client_index_out) *client_index_out = idx;
+      _poll_start_idx = (idx + 1) % WS_ALL_CLIENTS;
+      return len;
+    }
+#endif
     if (!_clients[idx].in_use || !_clients[idx].client.connected()) continue;
     WSClientState* c = &_clients[idx];
 
+#ifndef WITH_COMPANION_WEB
     if (!c->handshake_done) {
       doHandshake(idx);
       continue;
     }
+#endif
 
     WiFiClient* cl = &c->client;
     while (cl->available()) {
@@ -317,18 +358,23 @@ size_t WebSocketCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index
             memcpy(dest, c->comp_rx_buf, copy_len);
             c->comp_state = COMP_STATE_IDLE;
             if (client_index_out) *client_index_out = idx;
-            _poll_start_idx = (idx + 1) % WS_COMPANION_MAX_CLIENTS;
+            _poll_start_idx = (idx + 1) % WS_ALL_CLIENTS;
             return copy_len;
           }
           break;
       }
     }
   }
-  _poll_start_idx = (start + 1) % WS_COMPANION_MAX_CLIENTS;
+  _poll_start_idx = (start + 1) % WS_ALL_CLIENTS;
   return 0;
 }
 
 size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind) {
+#ifdef WITH_COMPANION_WEB
+  if (isBrowser(client_index))
+    return isClientConnected(client_index)
+             ? writeToBrowser(_browsers[client_index - WS_COMPANION_MAX_CLIENTS], src, len) : 0;
+#endif
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
   if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
   if (!_clients[client_index].handshake_done) return 0;   // a frame here would corrupt the HTTP upgrade
@@ -359,6 +405,12 @@ size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t s
 }
 
 bool WebSocketCompanionServer::isClientConnected(int client_index) const {
+#ifdef WITH_COMPANION_WEB
+  if (isBrowser(client_index)) {
+    const WSBrowserState& b = _browsers[client_index - WS_COMPANION_MAX_CLIENTS];
+    return b.in_use && !b.closing && b.client.connected();
+  }
+#endif
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS) return false;
   const WSClientState* c = &_clients[client_index];
   return c->in_use && c->client.connected() && c->handshake_done;
@@ -366,6 +418,9 @@ bool WebSocketCompanionServer::isClientConnected(int client_index) const {
 
 bool WebSocketCompanionServer::hasRoom(int client_index) const {
   if (!isClientConnected(client_index)) return false;
+#ifdef WITH_COMPANION_WEB
+  if (isBrowser(client_index)) return !_browsers[client_index - WS_COMPANION_MAX_CLIENTS].queue.nearlyFull();
+#endif
   bool room = socketHasRoom(_clients[client_index].client.fd());
   if (room) _clients[client_index].stall.clear();
   else _clients[client_index].stall.noRoom(millis());
@@ -373,21 +428,266 @@ bool WebSocketCompanionServer::hasRoom(int client_index) const {
 }
 
 uint32_t WebSocketCompanionServer::connectionId(int client_index) const {
-  return isClientConnected(client_index) ? _clients[client_index].conn_id : 0;
+  if (!isClientConnected(client_index)) return 0;
+#ifdef WITH_COMPANION_WEB
+  if (isBrowser(client_index)) return _browsers[client_index - WS_COMPANION_MAX_CLIENTS].conn_id;
+#endif
+  return _clients[client_index].conn_id;
 }
 
 int WebSocketCompanionServer::connectedCount() const {
   int n = 0;
-  for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++) {
-    if (_clients[i].in_use && _clients[i].client.connected() && _clients[i].handshake_done)
-      n++;
+  for (int i = 0; i < WS_ALL_CLIENTS; i++) {
+    if (isClientConnected(i)) n++;
   }
   return n;
 }
 
 void WebSocketCompanionServer::disconnectClient(int client_index) {
+#ifdef WITH_COMPANION_WEB
+  if (isBrowser(client_index)) dropBrowser(_browsers[client_index - WS_COMPANION_MAX_CLIENTS]);
+#endif
   if (client_index >= 0 && client_index < WS_COMPANION_MAX_CLIENTS && _clients[client_index].in_use) {
     _clients[client_index].client.stop();
     _clients[client_index].in_use = false;
   }
 }
+
+#ifdef WITH_COMPANION_WEB
+// --- Browsers, and the handshake of every client in web builds ---
+
+#define WS_BROWSER_CLOSE_MS         2000   // how long a close frame may wait for room in the socket
+#define WS_BROWSER_GATE_MS          1000
+#define WS_BROWSER_DIRECT_WRITE_MS   120
+
+static const char WS_UNAUTHORIZED_REPLY[] =
+  "HTTP/1.1 401 Unauthorized\r\n"
+  "Content-Length: 0\r\n"
+  "Connection: close\r\n"
+  "\r\n";
+
+// All or nothing, without waiting. The buffer of a new connection is empty, so this only fails if it is gone.
+static bool sendReply(WSHandshake& h, const char* text, size_t len) {
+  return socketSendNow(h.client.fd(), (const uint8_t*)text, len) == len;
+}
+
+uint32_t WebSocketCompanionServer::nextConnId() {
+  uint32_t id = _next_conn_id++;
+  if (_next_conn_id == 0) _next_conn_id = 1;   // 0 means not connected
+  return id;
+}
+
+void WebSocketCompanionServer::setRequireTicket(bool on) {
+  _require_ticket = on;
+  if (!on) return;
+  for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++) disconnectClient(i);
+}
+
+void WebSocketCompanionServer::acceptNewClients() {
+  if (!_listening) return;
+  for (WSHandshake& h : _handshakes) {
+    // hasClient() already accepts, so it is only asked with a place free. The rest waits in the listen queue.
+    if (h.in_use || !_server.hasClient()) continue;
+    h.client = _server.accept();
+    if (!h.client) continue;
+    h.in_use = true;
+    h.accept_ms = millis();
+    h.len = 0;
+  }
+}
+
+void WebSocketCompanionServer::tickBrowsers() {
+  for (WSHandshake& h : _handshakes) {
+    if (!h.in_use) continue;
+    if (!h.client.connected() || (uint32_t)(millis() - h.accept_ms) > WS_HANDSHAKE_TIMEOUT_MS) closeHandshake(h);
+    else readHandshake(h);
+  }
+  for (WSBrowserState& b : _browsers) {
+    if (b.in_use) tickBrowser(b);
+  }
+}
+
+void WebSocketCompanionServer::readHandshake(WSHandshake& h) {
+  // Stops at the empty line: what follows belongs to the parser of the client.
+  while (h.client.available() && h.len < WS_HANDSHAKE_MAX_LEN - 1) {
+    h.buf[h.len++] = (char)h.client.read();
+    if (h.len < 4 || memcmp(h.buf + h.len - 4, "\r\n\r\n", 4) != 0) continue;
+    WsRequest r;
+    wsParseRequest(h.buf, h.len, r);
+    if (r.complete) answerHandshake(h, r);
+    closeHandshake(h);
+    return;
+  }
+  if (h.len >= WS_HANDSHAKE_MAX_LEN - 1) closeHandshake(h);
+}
+
+// Copies the socket to its place if the client is accepted.
+void WebSocketCompanionServer::answerHandshake(WSHandshake& h, const WsRequest& r) {
+  WsSlotView places[WS_BROWSER_MAX_CLIENTS];
+  for (int i = 0; i < WS_BROWSER_MAX_CLIENTS; i++) places[i] = {_browsers[i].in_use, _browsers[i].accept_ms};
+  const int place = wsBrowserSlot(places, WS_BROWSER_MAX_CLIENTS);
+  const uint32_t conn = place >= 0 ? nextConnId() : 0;
+
+  const WsVerdict verdict =
+    wsDecide(r, _require_ticket, true, [&]() { return _gate != nullptr && _gate->admit(r, conn); });
+  if (verdict == WsVerdict::InfoPage) {
+    sendReply(h, WS_HTTP_INFO_PAGE, sizeof(WS_HTTP_INFO_PAGE) - 1);
+    return;
+  }
+  if (verdict == WsVerdict::Unauthorized) {
+    sendReply(h, WS_UNAUTHORIZED_REPLY, sizeof(WS_UNAUTHORIZED_REPLY) - 1);
+    return;
+  }
+
+  char b64[32];
+  acceptValue(r.key, strlen(r.key), b64);
+  char reply[224];
+  if (verdict == WsVerdict::Legacy) {
+    int len = snprintf(reply, sizeof(reply), "%s%s\r\n\r\n", WS_UPGRADE_REPLY, b64);
+    if (sendReply(h, reply, len)) startLegacy(h);
+    return;
+  }
+
+  int len = snprintf(reply, sizeof(reply), "%s%s\r\nSec-WebSocket-Protocol: %s\r\n\r\n", WS_UPGRADE_REPLY, b64,
+                     WebSocketHandshake::BrowserProtocol);
+  if (place < 0) {
+    // A browser cannot read why a handshake was refused, so accept it and close with a code.
+    static const char busy[] = "\x88\x06\x0F\xA1" "busy";   // close, 6 bytes, 4001
+    memcpy(reply + len, busy, sizeof(busy) - 1);
+    sendReply(h, reply, len + sizeof(busy) - 1);
+  } else if (sendReply(h, reply, len)) {
+    startBrowser(h, place, conn);
+  } else {
+    _gate->closed(conn);
+  }
+}
+
+void WebSocketCompanionServer::startLegacy(WSHandshake& h) {
+  WsSlotView places[WS_COMPANION_MAX_CLIENTS];
+  for (int i = 0; i < WS_COMPANION_MAX_CLIENTS; i++) places[i] = {_clients[i].in_use, _clients[i].accept_ms};
+  const int slot = wsLegacySlot(places, WS_COMPANION_MAX_CLIENTS, millis());
+  disconnectClient(slot);   // the oldest, if no place is free
+
+  WSClientState& c = _clients[slot];
+  c.client = h.client;
+  c.in_use = true;
+  c.accept_ms = h.accept_ms;
+  c.conn_id = nextConnId();
+  c.stall.clear();
+  c.handshake_done = true;
+  c.ws_state = WS_STATE_HEADER_0;
+  c.comp_state = COMP_STATE_IDLE;
+}
+
+void WebSocketCompanionServer::startBrowser(WSHandshake& h, int place, uint32_t conn) {
+  WSBrowserState& b = _browsers[place];
+  b.client = h.client;
+  b.in_use = true;
+  b.closing = false;
+  b.accept_ms = h.accept_ms;
+  b.gate_ms = millis();
+  b.conn_id = conn;
+  b.stall.clear();
+  b.reader.reset();
+  b.queue.reset();
+
+  // A browser that disappears without a word is found after about 40 s.
+  const int on = 1, idle_s = 10, interval_s = 10, probes = 3;
+  b.client.setSocketOption(SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+  b.client.setSocketOption(IPPROTO_TCP, TCP_KEEPIDLE, &idle_s, sizeof(idle_s));
+  b.client.setSocketOption(IPPROTO_TCP, TCP_KEEPINTVL, &interval_s, sizeof(interval_s));
+  b.client.setSocketOption(IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
+  b.client.setSocketOption(IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+}
+
+void WebSocketCompanionServer::tickBrowser(WSBrowserState& b) {
+  if (!b.client.connected()) {
+    dropBrowser(b);
+    return;
+  }
+  if (!b.closing && (uint32_t)(millis() - b.gate_ms) >= WS_BROWSER_GATE_MS) {
+    b.gate_ms = millis();
+    if (_gate == nullptr || _gate->revoked(b.conn_id)) closeBrowser(b, 1008, "session ended");
+  }
+  if (!flushBrowser(b)) {
+    dropBrowser(b);
+  } else if (b.closing) {
+    // Unread input would turn the close of the socket into a reset, and the browser could lose the close frame.
+    uint8_t unread[64];
+    for (int left = b.client.available(); left > 0; left -= sizeof(unread)) {
+      if (b.client.read(unread, sizeof(unread)) <= 0) break;
+    }
+    if (b.queue.empty() || (uint32_t)(millis() - b.close_ms) >= WS_BROWSER_CLOSE_MS) dropBrowser(b);
+  } else if (b.stall.expired(millis())) {
+    dropBrowser(b);
+  }
+}
+
+size_t WebSocketCompanionServer::pollBrowser(WSBrowserState& b, uint8_t dest[]) {
+  while (b.in_use && !b.closing && b.client.available()) {
+    const int in = b.client.read();
+    if (in < 0) break;
+    switch (b.reader.feed((uint8_t)in)) {
+      case WsEvent::Frame:
+        memcpy(dest, b.reader.data(), b.reader.len());
+        return b.reader.len();
+      case WsEvent::Ping:
+        b.queue.pushControl(0xA, b.reader.data(), b.reader.len());
+        break;
+      case WsEvent::Closed:
+      case WsEvent::Fail:
+        closeBrowser(b, b.reader.closeCode(), "");
+        break;
+      case WsEvent::None:
+        break;
+    }
+  }
+  return 0;
+}
+
+size_t WebSocketCompanionServer::writeToBrowser(WSBrowserState& b, const uint8_t src[], size_t len) {
+  if (len > MAX_FRAME_SIZE) return 0;
+  if (_direct_writes) flushBrowser(b);   // room for this frame, if the socket has any
+  const bool full = b.queue.push(src, len) == WsPush::Overflow;
+  if (full) closeBrowser(b, 1013, "queue full");
+  if (_direct_writes) {
+    const uint32_t started = millis();
+    while (flushBrowser(b) && !b.queue.empty() &&
+           (uint32_t)(millis() - started) < WS_BROWSER_DIRECT_WRITE_MS) {
+      delay(5);
+    }
+  }
+  // An RX log frame that the queue left out also counts as written: sending it again would not help.
+  return full ? 0 : len;
+}
+
+bool WebSocketCompanionServer::flushBrowser(WSBrowserState& b) {
+  const int fd = b.client.fd();
+  bool progress = false;
+  const bool ok = b.queue.flush([&](const uint8_t* buf, size_t len) {
+    const int sent = (int)socketSendNow(fd, buf, len);
+    if (sent > 0) progress = true;
+    return sent;
+  });
+  if (progress || b.queue.empty()) b.stall.clear();
+  else b.stall.noRoom(millis());
+  return ok;
+}
+
+void WebSocketCompanionServer::closeBrowser(WSBrowserState& b, uint16_t code, const char* reason) {
+  if (b.closing) return;
+  uint8_t data[32] = {(uint8_t)(code >> 8), (uint8_t)code};
+  const size_t reason_len = strnlen(reason, sizeof(data) - 2);
+  memcpy(data + 2, reason, reason_len);
+  b.queue.pushControl(0x8, data, 2 + reason_len);
+  b.closing = true;
+  b.close_ms = millis();
+}
+
+void WebSocketCompanionServer::dropBrowser(WSBrowserState& b) {
+  if (!b.in_use) return;
+  b.client.stop();
+  b.in_use = false;
+  if (_gate != nullptr) _gate->closed(b.conn_id);
+}
+#endif   // WITH_COMPANION_WEB

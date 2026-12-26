@@ -65,6 +65,9 @@ public:
     return WsPush::Queued;
   }
 
+  // Nothing waits, and no frame is partly sent.
+  bool empty() const { return !_count && !_control_len; }
+
   // Contact lists wait while this is true.
   bool nearlyFull() const { return _count > FRAMES / 2; }
 

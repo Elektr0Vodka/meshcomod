@@ -187,7 +187,7 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
 StdRNG fast_rng;
 SimpleMeshTables tables;
 #ifdef COMPANION_MESH_IN_PSRAM
-// MQTT builds on PSRAM boards: the mesh object goes to PSRAM (see MyMesh.h), built
+// MQTT and web builds on PSRAM boards: the mesh object goes to PSRAM (see MyMesh.h), built
 // at the start of setup() because PSRAM is only up after static init.
 #include <esp_heap_caps.h>
 #include <new>

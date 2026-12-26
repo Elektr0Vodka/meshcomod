@@ -266,6 +266,39 @@ TEST(WsParse, AKeyHas1To128Characters) {
   EXPECT_STREQ(KEY, parse(withLine(HOME_ASSISTANT, "Sec-WebSocket-Key: k")).key);
 }
 
+TEST(WsParse, AKeyEndsAtTheFirstNulOrCarriageReturn) {
+  const std::string with_nul("abc \0def", 8);
+  for (const std::string& key : {with_nul, std::string("abc\rdef"), std::string("abc\r\rdef")}) {
+    const std::string text = replaced(HOME_ASSISTANT, KEY, key);
+    EXPECT_STREQ("abc", parse(text).key);
+    expectLegacyClient(text);
+  }
+  for (const std::string& key : {std::string("\0abc", 4), std::string("\rabc")}) {
+    EXPECT_FALSE(parse(replaced(HOME_ASSISTANT, KEY, key)).upgrade);
+  }
+  // Only the part before it has to fit.
+  const std::string longest(128, 'k');
+  EXPECT_STREQ(longest.c_str(), parse(replaced(HOME_ASSISTANT, KEY, longest + "\rk")).key);
+}
+
+TEST(WsParse, AProtocolHeaderWithBlanksBeforeTheColonIsNotValid) {
+  const std::string name = "Sec-WebSocket-Protocol:";
+  for (const std::string& odd : {std::string("Sec-WebSocket-Protocol :"), std::string("Sec-WebSocket-Protocol \t:")}) {
+    const std::string text = replaced(CHROME, name, odd);
+    const WsRequest r = parse(text);
+    EXPECT_FALSE(r.valid);
+    EXPECT_TRUE(r.offers_browser);
+    EXPECT_FALSE(r.exact_protocol);
+    expectBoth(text, true, V::Unauthorized, 0);
+    // Also next to a right one, and with the protocol on a folded line.
+    expectBoth(withLine(CHROME, odd + " chat"), true, V::Unauthorized, 0);
+    expectBoth(withLine(HOME_ASSISTANT, odd + " chat,\r\n meshcore-companion-v1"), true, V::Unauthorized, 0);
+    // Any other protocol is accepted as before.
+    EXPECT_FALSE(parse(withLine(HOME_ASSISTANT, odd + " chat")).offers_browser);
+    expectLegacyClient(withLine(HOME_ASSISTANT, odd + " chat"));
+  }
+}
+
 TEST(WsParse, AValueThatDoesNotFitCountsAsMissing) {
   const std::string host(63, 'h');
   EXPECT_STREQ(host.c_str(), parse(replaced(CHROME, "192.168.1.50:8765", host)).host);

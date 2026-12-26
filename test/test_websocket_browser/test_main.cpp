@@ -620,6 +620,26 @@ TEST(WsQueue, IsEmptyAfterReset) {
   EXPECT_EQ(wire(pattern(3)), drain(q));
 }
 
+TEST(WsQueue, SaysWhenNothingIsLeftToSend) {
+  Queue q;
+  EXPECT_TRUE(q.empty());
+  push(q, pattern(4));
+  EXPECT_FALSE(q.empty());
+  drain(q);
+  EXPECT_TRUE(q.empty());
+
+  // A close counts until its last byte is sent.
+  close(q, CLOSE_BUSY);
+  size_t sent = 0;
+  while (!q.empty() && sent < 100) {
+    Socket s;
+    s.room = 1;
+    s.flush(q);
+    sent += s.out.size();
+  }
+  EXPECT_EQ(server(FIN | CLOSE, CLOSE_BUSY).size(), sent);
+}
+
 // --- places ---
 
 TEST(WsSlots, GivesALegacyClientAFreePlaceFirst) {
