@@ -19,7 +19,7 @@ try {
     <h1 data-icon="dish">MeshCore Companion</h1>
     <button type="button" class="theme plain"></button>
   </div>
-  <p>Use your radio’s web password. Run <code>get web.password</code> on the USB console to see it.</p>
+  <p>Use your radio’s web password. Run <code>get web.password</code> over USB or Bluetooth to see it.</p>
   <label>Web password<input id="password" type="password" autocomplete="current-password" required></label>
   <button class="primary">Log in</button>
   <p id="loginError" role="alert"></p>
@@ -181,7 +181,7 @@ try {
           <option value="869.618">869.618 MHz · 62.5 kHz · SF8 · 4/5</option>
         </select></label>
         <div class="pair">
-          <label>Frequency (MHz)<input id="freq" required type="number" min="150" max="2500" step="0.001"></label>
+          <label>Frequency (MHz)<input id="freq" required type="number" min="300" max="2500" step="0.001"></label>
           <label>Bandwidth (kHz)<input id="bw" required type="number" min="7.8" max="500" step="0.001" list="bandwidths"></label>
           <label>Spreading Factor<input id="sf" required type="number" min="5" max="12"></label>
           <label>Coding Rate (4/x)<input id="cr" required type="number" min="5" max="8"></label>
@@ -243,7 +243,7 @@ try {
         <h3>Session Flood Scope</h3>
         <label>Flood messages<select id="scopeMode"><option value="default">Use radio default</option><option value="custom">Use a different key</option><option value="none">Send unscoped</option></select></label>
         <label hidden>Session key (32 hex characters)<input type="password" id="sessionKey" maxlength="32" autocomplete="new-password"></label>
-        <small>Applies to messages in this session. Adverts always use the radio default.</small>
+        <small>Applies to every app connected to this radio. Adverts always use the radio default.</small>
         <button class="primary">Apply scope</button>
         <output></output>
       </form>
@@ -277,7 +277,8 @@ try {
         <h3>Web Client</h3>
         <button class="theme"></button>
         <p>This browser receives and stores queued messages, so other apps won’t get them. Logging out keeps your history.</p>
-        <p>If you forget the web password, use the radio’s USB console to retrieve it.</p>
+        <p>If you forget the web password, retrieve it over USB or Bluetooth.</p>
+        <p>Page based on the companion web client by agessaman (MIT). Source: agessaman/MeshCore.</p>
         <div class="actions"><button id="endSession">Log out</button><button id="clear" class="danger">Clear message history on this browser</button></div>
         <output></output>
       </div>

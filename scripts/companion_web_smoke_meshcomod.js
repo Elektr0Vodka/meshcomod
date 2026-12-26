@@ -1,0 +1,400 @@
+// Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
+"use strict";
+
+// What the page does differently on meshcomod. Needs its own mock, so that it can run beside
+// companion_web_smoke.js:
+//   python scripts/companion_web_mock.py --port 8081 --ws-port 8766 --interval 1
+// Every case starts from a fresh page. BROWSER_CHANNEL works as in companion_web_smoke.js.
+const assert = require("node:assert/strict");
+const {chromium} = require("playwright-core");
+const url = process.argv[2] || "http://127.0.0.1:8081";
+
+const meshcomod = "4d455348434d" + "00".repeat(26);
+
+// The commands MyMesh::handleCommand and the V4 board answer, without secret reads.
+const suggested = [
+  "ver", "board", "get freq", "get mac", "get wifi.status", "get wifi.ip", "set wifi.pwd ",
+  "set wifi.clear", "wifi.apply", "set pin ", "get snmp.status", "set snmp.community ",
+  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get ws.auth",
+  "filter", "filter help", "filter on", "filter off", "filter reset", "filter stats",
+  "filter stats malformed", "filter stats age", "filter stats path", "filter stats sender",
+  "filter stats text", "filter malformed on", "filter malformed off", "filter age ",
+  "filter path list", "filter path add ", "filter path remove ", "filter sender list",
+  "filter sender add ", "filter sender remove ", "filter text list", "filter text add ",
+  "filter text remove ", "reboot", "poweroff", "shutdown",
+  "get name", "set name ", "get radio", "set radio ", "get tx", "set tx ", "get af", "set af ",
+  "get dutycycle", "set dutycycle ", "get cad", "set cad on", "set cad off",
+  "get radio.rxgain", "set radio.rxgain on", "set radio.rxgain off", "get rxdelay", "set rxdelay ",
+  "get multi.acks", "set multi.acks ", "get path.hash.mode", "set path.hash.mode 0",
+  "set path.hash.mode 1", "set path.hash.mode 2", "get wifi.ssid", "set wifi.ssid ",
+  "get wifi.enabled", "set wifi.enabled 0", "set wifi.enabled 1", "get tz.offset", "set tz.offset ",
+  "get snmp", "set snmp on", "set snmp off"
+];
+const frontEnd = ["get radio.fem.rxgain", "set radio.fem.rxgain on", "set radio.fem.rxgain off"];
+
+// Record the frames, and let a case change what the radio sends before the page sees it.
+function tap() {
+  window.sent = [];
+  window.unsolicited = [];
+  let asked = false;
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener("message", event => {
+        if (event.rewritten) return;
+        const data = new Uint8Array(event.data);
+        if ([7, 8, 16, 17].includes(data[0]) && !asked) window.unsolicited.push(data[0]);
+        if (data[0] < 128) asked = false;
+        const next = window.rewrite?.(data);
+        if (!next) return;
+        event.stopImmediatePropagation();
+        const copy = new MessageEvent("message", {data:next.buffer});
+        copy.rewritten = true;
+        this.dispatchEvent(copy);
+      });
+    }
+    send(data) {
+      asked = data[0] === 10;
+      window.sent.push([...data]);
+      super.send(data);
+    }
+  };
+}
+
+const connected = page => page.getByText("Connected", {exact:true}).waitFor();
+async function login(page) {
+  await page.addInitScript(tap);
+  await page.goto(url);
+  await page.fill("#password", "meshcore");
+  await page.press("#password", "Enter");
+  await connected(page);
+}
+const localLines = page => page.evaluate(() => window.sent.filter(data => data[0] === 66)
+  .map(data => new TextDecoder().decode(Uint8Array.from(data.slice(1)))));
+async function run(page, line) {
+  await page.fill("#localCommand", line);
+  await page.press("#localCommand", "Enter");
+}
+const table = page => page.evaluate(() => localCommands(window.fem).map(row => row[0]));
+const answer = (page, text) => page.locator("#localTranscript").getByText(text, {exact:true}).waitFor();
+
+const cases = {
+  async "observer is gone"(page) {
+    await login(page);
+    await page.click("[data-view=device]");
+    assert.equal(await page.locator("#observer, #observerEditor").count(), 0);
+    assert.doesNotMatch(await page.textContent("#sections"), /Observer/);
+    assert.doesNotMatch(await page.textContent("#localQuick"), /Broker|Network status/);
+    await page.fill("#localCommand", "get mqtt");
+    assert(await page.isHidden("#localSuggestions"));
+    assert(!(await localLines(page)).some(line => /mqtt|link\./.test(line)));
+  },
+
+  async "console suggests what the radio answers"(page) {
+    await login(page);
+    await page.click("[data-view=device]");
+    assert.deepEqual(await localLines(page), ["get radio.fem.rxgain"]);
+    await page.evaluate(() => window.fem = true);
+    assert.deepEqual((await table(page)).sort(), [...suggested, ...frontEnd].sort());
+    await page.fill("#localCommand", "get radio.fem");
+    await page.locator("#localSuggestions").getByText("get radio.fem.rxgain", {exact:true}).waitFor();
+    for (const gone of ["memory", "gps", "fan", "stats-radio", "web.password", "set ui.", "set txd",
+        "set buzzer", "set adc", "set ble.name", "set int.", "set agc", "set direct"]) {
+      await page.fill("#localCommand", gone);
+      assert(await page.isHidden("#localSuggestions"), gone);
+    }
+    assert.doesNotMatch(await page.textContent("#localQuick"), /password/i);
+    await run(page, "memory");
+    await page.locator("#localTranscript .error").filter({hasText:"Unknown command"}).waitFor();
+    await run(page, "get web.enabled");
+    await answer(page, "1");
+    await run(page, "filter");
+    await page.locator("#localTranscript").getByText(/Filter off: Hidden/).waitFor();
+    await run(page, "set web.enabled 0");
+    await page.locator("#question").filter({hasText:"set web.enabled 0"}).waitFor();
+    await page.keyboard.press("Escape");
+    await run(page, "wifi.apply");
+    await page.locator("#question").filter({hasText:"wifi.apply"}).waitFor();
+    await page.keyboard.press("Escape");
+    await page.fill("#localCommand", "set wifi.c");
+    await page.press("#localCommand", "Tab");
+    assert.equal(await page.inputValue("#localCommand"), "set wifi.clear");
+    await page.press("#localCommand", "Enter");
+    await page.locator("#question").filter({hasText:"set wifi.clear"}).waitFor();
+    await page.keyboard.press("Escape");
+    await run(page, "é|shutdown");
+    await page.locator("#question").filter({hasText:"Power off"}).waitFor();
+    await page.keyboard.press("Escape");
+  },
+
+  async "no front end gain on a board without it"(page) {
+    await page.addInitScript(() => window.rewrite = data => {
+      const probe = window.sent.at(-1);
+      if (data[0] === 29 && new TextDecoder().decode(Uint8Array.from(probe.slice(1))) === "get radio.fem.rxgain") {
+        return Uint8Array.of(29, ...new TextEncoder().encode("Unknown command"));
+      }
+    });
+    await login(page);
+    await page.click("[data-view=device]");
+    await page.evaluate(() => window.fem = false);
+    await page.fill("#localCommand", "get radio.fem");
+    assert(await page.isHidden("#localSuggestions"));
+    assert.deepEqual((await table(page)).sort(), [...suggested].sort());
+  },
+
+  async "repeater console keeps its own list"(page) {
+    await login(page);
+    await page.click("#threads strong:text-is('Summit')");
+    await page.fill("#remotePassword", "admin");
+    await page.press("#remotePassword", "Enter");
+    await page.click("[data-panel=cli]");
+    for (const line of ["memory", "get adc.multiplier", "set txdelay ", "set direct.txdelay ",
+        "set int.thresh ", "set agc.reset.interval ", "gps sync"]) {
+      await page.fill("#command", line.slice(0, -1));
+      await page.locator("#suggestions b").getByText(line, {exact:true}).waitFor();
+    }
+    await page.selectOption("#quick", {label:"Change radio"});
+    await page.fill("#command", "169.5,62.5,8,5");
+    await page.click("#cliRun");
+    await page.locator("#question").filter({hasText:"set radio 169.5"}).waitFor();
+  },
+
+  async "local radio starts at 300 MHz"(page) {
+    await login(page);
+    await page.click("[data-view=device]");
+    const valid = value => page.locator("#freq").evaluate((input, value) => {
+      input.value = value;
+      return input.checkValidity();
+    }, value);
+    assert.equal(await valid("299.999"), false);
+    assert.equal(await valid("300"), true);
+    await page.selectOption("#localQuick", {label:"Change radio"});
+    await page.fill("#localCommand", "169.5,62.5,8,5");
+    await page.click("#localCliRun");
+    await page.locator("#question").filter({hasText:"set radio 169.5"}).waitFor();
+    await page.click("#approve");
+    await page.locator("#localTranscript .error").filter({hasText:"Check frequency"}).waitFor();
+    assert(!(await localLines(page)).some(line => line.startsWith("set radio")));
+  },
+
+  async "Meshcomod is a chat only"(page) {
+    await login(page);
+    await page.click("[data-view=contacts]");
+    await page.locator("#resultCount").getByText("4 saved contacts").waitFor();
+    const row = page.locator("#contact-" + meshcomod);
+    assert.equal(await row.locator(".favorite").count(), 0);
+    await row.locator(".summary").click();
+    await page.locator("#contactsTitle").getByText("Meshcomod").waitFor();
+    for (const id of ["editContact", "removeContact", "clearPath", "advertPath", "broadcastContact",
+        "permit-0", "savePermissions", "telemetrySettings", "record-star-" + meshcomod]) {
+      assert.equal(await page.locator("#" + id).count(), 0, id);
+    }
+    assert.doesNotMatch(await page.textContent("#contactInfo"), /Routing|Telemetry|Last advert/);
+    await page.click("#contactChat");
+    assert.equal(await page.locator("#chatActions .favorite").count(), 0);
+    await page.fill("#body", "help");
+    await page.press("#body", "Enter");
+    await page.locator("#log .mine").getByText(/Confirmed/).waitFor();
+    await page.locator("#log .message:not(.mine)").filter({hasText:"wifi scan"}).first().waitFor();
+    // A second round of pushes, for the live message check below.
+    await page.waitForTimeout(1500);
+    assert.doesNotMatch(await page.textContent("#log"), /repeat|SNR|Direct|path/i);
+    assert.equal(await page.locator("#log .path, #log .resend").count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.unsolicited), []);
+  },
+
+  async "Meshcomod names no hop"(page) {
+    await page.addInitScript(() => window.rewrite = data => {
+      // River's first hop gets the first byte of the Meshcomod key.
+      if (data[0] === 3 && data[1] === 1) data[36] = 0x4d;
+    });
+    await login(page);
+    await page.click("[data-view=contacts]");
+    await page.locator("#contact-" + "01".repeat(32) + " .summary").click();
+    await page.locator("#contactInfo").getByText("Outbound path · Unknown · 4d → Unknown · 34").waitFor();
+  },
+
+  async "session scope covers every app"(page) {
+    await login(page);
+    await page.click("[data-view=device]");
+    assert.match(await page.textContent("#override small"), /Applies to every app connected to this radio\./);
+  },
+
+  async "help and credit texts"(page) {
+    await page.goto(url);
+    assert.match((await page.textContent("#login p")).replace(/\s+/g, " "),
+      /Run get web\.password over USB or Bluetooth to see it\./);
+    await login(page);
+    await page.click("[data-view=device]");
+    const about = await page.textContent("#browser");
+    assert.match(about, /Page based on the companion web client by agessaman \(MIT\)\./);
+    assert.match(about, /agessaman\/MeshCore/);
+    assert.equal(await page.locator("#browser a").count(), 0);
+  },
+
+  async "0 mV is no battery"(page) {
+    await page.addInitScript(() => window.rewrite = data => {
+      if (data[0] === 12) data.fill(0, 1, 3);
+      if (data[0] === 24 && data[1] === 0) data.fill(0, 2, 4);
+      if (data[0] === 0x87) data.fill(0, 8, 10);
+    });
+    await login(page);
+    assert(await page.isHidden("#voltage"));
+    await page.click("[data-view=device]");
+    await page.locator("#stats dt").getByText("Uptime", {exact:true}).waitFor();
+    assert.doesNotMatch(await page.textContent("#details"), /Battery/);
+    assert.doesNotMatch(await page.textContent("#stats"), /Battery|Unavailable|0 V/);
+    await page.click("[data-view=chats]");
+    await page.click("#threads strong:text-is('Summit')");
+    await page.fill("#remotePassword", "admin");
+    await page.press("#remotePassword", "Enter");
+    await page.click("#refreshRemote");
+    await page.locator("#reportRows").getByText("Noise floor").waitFor();
+    assert.doesNotMatch(await page.textContent("#reportRows"), /Battery|0\.000 V/);
+  },
+
+  async "mock answers like the firmware"(page) {
+    await page.goto(url);
+    const replies = await page.evaluate(async key => {
+      await fetch("/api/login", {method:"POST", body:new URLSearchParams({password:"meshcore"})});
+      const session = await (await fetch("/api/session")).json();
+      const {ticket} = await (await fetch("/api/ws-ticket", {method:"POST"})).json();
+      const socket = new WebSocket("ws://" + location.hostname + ":" + session.ws_port + session.ws_path +
+        "?t=" + ticket, "meshcore-companion-v1");
+      socket.binaryType = "arraybuffer";
+      const queue = [];
+      let wake;
+      socket.onmessage = event => {
+        const data = new Uint8Array(event.data);
+        if (data[0] >= 128) return;
+        queue.push([...data]);
+        wake?.();
+      };
+      await new Promise(resolve => socket.onopen = resolve);
+      const read = async () => {
+        while (!queue.length) await new Promise(resolve => wake = resolve);
+        return queue.shift();
+      };
+      const ask = data => {
+        socket.send(Uint8Array.from(data));
+        return read();
+      };
+      const cli = async line => {
+        const data = await ask([66, ...new TextEncoder().encode(line)]);
+        return [data[0], new TextDecoder().decode(Uint8Array.from(data.slice(1)))];
+      };
+      const bytes = key.match(/../g).map(pair => parseInt(pair, 16));
+      const out = {version:(await ask([22, 3]))[1], unknown:await ask([200]),
+        lookup:await ask([30, ...bytes]),
+        // 200 MHz, 62.5 kHz, SF8, CR5
+        lowFrequency:await ask([11, 0x40, 0x0d, 0x03, 0, 0x24, 0xf4, 0, 0, 8, 5])};
+      const start = await ask([4]);
+      out.count = start[1];
+      out.contacts = [];
+      for (let row = await read(); row[0] === 3; row = await read()) {
+        out.contacts.push(row.slice(1, 33).map(b => b.toString(16).padStart(2, "0")).join(""));
+      }
+      out.cli = [];
+      for (const line of ["memory", "gps", "set txdelay 1", "get web.password", "set ws.auth ticket", "xx|get tx"]) {
+        out.cli.push(await cli(line));
+      }
+      socket.close();
+      return out;
+    }, meshcomod);
+    assert.equal(replies.version, 27);
+    assert.deepEqual(replies.unknown, [1, 1]);
+    assert.deepEqual(replies.lookup, [1, 2]);
+    assert.deepEqual(replies.lowFrequency, [1, 6]);
+    assert.equal(replies.contacts.length, replies.count + 1);
+    assert.equal(replies.contacts.at(-1), meshcomod);
+    assert.deepEqual(replies.cli.map(([code]) => code), [29, 29, 29, 29, 29, 29]);
+    assert.deepEqual(replies.cli.map(([, text]) => text), ["Unknown command", "Unknown command",
+      "Error: unsupported", "ERR: only over USB or Bluetooth", "ERR: only over USB or Bluetooth",
+      "xx|> 17"]);
+  },
+
+  // Keep this one last: it renames the node and adds a contact and a channel.
+  async "names with markup stay text"(page) {
+    const bad = "<img src=x onerror=self.p=1>";
+    await page.addInitScript(bad => window.rewrite = data => {
+      // Replace the text of every incoming message.
+      const head = data[0] === 17 ? 11 : data[0] === 16 ? 16 : 0;
+      if (!head) return;
+      const text = new TextEncoder().encode(data[0] === 17 ? bad + ": hi @[" + bad + "]" : bad);
+      return Uint8Array.of(...data.slice(0, head), ...text);
+    }, bad);
+    const clean = async () => {
+      assert.equal(await page.locator("img").count(), 0);
+      assert.equal(await page.evaluate(() => window.p), undefined);
+    };
+    const shows = selector => page.locator(selector).filter({hasText:bad}).first().waitFor();
+    await login(page);
+    await page.click("[data-view=device]");
+    await page.fill("#name", bad);
+    await page.click("#identity button");
+    await shows("#node");
+    await page.click("[data-view=contacts]");
+    await page.click("#newContact");
+    await page.fill("#contactKey", "ee".repeat(32));
+    await page.fill("#contactName", bad);
+    await page.click("#saveContact");
+    await shows("#contactsTitle");
+    await page.click("[data-view=channels]");
+    await page.click("#newChannel");
+    await page.click("#byKey");
+    await page.fill("#channelName", bad);
+    await page.fill("#secret", "cd".repeat(16));
+    await page.click("#saveChannel");
+    await shows("#channelsTitle");
+    await page.click("#channelChat");
+    await page.fill("#body", bad);
+    await page.press("#body", "Enter");
+    await shows("#log .mine");
+    await clean();
+    // Everything now comes back from the radio.
+    await page.reload();
+    await connected(page);
+    await shows("#node");
+    await shows("#threads strong");
+    await page.click("#threads strong:text-is('Public')");
+    await shows("#log .message:not(.mine) .sender");
+    await shows("#log .message:not(.mine) .mention");
+    await clean();
+    for (const view of ["contacts", "channels", "device"]) {
+      await page.click("[data-view=" + view + "]");
+      await shows("#" + view);
+      await clean();
+    }
+  }
+};
+
+(async () => {
+  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome"});
+  let failed = 0;
+  for (const [name, body] of Object.entries(cases)) {
+    const page = await browser.newPage({viewport:{width:1280, height:800}});
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(8000);
+    const start = Date.now();
+    try {
+      await body(page);
+      assert.deepEqual(errors, []);
+      console.log("ok   " + name + " (" + ((Date.now() - start) / 1000).toFixed(1) + " s)");
+    } catch (error) {
+      failed++;
+      console.log("FAIL " + name);
+      console.log(error.stack);
+      if (errors.length) console.log(errors);
+    } finally {
+      // Free the radio for the next case, also when this one left a dialog open.
+      await page.evaluate(() => fetch("/api/logout", {method:"POST"})).catch(() => {});
+      await page.close();
+    }
+  }
+  await browser.close();
+  if (failed) {
+    console.log(failed + " of " + Object.keys(cases).length + " cases failed");
+    process.exitCode = 1;
+  } else console.log("All " + Object.keys(cases).length + " cases passed.");
+})();

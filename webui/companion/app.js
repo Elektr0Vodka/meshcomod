@@ -668,7 +668,9 @@
   const timeOnly = time => timeFormat.format(time*1000);
   const day = time => dateFormat.format(time*1000);
   const hops = path => countLabel(path & 63, "hop");
-  const route = contact => !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
+  const {isMeshcomod} = Companion;
+  const route = contact => isMeshcomod(contact.key) ? "This radio" :
+    !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
   function badge(type) {
     const channel = type === "channel";
     const name = channel ? "Channel" : types[type] || types[0];
@@ -788,12 +790,15 @@
     const group = typeof message.id === "number";
     const split = message.body.indexOf(": ");
     if (group && split <= 0) return;
-    const matches = [...contacts.values()].filter(c => group ? c.name === message.body.slice(0,split) : prefix(c) === message.id);
+    const matches = [...contacts.values()].filter(c => group ?
+      !isMeshcomod(c.key) && c.name === message.body.slice(0,split) : prefix(c) === message.id);
     if (matches.length === 1) return matches[0];
   }
 
   function hashNames(hash) {
-    const matches = [self,...contacts.values(),...discovered.values()].filter(c => c.key.startsWith(hash));
+    // No hop can be Meshcomod: it is not a node.
+    const matches = [self,...contacts.values(),...discovered.values()]
+      .filter(c => c.key.startsWith(hash) && !isMeshcomod(c.key));
     const names = matches.map(contactNameOf);
     return names.length > 1 ? "Ambiguous · " + names.join(" / ") : names[0];
   }
@@ -1009,7 +1014,9 @@
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
-      if (contact) actions.append(starButton(contact));
+      // Meshcomod messages never went over the air: no star, path or SNR.
+      const own = !group && isMeshcomod(active);
+      if (contact && !own) actions.append(starButton(contact));
       if (contact?.type === 3) actions.append(action(admin ? "Chat" : "Manage",() => {
         roomChat = admin;
         renderChat();
@@ -1037,14 +1044,14 @@
         row.append(messageText(split > 0 ? message.body.slice(split+2) : message.body));
         const meta = element("small",timeOnly(message.time));
         if (message.status) delivery(meta,message);
-        if (message.path !== undefined) {
+        if (message.path !== undefined && !own) {
           const path = element("button",pathLabel(message),"inline path");
           path.title = "View message path";
           path.setAttribute("aria-haspopup","dialog");
           path.onclick = () => viewPath(message,group ? sender : contact?.name);
           meta.append(" · ",path);
         }
-        if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
+        if (message.snr != null && !own) meta.append(" · SNR " + message.snr + " dB");
         row.append(meta);
         log.append(row);
         if (row.dataset.seq === messageFocus) row.querySelector(focused.classList.contains("sender") ? ".sender" : ".path, .resend")?.focus({preventScroll:true});
@@ -1093,7 +1100,8 @@
     if (group) message.fromName = self.name;
     else {
       const contact = messageContact(message);
-      if (contact) message.outPath = storedPath(contact);
+      // The radio answers its own chat itself, so no repeater can be heard.
+      if (contact) message.outPath = isMeshcomod(contact.key) ? [] : storedPath(contact);
     }
     append(message);
     if (resend) {
@@ -1122,6 +1130,7 @@
     }
   }
 
+  const storedCount = () => [...contacts.keys()].filter(key => !isMeshcomod(key)).length;
   const updating = new Set();
   async function changeContact(key, make) {
     if (updating.has(key)) throw Error("Wait for the contact update to finish.");
@@ -1143,7 +1152,7 @@
       if (data) {
         // Promoted slots bypass the normal capacity check. The next boot
         // loads all saved records into the regular table, which must fit.
-        if (!latest?.type && (latest || current.promoted.size) && device.maxContacts && contacts.size >= device.maxContacts) {
+        if (!latest?.type && (latest || current.promoted.size) && device.maxContacts && storedCount() >= device.maxContacts) {
           throw Error("Contact storage full. Remove a contact to make space.");
         }
         await current.request(data);
@@ -1511,20 +1520,25 @@
   function contactDetails(contact, saved) {
     const {key} = contact, name = contactNameOf(contact), id = "contact-" + key;
     const header = recordHeader("contacts", name, types[contact.type] || types[0], badge(contact.type), id + "-open");
+    const own = isMeshcomod(key);
     const box = container("recordContent", header);
     const actions = container("actions");
     if (saved) {
-      header.lastChild.append(starButton(contact,"record"));
+      if (!own) header.lastChild.append(starButton(contact,"record"));
       if (contact.type !== 2) actions.append(control("contactChat","Chat",name,() =>
         directoryChat("contacts",prefix(contact),"contactChat"),"primary"));
       if (managed(contact)) actions.append(control("manageContact","Manage",name,() =>
         directoryChat("contacts",prefix(contact),"manageContact",true),contact.type === 2 ? "primary" : ""));
-      const edit = control("editContact","Edit contact",name,() => editContact(contact));
-      edit.setAttribute("aria-haspopup","dialog");
-      actions.append(edit);
+      if (!own) {
+        const edit = control("editContact","Edit contact",name,() => editContact(contact));
+        edit.setAttribute("aria-haspopup","dialog");
+        actions.append(edit);
+      }
     } else actions.append(control("addHeard","Add contact",name,() => addHeard(contact),"primary"));
     box.append(actions,element("h3","Identity"),element("small","Public key"),element("code",key));
     if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon));
+    // Meshcomod is a chat only: nothing to route, permit, share or remove.
+    if (own) return box;
     box.append(element("small","Last advert · " + (contact.advert ? stamp(contact.advert) : "Unknown")));
     if (!saved) return box;
 
@@ -1598,7 +1612,8 @@
     const saved = all.filter(matches), heard = [...discovered.values()].filter(matches);
     const count = saved.length + heard.length;
     const filtered = filter || query;
-    $("resultCount").textContent = filtered ? countLabel(count, "result") : countLabel(saved.length, "saved contact");
+    $("resultCount").textContent = filtered ? countLabel(count, "result") :
+      countLabel(saved.filter(c => !isMeshcomod(c.key)).length, "saved contact");
     $("heardHeading").hidden = !heard.length;
     $("heardHeading").textContent = "Newly heard · " + heard.length;
     $("noContacts").hidden = !!count;
@@ -1620,12 +1635,14 @@
         const key = contact.key, id = "contact-" + key, name = contactNameOf(contact);
         const ageText = age(contact.advert);
         const label = name + " · " + (types[contact.type] || types[0]) + " · " + prefix(contact);
-        const row = entry(id,label,badge(contact.type),name,route(contact) + " · " + ageText,
+        const own = isMeshcomod(key);
+        const row = entry(id,label,badge(contact.type),name,own ? route(contact) : route(contact) + " · " + ageText,
           {label:"Contact info",fn:() => viewRecord("contacts",key)}, key === selection.contacts);
         if (contact.advert) row.querySelector("small").title = "Last advert · " + stamp(contact.advert);
         const manage = contact.type === 2;
         if (contacts.has(key)) {
-          row.append(starButton(contact,"list"),control(id + "-chat",manage ? "Manage" : "Chat",label,
+          if (!own) row.append(starButton(contact,"list"));
+          row.append(control(id + "-chat",manage ? "Manage" : "Chat",label,
             () => directoryChat("contacts",prefix(contact),id + "-chat",manage),"link"));
         } else row.append(control(id + "-add","Add contact",label,() => addHeard(contact),"link"));
         list.append(row);

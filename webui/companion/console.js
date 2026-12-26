@@ -18,7 +18,7 @@ function addSettings(table, keys) {
   return table;
 }
 
-function setupConsole({form, prefix = "", limit, element, confirmAction, actions, active, question, send, isPrivate}) {
+function setupConsole({form, prefix = "", limit, element, confirmAction, actions, active, question, send, isPrivate, minFreq = 150}) {
   const fields = {};
   const content = document.getElementById("consoleTemplate").content.cloneNode(true);
   for (const field of content.querySelectorAll("[id]")) {
@@ -273,7 +273,7 @@ function setupConsole({form, prefix = "", limit, element, confirmAction, actions
       if (start === "set radio ") {
         const [freq,bw] = value.split(",").map(Number);
         if (!/^\d+(\.\d+)?,\d+(\.\d+)?,([5-9]|1[0-2]),[5-8]$/.test(value) ||
-          freq < 150 || freq > 2500 || bw < 7 || bw > 500) throw Error("Check frequency, bandwidth, SF and coding rate.");
+          freq < minFreq || freq > 2500 || bw < 7 || bw > 500) throw Error("Check frequency, bandwidth, SF and coding rate.");
       }
       if (["set tx ","set flood.max ","set advert.interval "].includes(start)) {
         const n = Number(value);

@@ -5,7 +5,7 @@
 function statusRows({remote, core = remote, radio = remote, packets = remote}) {
   const device = [], traffic = [];
   const flags = core && ["Error flags", "0x" + core.errors.toString(16)];
-  if (remote) device.push(["Battery", (remote.mv/1000).toFixed(3) + " V"]);
+  if (remote?.mv) device.push(["Battery", (remote.mv/1000).toFixed(3) + " V"]);
   if (core) {
     device.push(["Uptime", Math.floor(core.uptime/3600) + " h " + Math.floor(core.uptime/60)%60 + " min"],
       ["TX queue", core.queue]);
@@ -104,16 +104,17 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     $("voltage").hidden = !mv;
     $("voltage").lastElementChild.textContent = mv ? (mv/1000).toFixed(2) + " V" : "";
     $("sync").hidden = !clock;
-    const voltage = ["Battery", mv ? mv + " mV" : "Unavailable"];
+    // 0 mV means the board reports no battery.
+    const voltage = mv ? [["Battery", mv + " mV"]] : [];
     readings($("details"), [
       ["Model", device.model], ["Firmware", device.firmware || firmware], ["Build", device.build],
       ["Protocol", version], ["Contact capacity", device.maxContacts], ["Channel slots", device.maxChannels],
-      voltage,
+      ...voltage,
       ["Storage", battery?.total ? battery.used + " of " + battery.total + " KB" : undefined],
       ["Device time", clock ? new Date(clock.time*1000).toLocaleString() : undefined]
     ].filter(([,value]) => value !== undefined && value !== ""));
     const rows = statusRows({core, radio, packets});
-    readings($("stats"), rows.length ? rows : [voltage]);
+    readings($("stats"), rows.length ? rows : voltage);
     if (!battery && !core && !radio && !packets) return "Stats unavailable.";
     return "Stats updated.";
   }
@@ -125,7 +126,13 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const scope = await read(cmd.scope(), 28);
   const repeat = device.repeat === undefined ? null : await read(cmd.repeatRanges(), 26);
   if (!isCurrent()) return;
-  if (version >= 14) setupLocalConsole({link, $, element, confirmAction, isCurrent});
+  if (version >= 14) {
+    // Only a board with a switchable front-end amplifier answers this with on or off.
+    const probe = await read(cmd.localCli("get radio.fem.rxgain"),29);
+    if (!isCurrent()) return;
+    const fem = /^> (on|off)$/.test(probe?.body);
+    setupLocalConsole({link, $, element, confirmAction, isCurrent, fem});
+  }
   $("key").value = self.key;
   $("key").onclick = () => $("key").select();
   $("sensors").replaceChildren();
@@ -397,12 +404,29 @@ async function setupSettings({link, device, self, firmware, $, element, readings
 
 // Only what MyMesh::handleCommand and the board answer. The Meshcomod chat and the USB
 // rescue console have commands of their own.
-function localCommands() {
+function localCommands(fem) {
   const table = [
     ["ver","Firmware version"], ["board","Board and hardware"], ["get freq","Frequency in MHz"],
     ["get mac","Wi-Fi and Bluetooth address"], ["get wifi.status","Wi-Fi connection"],
     ["get wifi.ip","Wi-Fi address"], ["set wifi.pwd ","Change Wi-Fi password"],
-    ["set wifi.clear","Erase Wi-Fi settings"], ["set pin ","Change Bluetooth PIN"],
+    ["set wifi.clear","Erase Wi-Fi settings"], ["wifi.apply","Reconnect with the saved Wi-Fi"],
+    ["set pin ","Change Bluetooth PIN"],
+    ["get snmp.status","SNMP agent state"], ["set snmp.community ","Change SNMP community"],
+    ["get web.status","Web server state"], ["get web.enabled","Is the web server on"],
+    ["set web.enabled 0","Turn the web server off"], ["set web.enabled 1","Turn the web server on"],
+    ["get ws.auth","Companion WebSocket access"],
+    ["filter","Receive filter summary"], ["filter help","Receive filter help"],
+    ["filter on","Enable the receive filter"], ["filter off","Disable the receive filter"],
+    ["filter reset","Erase the filter settings"], ["filter stats","Hidden packet counts"],
+    ["filter stats malformed","Hidden as malformed"], ["filter stats age","Hidden by age"],
+    ["filter stats path","Hidden by path"], ["filter stats sender","Hidden by sender"],
+    ["filter stats text","Hidden by text"], ["filter malformed on","Hide malformed packets"],
+    ["filter malformed off","Keep malformed packets"], ["filter age ","Minutes, or off"],
+    ["filter path list","Blocked path hashes"], ["filter path add ","Block a path hash"],
+    ["filter path remove ","Unblock a path hash"], ["filter sender list","Blocked senders"],
+    ["filter sender add ","Block a sender"], ["filter sender remove ","Unblock a sender"],
+    ["filter text list","Blocked text"], ["filter text add ","Block a text"],
+    ["filter text remove ","Unblock a text"],
     ["reboot","Restart the radio"], ["poweroff","Power off"], ["shutdown","Power off"]
   ];
   // Not the radioKeys of the repeater console: that node runs other firmware.
@@ -412,8 +436,9 @@ function localCommands() {
     ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
     ["multi.acks","Extra acknowledgments"], ["path.hash.mode","Path hash mode","0 1 2"],
     ["wifi.ssid","Wi-Fi network"], ["wifi.enabled","Wi-Fi at startup","0 1"],
-    ["tz.offset","UTC offset in hours"]
+    ["tz.offset","UTC offset in hours"], ["snmp","SNMP agent","on off"]
   ];
+  if (fem) keys.push(["radio.fem.rxgain","Front-end RX gain","on off"]);
   return addSettings(table,keys);
 }
 
@@ -424,7 +449,7 @@ function localCommand(line) {
   return {command, disconnect, tag:line.slice(0,line.length - command.length)};
 }
 
-function setupLocalConsole({link, $, element, confirmAction, isCurrent}) {
+function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
   const session = {lines:[], history:[]};
   const actions = [
     ["Read name","get name"], ["Read radio","get radio"],
@@ -434,13 +459,14 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent}) {
   ];
   const cli = setupConsole({
     form:$("localConsoleForm"), prefix:"local", limit:175, element, confirmAction, actions, active:isCurrent,
+    minFreq:300,
     isPrivate:line => /set pin /i.test(line),
     question(line,secret) {
       const {command,disconnect} = localCommand(line);
       if (disconnect === "poweroff") return "Power off this radio and disconnect all sessions?";
       if (disconnect === "reboot") return "Reboot this radio and disconnect all sessions?";
       if (secret) return command.startsWith("get ") ? "Show the private reply on this screen?" : "Send this private command to your radio?";
-      if (/^set (radio |wifi\.)/.test(command)) {
+      if (/^(set (radio |wifi\.|web\.enabled 0)|wifi\.(apply|clear)|filter reset$)/.test(command)) {
         return "Run “" + command + "” on this radio?";
       }
     },
@@ -476,10 +502,11 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent}) {
     }
   });
   cli.select(session,{
-    title:() => "Local radio · " + $("node").textContent, table:localCommands(), firmware:"board and firmware",
+    title:() => "Local radio · " + $("node").textContent, table:localCommands(fem), firmware:"board and firmware",
     about:"ver / board            Firmware and hardware",
     examples:["get radio              Radio settings",
-      "get wifi.status        Wi-Fi connection"]
+      "get wifi.status        Wi-Fi connection",
+      "filter                 Receive filter summary"]
   });
   cli.show();
 }

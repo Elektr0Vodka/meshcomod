@@ -26,8 +26,21 @@ from generate_companion_web import shipped_page, compress, etag
 
 PROTOCOL = "meshcore-companion-v1"
 OK = bytes([0])
+UNSUPPORTED = bytes([1, 1])
 MISSING = bytes([1, 2])
 INVALID = bytes([1, 6])
+# Command codes this mock knows. Any other code gets "unsupported command", as on the radio.
+COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 26, 27, 29, 30, 31, 32,
+            37, 38, 39, 40, 41, 42, 43, 50, 51, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
+# Meshcomod's own chat: sent after the stored contacts, but not stored (MyMesh::getMeshcomodContact).
+MESHCOMOD = b"MESHCM" + bytes(26)
+MESHCOMOD_CONTACT = struct.pack("<32sBBB64s32sIiiI", MESHCOMOD, 1, 0, 255, bytes(64), b"Meshcomod", 0, 0, 0, 0)
+HELP = ("help\nstatus\nota start\nota check\nota update\nota url <https://...bin>\nota netdiag\n"
+        "ota status\nwifi scan\nwifi use <n>\nwifi set ssid <v>\nwifi set pwd <v>\nwifi status\n"
+        "wifi on\nwifi off\nwifi apply\nwifi clear\ntcp on\ntcp off\ntcp status\nble on\n"
+        "ble off\nble status\nmac")
+# MyMesh::handleCommand: settings the companion has no field for.
+UNSUPPORTED_KEYS = ("int.thresh", "agc.reset.interval", "txdelay", "direct.txdelay")
 
 
 def now():
@@ -127,131 +140,12 @@ def pad(body):
     return body + bytes(-(len(body) + 4) % 16)
 
 
-class Observer:
-    # Two pages of real preset names, including both virtual presets.
-    presets = ("analyzer-us analyzer-eu nz-analyzer meshmapper meshrank waev meshomatic "
-               "cascadiamesh tennmesh nashmesh ctmesh chimesh meshat.se eastidahomesh "
-               "coloradomesh dutchmeshcore-1 dutchmeshcore-2 inwmesh mesh-chaun14 "
-               "westmichmesh meshsonar custom none").split()
-
-    def __init__(self):
-        self.settings = {"packets": "on", "origin": "Trailhead", "iata": "SEA", "status": "on",
-                         "raw": "off", "tx": "advert", "rx": "on", "advert.verify": "on", "interval": "5"}
-        self.slots = [dict(preset=name, server="", port="0", username="", password="", token="",
-                           topic="", iata="", audience="")
-                      for name in ("analyzer-us", "custom", "meshrank", "none", "none", "none")]
-        self.slots[1].update(server="mqtts://broker.example", port="8883", username="observer",
-                             password="mock-broker-secret")
-
-    def state(self, slot):
-        name = slot["preset"]
-        if name == "none":
-            return "not configured"
-        if ((name == "meshrank" and not slot["token"]) or
-                (name != "meshrank" and (slot["iata"] or self.settings["iata"]) in ("", "XXX")) or
-                (name == "inwmesh" and not slot["username"]) or
-                (name in ("inwmesh", "mesh-chaun14") and not slot["password"])):
-            return "wait"
-        if name == "custom":
-            return "disc" if slot["server"] else "not configured"
-        return "ok"
-
-    def summary(self, stats):
-        status, counts, down = "", "", 0
-        for i, slot in enumerate(self.slots, 1):
-            state = self.state(slot)
-            if state != "not configured":
-                status += f", {i}: {slot['preset']} ({state})"
-            if state == "ok":
-                counts += f" s{i}=412/0"
-            elif state == "disc":
-                down += 1
-                counts += f" s{i}=37/2!"
-        if stats:
-            outage = f" down={down}" if down else ""
-            return f"> Free=91816 Max=40960 q:2/32 Outbox=128 drops=0/1 filt=4{outage} |{counts}"[:159]
-        return f"> msgs: {self.settings['status']}{status}, q:2"[:159]
-
-    def command(self, line):
-        verb, target, arg = (line.split(" ", 2) + [""])[:3]
-        prefix, _, key = target.partition(".")
-        if prefix == "mqtt":
-            if verb == "get":
-                if key == "presets":
-                    start = int(arg) if arg.isdecimal() and len(arg) <= 3 else 0
-                    if start >= len(self.presets):
-                        return f"Error: preset list start must be 0-{len(self.presets) - 1}"
-                    page = ""
-                    for i in range(start, len(self.presets)):
-                        name = self.presets[i]
-                        if len(page) + 1 + len(name) >= 142:
-                            return page + f"... next:{i}"
-                        page += ("," if page else "") + name
-                    return page
-                if key in ("stats", "status"):
-                    return self.summary(key == "stats")
-                if key == "interval":
-                    return f"> {self.settings[key]} minutes ({int(self.settings[key]) * 60000} ms)"
-                if key == "origin" and not self.settings[key]:
-                    return "> Trailhead"
-                if key in self.settings:
-                    return "> " + self.settings[key]
-            elif key in self.settings:
-                if key == "interval" and (not arg.isdecimal() or not 1 <= int(arg) <= 60):
-                    return "Error: interval must be between 1-60 minutes"
-                if key == "iata" and arg and (len(arg) != 3 or not arg.isascii() or not arg.isalnum()):
-                    return "Error: IATA code must be exactly 3 letters/digits (e.g. DEN)"
-                self.settings[key] = arg.upper() if key == "iata" else arg
-                if key == "interval":
-                    return f"OK - interval set to {arg} minutes ({int(arg) * 60000} ms), bridge restarted"
-                return "OK - IATA cleared" if key == "iata" and not arg else "OK"
-            return "Unknown command"
-        if len(prefix) != 5 or prefix[-1] not in "123456":
-            return "Unknown command"
-        index = int(prefix[-1])
-        slot = self.slots[index - 1]
-        if verb == "get" and key == "diag":
-            state = self.state(slot)
-            extra = {"ok": ", no errors", "disc": ", dc:2, first_disc:83s"}.get(state, "")
-            return f"> mqtt{index}: {state}{extra}"
-        if key not in slot:
-            return "??: " + target
-        if verb == "get":
-            defaults = {"topic": "(default: meshcore/{iata}/{device}/{type})", "token": "(not set)",
-                        "iata": f"(not set - using mqtt.iata: {self.settings['iata'] or 'not set'})",
-                        "audience": "(not set - custom slots use username/password auth)"}
-            return "> " + (slot[key] or defaults.get(key, ""))
-        if key == "preset":
-            if arg not in self.presets:
-                return "Error: unknown preset. Use 'get mqtt.presets'"
-            for i, other in enumerate(self.slots, 1):
-                if i != index and arg not in ("none", "custom") and other["preset"] == arg:
-                    return f"Error: preset '{arg}' is already assigned to slot {i}"
-        if key == "port" and (not arg.isdecimal() or not 1 <= int(arg) <= 65535):
-            return "Error: port must be between 1 and 65535"
-        if key == "topic" and slot["preset"] != "custom":
-            return "Error: topic template only applies to custom preset slots"
-        if key == "iata":
-            if arg and (len(arg) != 3 or not arg.isascii() or not arg.isalnum()):
-                return "Error: IATA code must be exactly 3 letters/digits (e.g. DEN)"
-            arg = arg.upper()
-        slot[key] = arg
-        if key == "token":
-            return f"OK - slot {index} token set"
-        if key == "iata":
-            return f"OK - slot {index} IATA: {arg}" if arg else f"OK - slot {index} IATA cleared (using mqtt.iata)"
-        if key == "audience":
-            return f"OK - slot {index} JWT audience: {arg}" if arg else f"OK - slot {index} JWT audience cleared (using username/password auth)"
-        if key in ("preset", "topic"):
-            return f"OK - slot {index} {key}: {arg}"
-        return "OK"
-
-
 class Radio:
     def __init__(self, password="meshcore"):
-        self.observer = Observer()
         self.password = password
-        self.revoked = False
+        self.settings = {"af": "1", "dutycycle": "50.0%", "rxdelay": "0", "multi.acks": "0", "cad": "on",
+                         "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
+                         "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off", "web.enabled": "1"}
         self.name = b"Trailhead"
         self.power = 17
         self.location = struct.pack("<ii", 47500000, -122250000)
@@ -325,53 +219,78 @@ class Radio:
         if len(data) > 4 and data[2:3] == b"|":
             tag, data = data[:3], data[3:]
         line = data.decode(errors="replace")
-        freq, bw, sf, cr = struct.unpack("<IIBB", self.params)
-        replies = {
-            "ver": "1.0 mock (Build: 3 Dec 2026)", "board": "ESP32 Mock",
-            "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
-            "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
-            "get link.status": "> ethernet: connected, IP: 127.0.0.1",
-            "get wifi.status": "> n/a (ethernet selected; use get link.status)", "get wifi.ip": "> 127.0.0.1",
-            "get wifi.pwd": "> mock-wifi-secret", "get web.password": "> " + self.password,
-            "clear crash": "OK - crash dump cleared"
-        }
-        reply = replies.get(line, "Unknown command")
         if line in ("reboot", "shutdown", "poweroff"):
             self.restarting = True
             return []
-        if line.startswith(("get mqtt", "set mqtt")):
-            reply = self.observer.command(line)
-        elif line == "web.password reset" or line.startswith("set web.password "):
-            password = secrets.token_hex(6) if line == "web.password reset" else line[17:]
-            if 8 <= len(password.encode()) <= 64:
-                self.password = password
-                self.revoked = True
-                return []
-            reply = "Error: web.password must be 8-64 characters"
-        elif line.startswith("set name ") and 0 < len(data[9:]) <= 31:
+        return [bytes([29]) + tag + self.cli(line, data).encode()]
+
+    def cli(self, line, data):
+        """The replies of MyMesh::handleCommand and the V4 board for what the page sends."""
+        verb, key, value = (line.split(" ", 2) + ["", ""])[:3]
+        # Over a browser connection the web password and the ticket setting stay closed.
+        if "web.password" in line or line.startswith("set ws.auth "):
+            return "ERR: only over USB or Bluetooth"
+        if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
+            return "Error: unsupported"
+        freq, bw, sf, cr = struct.unpack("<IIBB", self.params)
+        replies = {
+            "ver": "1.0 mock-dmc-filter (Build: 3 Dec 2026)", "board": "ESP32 Mock",
+            "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
+            "get freq": f"> {freq / 1000:g}", "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
+            "get mac": "> wifi=AA:BB:CC:DD:EE:01 ble=AA:BB:CC:DD:EE:02",
+            "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1", "get wifi.pwd": "> mock-wifi-secret",
+            "get path.hash.mode": f"> {self.path_mode}", "get ws.auth": "> open",
+            "get snmp.status": "> off", "get snmp.community": "> mock-community",
+            "get web.status": "> on, http://127.0.0.1, 1 browser, heap 91816, largest 40960, lowest 30000",
+            "set wifi.clear": "> wifi config cleared", "wifi.apply": "OK",
+            "filter": "> Filter off: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ]",
+            "filter on": "> Filter: on", "filter off": "> Filter: off", "filter reset": "> Filter: preferences reset",
+        }
+        if line in replies:
+            return replies[line]
+        if verb == "get" and key in self.settings and not value:
+            return "> " + self.settings[key]
+        if line.startswith("set name ") and 0 < len(data[9:]) <= 31:
             self.name = data[9:]
-            reply = "OK"
-        elif line.startswith("set tx "):
+            return "OK"
+        if line.startswith("set tx "):
             try:
-                self.power = max(-128, min(127, int(line[7:])))
-                reply = "OK"
+                dbm = int(value)
             except ValueError:
-                return [INVALID]
-        return [bytes([29]) + tag + reply.encode()]
+                dbm = 0  # atoi
+            if not -9 <= dbm <= 22:
+                return "Error, must be -9 to 22"
+            self.power = dbm
+            return "OK"
+        if line.startswith("set wifi.pwd "):
+            return "> wifi.pwd updated, reconnecting"
+        if line.startswith("set wifi.ssid "):
+            self.settings["wifi.ssid"] = line[14:]
+            return f"> wifi.ssid is now {line[14:]} (set wifi.pwd too)"
+        if line.startswith("set pin "):
+            return f"> pin is now {int(value):06d}" if value.isdecimal() else "> pin is now 000000"
+        if line.startswith("set snmp.community "):
+            return "> snmp.community updated"
+        if verb == "set" and key in self.settings and value:
+            self.settings[key] = value
+            return f"OK - LoRa FEM RX gain {value}" if key == "radio.fem.rxgain" else "OK"
+        return "Unknown command"
 
     def command(self, data, writer):
         code, arg = data[0], data[1:]
         if code == 66 and len(arg) >= 2:
             return self.local_cli(arg)
+        if code == 2 and data[7:13] == MESHCOMOD[:6]:
+            return self.meshcomod(data[3:7], data[13:].decode(errors="replace"))
         if code == 22 and len(arg) == 1:
-            return [struct.pack("<4BI12s40s20sBB", 13, 14, 32, len(self.slots), self.pin,
+            return [struct.pack("<4BI12s40s20sBB", 13, 27, 32, len(self.slots), self.pin,
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
             return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
             rows = [row for key, row in self.people.items() if key not in self.anon_slots]
-            return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows),
+            return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows + [MESHCOMOD_CONTACT]),
                     struct.pack("<BI", 4, now())]
         if code == 10:
             return [self.messages.popleft() if self.messages else bytes([10])]
@@ -532,7 +451,7 @@ class Radio:
             freq, bw, sf, cr, repeat = struct.unpack("<IIBBB", arg)
             if repeat and freq not in (433000, 869495, 918000):
                 return [INVALID]
-            if not (150000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+            if not (300000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
                 return [INVALID]
             self.params, self.repeat = arg[:10], arg[10]
         elif code == 12 and len(arg) == 1:
@@ -543,8 +462,17 @@ class Radio:
                 return [INVALID]
             self.clock_offset = seconds - now()
         elif code != 7 or arg not in (bytes([0]), bytes([1])):
-            return [INVALID]
+            return [INVALID if code in COMMANDS else UNSUPPORTED]
         return [OK]
+
+    def meshcomod(self, timestamp, text):
+        """Accepted and confirmed at once. Replies wait in the queue, one frame per 160 bytes."""
+        reply = "wifi mac: AA:BB:CC:DD:EE:01\nble mac: AA:BB:CC:DD:EE:02" if text == "mac" else HELP
+        while reply:
+            take = len(reply) if len(reply) <= 160 else reply.rfind("\n", 0, 160) + 1
+            self.messages.append(message(MESHCOMOD, reply[:take], path=255))
+            reply = reply[take:]
+        return [struct.pack("<BB4sI", 6, 0, timestamp, 1), bytes([130]) + timestamp + bytes(4), bytes([131])]
 
     async def pushes(self, writer, interval):
         await asyncio.sleep(1)
@@ -757,10 +685,9 @@ class Mock:
                 else:
                     for frame in self.radio.command(data, writer):
                         send_frame(writer, frame)
-                    if self.radio.restarting or self.radio.revoked:
-                        if self.radio.restarting:
-                            self.radio.start = time.monotonic()
-                        self.radio.restarting = self.radio.revoked = False
+                    if self.radio.restarting:
+                        self.radio.start = time.monotonic()
+                        self.radio.restarting = False
                         for session in list(self.sessions):
                             self.revoke(session)
                         return

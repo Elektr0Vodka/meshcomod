@@ -664,7 +664,10 @@ const Companion = (() => {
     }
     return rows;
   }
+  // MyMesh.cpp MESHCOMOD_PUB_KEY_PREFIX ("MESHCM"): the radio's own command chat, listed
+  // with the contacts but not stored.
+  const isMeshcomod = key => key.startsWith("4d455348434d");
   return {cmd, parse, hashtag, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-    aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
+    aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, isMeshcomod};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

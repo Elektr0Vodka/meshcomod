@@ -335,10 +335,8 @@ async function localConsole(page, shot, viewport) {
   await viewport(1440,900);
   await page.click("[data-view=device]");
   await page.click("#sections button:text-is('Local Console')");
-  await page.locator("#observerInfo").waitFor();
   const initial = await page.evaluate(() => window.localFrames);
-  assert.equal(initial[0],"get mqtt.packets");
-  assert(initial.every(line => line.startsWith("get ")));
+  assert.deepEqual(initial,["get radio.fem.rxgain"]);
   await input.fill("get na");
   await input.press("Tab");
   assert.equal(await input.inputValue(),"get name");
@@ -350,10 +348,10 @@ async function localConsole(page, shot, viewport) {
   await page.click("#localCliRun");
   await log.getByText("915.125,62.5,8,5").waitFor();
   await page.selectOption("#localQuick","0");
-  await input.fill("get mqtt.st");
-  await suggestions.getByText("get mqtt.status",{exact:true}).click();
+  await input.fill("get web.st");
+  await suggestions.getByText("get web.status",{exact:true}).click();
   await input.press("Enter");
-  await log.getByText("msgs: on, 1: analyzer-us (ok), 2: custom (disc), 3: meshrank (wait), q:2").waitFor();
+  await log.getByText(/^on, http:.*lowest 30000$/).waitFor();
   await shot("settings-console");
   await page.click("header .theme");
   await shot("settings-console-light");
@@ -364,22 +362,18 @@ async function localConsole(page, shot, viewport) {
   await viewport(390,844);
   await page.selectOption("#jump","localConsole");
   await input.press("Escape");
-  await page.selectOption("#localQuick",{label:"Network status"});
+  await page.selectOption("#localQuick",{label:"Wi-Fi status"});
   await page.click("#localCliRun");
-  await log.getByText("ethernet: connected, IP: 127.0.0.1",{exact:true}).waitFor();
+  await log.getByText("connected",{exact:true}).waitFor();
   await page.selectOption("#localQuick","0");
   await shot("settings-console-mobile");
   await run("xx|reboot");
   await page.locator("#question").filter({hasText:"Reboot"}).waitFor();
   await page.keyboard.press("Escape");
-  await run("set web.password private-example");
-  await page.locator("#question").filter({hasText:"disconnect all sessions"}).waitFor();
+  await run("set wifi.pwd private-example");
+  await page.locator("#question").filter({hasText:"Send this private command"}).waitFor();
   assert.equal(await page.locator("#confirmation").count(),1);
-  assert.match(await page.textContent("#question"),/Change the web password/);
   assert.doesNotMatch(await page.textContent("#question"),/private-example/);
-  await page.keyboard.press("Escape");
-  await run("web.password reset");
-  await page.locator("#question").filter({hasText:"USB access"}).waitFor();
   await shot("settings-console-confirm");
   await page.keyboard.press("Escape");
   await run("get wifi.pwd");
@@ -389,17 +383,17 @@ async function localConsole(page, shot, viewport) {
   await page.waitForFunction(() => !document.querySelector("#privateReply code").textContent);
   await page.click("#localCliCopy");
   const copy = await page.evaluate(() => window.copied);
-  assert.match(copy,/> get link.status\nethernet: connected/);
+  assert.match(copy,/> get wifi.status\nconnected/);
   assert.doesNotMatch(copy,/mock-wifi-secret|private-example/);
   await input.press("ArrowUp");
-  assert.equal(await input.inputValue(),"get link.status");
-  await run("set tx invalid");
-  await log.locator(".error").filter({hasText:"Invalid setting"}).waitFor();
-  await run("clear crash");
+  assert.equal(await input.inputValue(),"get wifi.status");
+  await run("set tx 99");
+  await log.locator(".error").filter({hasText:"Error, must be -9 to 22"}).waitFor();
+  await run("filter reset");
   await page.click("#approve");
-  await log.getByText("OK - crash dump cleared").waitFor();
+  await log.getByText("Filter: preferences reset").waitFor();
   assert.deepEqual(await page.evaluate(() => window.localFrames),
-    [...initial,"get name","get radio","get mqtt.status","get link.status","get wifi.pwd","set tx invalid","clear crash"]);
+    [...initial,"get name","get radio","get web.status","get wifi.status","get wifi.pwd","set tx 99","filter reset"]);
   await viewport(320,700);
   assert(await page.locator("#localConsole .term").evaluate(el => el.scrollWidth === el.clientWidth));
 }
@@ -1060,12 +1054,7 @@ async function test(browser) {
         });
       }
       send(data) {
-        if (data[0] === 66) {
-          const line = new TextDecoder().decode(data.slice(1));
-          window.localFrames.push(line.replace(/^(set mqtt\d+\.(?:password|token) ).*/,"$1[private]"));
-          // Hold a slot write for a typical synchronous bridge restart.
-          if (line.startsWith("set mqtt2.password ")) return setTimeout(() => super.send(data),5200);
-        }
+        if (data[0] === 66) window.localFrames.push(new TextDecoder().decode(data.slice(1)));
         if (data[0] === 55) window.scans.push([...data]);
         if (data[0] === 57 || data[0] === 50 && data[33] === 7) window.ownerRequests.push([...data]);
         if (data[0] === 9) window.contactWrites.push([...data]);
@@ -1102,10 +1091,10 @@ async function test(browser) {
   assert.equal(await page.getAttribute("html", "data-theme"), "light");
   await click("header .theme");
   const threads = page.locator("#threads");
-  assert.deepEqual(await threads.locator("h3").allTextContents(), ["Channels2","Contacts4"]);
-  assert.deepEqual(await threads.locator("strong").allTextContents(), ["Public","#ridge","Camp","River","Summit","Weather Station"]);
+  assert.deepEqual(await threads.locator("h3").allTextContents(), ["Channels2","Contacts5"]);
+  assert.deepEqual(await threads.locator("strong").allTextContents(), ["Public","#ridge","Camp","River","Summit","Weather Station","Meshcomod"]);
   assert.deepEqual(await threads.locator(".badge").allTextContents(),
-    ["Channel","Channel","Room Server","Companion","Repeater","Sensor"]);
+    ["Channel","Channel","Room Server","Companion","Repeater","Sensor","Companion"]);
   assert.equal(await page.textContent("#unread"), "4");
   await see("River: Radio check");
   await see("Camp is open.");
