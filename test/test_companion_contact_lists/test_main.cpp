@@ -183,6 +183,20 @@ TEST(CompanionContactListFlow, EndIsRepeatedWithoutTheOwnContact) {
   c.run(a, 100);
   EXPECT_EQ("ME", c.got);
 }
+TEST(CompanionContactListFlow, EndHasItsOwnPassesAfterFailedContacts) {
+  Lists l; auto& a = started(l);
+  FakeClient c; c.times = {1, 2};
+  c.room = 0;
+  c.run(a, 4);   // contact 0 three times, contact 1 once
+  c.attempts.clear();
+  c.run(a, 2);
+  EXPECT_EQ(std::vector<int>(3, COMPANION_LIST_WRITE_ATTEMPTS), c.attempts);   // own contact, end, end
+  EXPECT_TRUE(a.active);
+  c.room = 1000;
+  c.run(a, 1);
+  EXPECT_EQ("E", c.got);
+  EXPECT_FALSE(a.active);
+}
 TEST(CompanionContactListFlow, ListEndsForAClientThatTakesNothing) {
   Lists l; auto& a = started(l);
   FakeClient c; c.times = {1, 2, 3};

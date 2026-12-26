@@ -58,6 +58,7 @@ void sendNextOfContactList(CompanionContactList<Iter>& list, Next next, SendCont
   }
 
   if (!list.own_contact_done) {   // not again when only the end frame is repeated
+    list.resetFailures();         // the end gets its own passes, whatever happened to the contacts
     send_own_contact();
     list.own_contact_done = true;
   }
