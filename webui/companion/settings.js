@@ -273,11 +273,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   fill("policy");
   bind("identity", async () => {
     await save(["name","lat","lon", ...(version >= 7 ? ["policy"] : [])], async (next, differs) => {
+      // All checks come before the first write.
+      if (differs("lat","lon")) checkLimits(next,"lat","lon");
       if (differs("name")) await request(cmd.name(next.name));
-      if (differs("lat","lon")) {
-        checkLimits(next,"lat","lon");
-        await request(cmd.position(next.lat,next.lon));
-      }
+      if (differs("lat","lon")) await request(cmd.position(next.lat,next.lon));
       await writeOther(next,differs);
     });
     return "Public info saved.";
@@ -303,6 +302,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     if (device.repeat !== undefined) ids.push("repeat");
     if (device.pathMode !== undefined) ids.push("pathMode");
     await save(ids, async (next, differs) => {
+      if (differs("power")) checkLimits(next,"power");
       if (differs("freq","bw","sf","cr","repeat")) {
         checkLimits(next,"freq","bw","sf","cr");
         if (next.repeat && !repeat?.ranges.some(([lo,hi]) => next.freq >= lo && next.freq <= hi)) {
@@ -311,10 +311,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
         if (version >= 9 && next.repeat === undefined) throw Error("Radio didn’t report its repeat state.");
         await request(cmd.radio(next.freq,next.bw,next.sf,next.cr,next.repeat));
       }
-      if (differs("power")) {
-        checkLimits(next,"power");
-        await request(cmd.power(next.power));
-      }
+      if (differs("power")) await request(cmd.power(next.power));
       if (differs("pathMode")) await request(cmd.pathMode(next.pathMode));
     });
     return "Radio saved.";
@@ -345,13 +342,16 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     fill("hops");
   }
   bind("adding", async () => {
-    if (auto) await save(["auto0","auto1","auto2","auto3","auto4", ...(auto.limit === undefined ? [] : ["hops"])],
-      async (next, differs) => {
-        if (!differs("flags","limit")) return;
+    const ids = version >= 5 ? ["manual"] : [];
+    if (auto) ids.push("auto0","auto1","auto2","auto3","auto4");
+    if (auto && auto.limit !== undefined) ids.push("hops");
+    await save(ids, async (next, differs) => {
+      if (differs("flags","limit")) {
         checkLimits(next,"hops");
         await request(cmd.setAutoAdd(next.flags,next.limit));
-      });
-    if (version >= 5) await save(["manual"], writeOther);
+      }
+      await writeOther(next,differs);
+    });
     return "Contact settings saved.";
   });
   $("other").hidden = version < 5;

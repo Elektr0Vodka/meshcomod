@@ -317,6 +317,33 @@ const cases = {
     assert.deepEqual(await writes(), []);
   },
 
+  async "contact settings are saved together or not at all"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=device]");
+    // The radio gives its auto-add settings, but not the rest.
+    await page.evaluate(() => window.rewrite = data => data[0] === 5 ? Uint8Array.of(1, 4) : undefined);
+    await page.fill("#hops", "2");
+    await page.click("#manual");
+    await page.click("#adding button.primary");
+    await page.locator("#adding output.error").getByText(
+      "Could not read the current settings from the radio. Nothing was saved.", {exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(data => [38, 58].includes(data[0]))), []);
+  },
+
+  async "a wrong value of another app stops the whole save"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    await login(page);
+    await page.click("[data-view=device]");
+    await ask(phone, [[14, ...new Uint8Array(new Int32Array([95000000, 0]).buffer)]]);
+    await page.fill("#name", "New name");
+    await page.fill("#lon", "7");
+    await page.click("#identity button.primary");
+    await page.locator("#identity output.error").getByText("Latitude must be from -90 to 90. The radio has 95.", {exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(data => [8, 14].includes(data[0]))), []);
+  },
+
   async "a message that comes again shows once"(page) {
     await freshRadio(page);
     await login(page);
