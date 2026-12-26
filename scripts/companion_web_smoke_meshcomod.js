@@ -364,8 +364,9 @@ const cases = {
       return line + values[line];
     });
     const replies = (await ask(page, lines.map(cli))).map(answerOf);
+    assert.equal(replies[lines.indexOf("filter path add a1")], "> Filter: path A1 added");
     assert.deepEqual(lines.map((line, i) => line + " => " + replies[i])
-      .filter(row => /=> (Unknown|Err|Failed|> Filter: (command |syntax )?error)/.test(row)), []);
+      .filter(row => /=> (> )?(unknown|err|failed|filter: (command |syntax )?error)/i.test(row)), []);
     await freshRadio(page);
   },
 

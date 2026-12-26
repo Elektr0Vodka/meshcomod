@@ -284,8 +284,8 @@ class Radio:
                 return ",".join(rules["path"]) or "None"
             if len(args) < 2 or arg not in ("add", "remove"):
                 return FILTER_PATH_HELP
-            prefix = args[1].lower()
-            if len(prefix) not in (2, 4, 6, 8) or any(c not in "0123456789abcdef" for c in prefix):
+            prefix = args[1].upper()  # PathBlock.h prints %02X
+            if len(prefix) not in (2, 4, 6, 8) or any(c not in "0123456789ABCDEF" for c in prefix):
                 return "> Filter: error path prefix is 2-8 hex digits"
             if (arg == "add") == (prefix in rules["path"]):
                 return "Failed"
