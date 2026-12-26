@@ -1255,12 +1255,12 @@ void MyMesh::commitHistoryForClient(const char* client_id, uint32_t seq) {
 }
 
 void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq) {
-  for (int i = 0; i < history_num_clients; i++) {
-    if (!shouldAdvanceClientAfterV3Broadcast(history_clients[i].client_id))
-      continue;
-    if (seq > history_clients[i].last_delivered_seq)
-      history_clients[i].last_delivered_seq = seq;
-  }
+  // A client that is away did not get the broadcast, so it must get the message at its next sync.
+  // Until its CMD_APP_START a new connection counts under its default id. A client that names itself
+  // therefore gets a message broadcast in that short time twice: better than losing one.
+  companionHistoryAdvance(history_clients, history_num_clients, seq, [this](const char* id) {
+    return shouldAdvanceClientAfterV3Broadcast(id) && _serial->isClientIdConnected(id);
+  });
 }
 
 CompanionProtoState* MyMesh::protoStateFor(const char* client_id) {

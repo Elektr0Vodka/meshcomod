@@ -11,6 +11,15 @@ inline uint32_t companionHistoryStart(uint32_t next_seq, uint32_t count) {
   return next_seq > count ? next_seq - count - 1 : 0;
 }
 
+// After a broadcast of entry `seq`: counts it as delivered for the clients that got it.
+// `delivered(const char* id)` tells whether the client with this id did.
+template <class Cursor, class Delivered>
+void companionHistoryAdvance(Cursor* cursors, int n, uint32_t seq, Delivered delivered) {
+  for (int i = 0; i < n; i++) {
+    if (seq > cursors[i].last_delivered_seq && delivered(cursors[i].client_id)) cursors[i].last_delivered_seq = seq;
+  }
+}
+
 // Place to reuse when all `n` cursors (at least 1) are taken: of the clients that are not connected the
 // one furthest behind. If all are connected, the one furthest behind of all.
 // `connected(const char* id)` tells whether a client with this id is connected now.

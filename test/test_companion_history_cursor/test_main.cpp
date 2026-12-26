@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <string.h>
 #include <set>
 #include <string>
 #include "../../examples/companion_radio/CompanionHistoryCursor.h"
@@ -36,5 +37,11 @@ TEST(CompanionHistoryCursor, EvictsTheOneFurthestBehindIfAllAreAlike) {
   EXPECT_EQ(0, evicted({}));
   EXPECT_EQ(0, evicted({"phone", "web", "old", "older"}));
 }
-
+TEST(CompanionHistoryCursor, BroadcastMovesOnlyCursorsOfClientsThatGotIt) {
+  Cursor c[] = {{"phone", 10}, {"web", 40}, {"old", 30}};
+  companionHistoryAdvance(c, 3, 35, [](const char* id) { return strcmp(id, "old") != 0; });
+  EXPECT_EQ(35u, c[0].last_delivered_seq);
+  EXPECT_EQ(40u, c[1].last_delivered_seq);   // never backwards
+  EXPECT_EQ(30u, c[2].last_delivered_seq);   // away: gets the message at its next sync
+}
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }
