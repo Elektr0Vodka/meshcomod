@@ -32,7 +32,9 @@
 #include "CompanionFilter.h"
 #include "CompanionFrame.h"
 #include "CompanionContactLists.h"
+#include "CompanionHistoryCursor.h"
 #include "CompanionPendingReplies.h"
+#include "CompanionProtoTable.h"
 #include "FullCapture.h"
 #include "DataStore.h"
 #include <helpers/CompanionNodePrefs.h>
@@ -786,6 +788,8 @@ private:
   void advanceHistoryClientsAfterV3Broadcast(uint32_t seq);
   void setClientTargetVer(const char* client_id, uint8_t target_ver);
   uint8_t getClientTargetVer(const char* client_id) const;
+  // Entry to write to, nullptr if every place belongs to a connected client.
+  CompanionProtoState* protoStateFor(const char* client_id);
   void setClientAppName(const char* client_id, const char* app_name);
   bool shouldAdvanceClientAfterV3Broadcast(const char* client_id) const;
   int adaptHistoryFrameForClient(const char* client_id, const uint8_t src[], int src_len, uint8_t dest[]) const;
@@ -885,19 +889,13 @@ private:
     char client_id[MAX_CLIENT_ID_LEN + 1];
     uint32_t last_delivered_seq;
   };
-  struct ClientProtoState {
-    char client_id[MAX_CLIENT_ID_LEN + 1];
-    uint8_t target_ver;
-    bool prefer_live_advance;
-  };
   HistoryEntry history_ring[HISTORY_RING_SIZE];
   int history_count;
   int history_head;
   uint32_t history_next_seq;
   ClientHistoryState history_clients[MAX_HISTORY_CLIENTS];
   int history_num_clients;
-  ClientProtoState proto_clients[MAX_HISTORY_CLIENTS];
-  int proto_num_clients;
+  CompanionProtoTable<MAX_HISTORY_CLIENTS> proto_clients;
 
   struct AckTableEntry {
     unsigned long msg_sent;

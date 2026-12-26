@@ -1212,8 +1212,7 @@ int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], 
     }
     strncpy(history_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
     history_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    history_clients[slot].last_delivered_seq = history_next_seq > (uint32_t)history_count
-      ? history_next_seq - (uint32_t)history_count : 0;
+    history_clients[slot].last_delivered_seq = companionHistoryStart(history_next_seq, (uint32_t)history_count);
   }
 
   uint32_t last = history_clients[slot].last_delivered_seq;
@@ -1264,63 +1263,32 @@ void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq) {
   }
 }
 
+CompanionProtoState* MyMesh::protoStateFor(const char* client_id) {
+  return proto_clients.findOrAdd(client_id, [this](const char* id) { return _serial->isClientIdConnected(id); });
+}
+
 void MyMesh::setClientTargetVer(const char* client_id, uint8_t target_ver) {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      proto_clients[i].target_ver = target_ver;
-      return;
-    }
-  }
-  if (proto_num_clients < MAX_HISTORY_CLIENTS) {
-    int slot = proto_num_clients++;
-    strncpy(proto_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
-    proto_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    proto_clients[slot].target_ver = target_ver;
-    proto_clients[slot].prefer_live_advance = false;
-  }
+  CompanionProtoState* state = protoStateFor(client_id);
+  if (state) state->target_ver = target_ver;
 }
 
 uint8_t MyMesh::getClientTargetVer(const char* client_id) const {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      return proto_clients[i].target_ver;
-    }
-  }
+  const CompanionProtoState* state = proto_clients.find(client_id);
   // Unknown clients default to modern format.
-  return 0xFF;
+  return state ? state->target_ver : 0xFF;
 }
 
 void MyMesh::setClientAppName(const char* client_id, const char* app_name) {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  bool prefer_live_advance = appPrefersLiveAdvance(app_name);
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      proto_clients[i].prefer_live_advance = prefer_live_advance;
-      return;
-    }
-  }
-  if (proto_num_clients < MAX_HISTORY_CLIENTS) {
-    int slot = proto_num_clients++;
-    strncpy(proto_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
-    proto_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    proto_clients[slot].target_ver = 0xFF;
-    proto_clients[slot].prefer_live_advance = prefer_live_advance;
-  }
+  CompanionProtoState* state = protoStateFor(client_id);
+  if (state) state->prefer_live_advance = appPrefersLiveAdvance(app_name);
 }
 
 bool MyMesh::shouldAdvanceClientAfterV3Broadcast(const char* client_id) const {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      uint8_t tv = proto_clients[i].target_ver;
-      if (tv < 3 && tv != 0xFF) return false; // legacy sync-adapt clients must keep replay
-      return proto_clients[i].prefer_live_advance;
-    }
-  }
+  const CompanionProtoState* state = proto_clients.find(client_id);
   // Unknown client app: conservative default for stock compatibility.
-  return false;
+  if (!state) return false;
+  if (state->target_ver < 3) return false; // legacy sync-adapt clients must keep replay
+  return state->prefer_live_advance;
 }
 
 int MyMesh::adaptHistoryFrameForClient(const char* client_id, const uint8_t src[], int src_len, uint8_t dest[]) const {
@@ -2499,9 +2467,8 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   offline_queue_len = 0;
   history_count = 0;
   history_head = 0;
-  history_next_seq = 0;
+  history_next_seq = COMPANION_FIRST_HISTORY_SEQ;
   history_num_clients = 0;
-  proto_num_clients = 0;
   app_target_ver = 0;
   _ui_pending_status = 0;
   next_ack_idx = 0;
