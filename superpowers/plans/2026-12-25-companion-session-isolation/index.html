@@ -1,0 +1,2684 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for the Elektr0Vodka fork of meshcomod, the multi-transport MeshCore companion firmware">
+      
+      
+      
+        <link rel="canonical" href="https://elektr0vodka.github.io/meshcomod/superpowers/plans/2026-12-25-companion-session-isolation/">
+      
+      
+        <link rel="prev" href="../2026-11-23-companion-mqtt-observer/">
+      
+      
+        <link rel="next" href="../../specs/2026-09-09-companion-cad-toggle-design/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Companion Session Isolation (PR 1 of 5) Implementation Plan - meshcomod Docs (Elektr0Vodka fork)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../_stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#companion-session-isolation-pr-1-of-5-implementation-plan" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="meshcomod Docs (Elektr0Vodka fork)" class="md-header__button md-logo" aria-label="meshcomod Docs (Elektr0Vodka fork)" data-md-component="logo">
+      
+  <img src="../../../_assets/meshcore.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            meshcomod Docs (Elektr0Vodka fork)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Companion Session Isolation (PR 1 of 5) Implementation Plan
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark theme"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark theme" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light theme"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light theme" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Elektr0Vodka/meshcomod/" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elektr0Vodka/meshcomod
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="meshcomod Docs (Elektr0Vodka fork)" class="md-nav__button md-logo" aria-label="meshcomod Docs (Elektr0Vodka fork)" data-md-component="logo">
+      
+  <img src="../../../_assets/meshcore.svg" alt="logo">
+
+    </a>
+    meshcomod Docs (Elektr0Vodka fork)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Elektr0Vodka/meshcomod/" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elektr0Vodka/meshcomod
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../CI_RELEASES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI releases (GitHub Actions + GitHub Releases)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../COMPANION_OTA_MEMORY_ROOT_CAUSE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion OTA HTTPS Memory Root Cause
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../DEVICE_WEBSOCKET_WIFI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Device WebSocket over Wi‑Fi (plain WS)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../HARDWARE_TOUCH_PARITY_CHECKLIST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heltec V4 touch UI — hardware parity acceptance checklist
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../LOCAL_BUILD_M7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Elecrow ThinkNode M7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../RELEASE_PROCEDURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release procedure (companion firmware)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../REPEATER_MESHCOMOD_CLIENT_INTEGRATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Meshcomod / custom client ↔ Wi‑Fi repeater (TCP &amp; WebSocket)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../REPEATER_RELEASE_PROCEDURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TCP repeater release procedure (prebuilt / flasher)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../REPEATER_TCP_COMPANION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repeater TCP companion protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../V3_BOOT_DEBUG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heltec V3 boot-loop debug build
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../WEBCLIENT_TOUCH_PARITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web client ↔ Heltec V4 touch UI — functionality parity matrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli_commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_cad_toggle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CAD toggle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_manifest_ota/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion manifest OTA (ota check / ota update)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_mqtt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion MQTT observer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_receive_filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion receive filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../companion_snmp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion SNMP agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../dmc_observer_vendor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendored Dutch-MeshCore observer code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local Documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frequently Asked Questions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../kiss_modem_protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MeshCore KISS Modem Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../mbedtls-tls-footprint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shrinking the per-connection TLS footprint on non-PSRAM observers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../nrf52_power_management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    nRF52 Power Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../number_allocations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Number Allocations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../packet_format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packet Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Payload Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../qr_codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    QR Codes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../radio_presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Radio Presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../stats_binary_frames/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stats Binary Frame Structures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../terminal_chat_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terminal Chat CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../touch-txt-trace-repro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Touch TXT send forensics — repro and decision tree
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_35" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_35" id="__nav_35_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Superpowers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_35_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_35">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Superpowers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dmc-observer-investigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Investigation: adding the DMC observer companion to meshcomod
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_35_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_35_2" id="__nav_35_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_35_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_35_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Plans
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../2026-11-23-companion-mqtt-observer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion MQTT Observer Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Session Isolation (PR 1 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion Session Isolation (PR 1 of 5) Implementation Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-five-plans" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five plans
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review Focus
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File Structure
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File Structure">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-1-connection-ids-and-client-ids-per-connection-f6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 1: Connection ids and client ids per connection (F6)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-2-one-pending-remote-request-per-client-f2-f3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 2: One pending remote request per client (F2, F3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-3-one-contact-list-per-client-f4-f5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 3: One contact list per client (F4, F5)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-4-history-start-and-protocol-table-f1-f7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 4: History start and protocol table (F1, F7)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-5-changelog-full-checks-and-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 5: Changelog, full checks and size
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hardware-checks-for-the-user" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hardware checks for the user
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_35_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_35_3" id="__nav_35_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_35_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_35_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/2026-09-09-companion-cad-toggle-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Companion CAD runtime toggle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/2026-12-25-companion-web-client-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in web client for the companion: design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-five-plans" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five plans
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review Focus
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File Structure
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File Structure">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-1-connection-ids-and-client-ids-per-connection-f6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 1: Connection ids and client ids per connection (F6)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-2-one-pending-remote-request-per-client-f2-f3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 2: One pending remote request per client (F2, F3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-3-one-contact-list-per-client-f4-f5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 3: One contact list per client (F4, F5)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-4-history-start-and-protocol-table-f1-f7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 4: History start and protocol table (F1, F7)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-5-changelog-full-checks-and-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task 5: Changelog, full checks and size
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hardware-checks-for-the-user" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hardware checks for the user
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/Elektr0Vodka/meshcomod/edit/main/docs/superpowers/plans/2026-12-25-companion-session-isolation.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="companion-session-isolation-pr-1-of-5-implementation-plan">Companion Session Isolation (PR 1 of 5) Implementation Plan</h1>
+<blockquote>
+<p><strong>For agentic workers:</strong> REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (<code>- [ ]</code>) syntax for tracking.</p>
+</blockquote>
+<p><strong>Goal:</strong> Clients that use the companion at the same time no longer take each other's replies, stop each other's contact lists, or miss the first message after a boot.</p>
+<p><strong>Architecture:</strong> Every connection gets an id, so a reply can be tied to the connection that asked. The bookkeeping (who waits for which reply, who is loading contacts, which client id belongs to which slot) moves from single variables in <code>MyMesh</code> into small headers without Arduino code, which run in the native tests. <code>MyMesh</code> and <code>MultiTransportCompanionInterface</code> only call them.</p>
+<p><strong>Tech Stack:</strong> C++17, Arduino ESP32 core 2.0.17, PlatformIO, googletest (<code>env:native</code>).</p>
+<p><strong>Spec:</strong> <code>docs/superpowers/specs/2026-12-25-companion-web-client-design.md</code>, sections 2.1 and 4.4.</p>
+<h2 id="the-five-plans">The five plans</h2>
+<p>Each PR gets its own plan. A plan is written when the PR before it is done, because it builds on names from that PR.</p>
+<table>
+<thead>
+<tr>
+<th>PR</th>
+<th>Branch</th>
+<th>Plan</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>Fix/companion-session-isolation</code></td>
+<td>this file</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>Feat/companion-web-socket</code></td>
+<td>after PR 1</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>Feat/companion-web-server</code></td>
+<td>after PR 2</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>Feat/companion-web-page</code></td>
+<td>after PR 3</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>Feat/companion-web-envs</code></td>
+<td>after PR 4</td>
+</tr>
+</tbody>
+</table>
+<h2 id="global-constraints">Global Constraints</h2>
+<ul>
+<li>Applies to all companion builds, including nRF52 and single-transport ones. No build flag.</li>
+<li>The wire protocol does not change: same command codes, frame layouts, and <code>FIRMWARE_VER_CODE</code> 27.</li>
+<li>Static RAM may grow by at most 1,536 bytes and flash by at most 4 KB on <code>heltec_v4_companion_radio_usb_tcp</code>. Baseline at <code>ef995686</code>: 111,612 bytes and 1,639,105 bytes.</li>
+<li>New headers include only standard C++ headers. No <code>Arduino.h</code>, no heap allocation.</li>
+<li>Branch <code>Fix/companion-session-isolation</code>. Conventional commits, imperative, subject under 72 characters. No em or en dashes. No co-author trailers or generated footers.</li>
+<li>Do not push and do not open a PR without the user's yes. PRs only to <code>origin</code> (Elektr0Vodka/meshcomod).</li>
+<li>Never run two <code>pio</code> commands in the same project folder at once. Work only on <code>G:</code>. Set <code>PYTHONUTF8=1</code> for builds.</li>
+<li><code>pio test -e native_kiss_modem</code> fails on this machine with <code>0xC0000139</code>, on <code>main</code> too. It is not part of the checks here.</li>
+<li>Do not claim hardware results.</li>
+</ul>
+<h2 id="review-focus">Review Focus</h2>
+<ul>
+<li>A phone on Bluetooth drops and returns while a reply is on its way: no crash, the reply is not given to another client. (Task 2)</li>
+<li>One client waits for a login and another for a status from the same repeater: each gets its own kind of reply, and a status reply is never shown as "login failed". (Task 2)</li>
+<li>A client disconnects in the middle of its contact list and another takes its slot: the new client gets no contacts it did not ask for. (Task 3)</li>
+<li>The touch screen logs in to a room while a client is connected: the screen still gets its result. (Task 2)</li>
+<li>A browser or phone with its own client id is replaced in the slot by an old app: both keep their own protocol version. (Task 1)</li>
+</ul>
+<h2 id="agents">Agents</h2>
+<p>The session that runs this plan coordinates. Model and effort follow the skill each task needs.</p>
+<table>
+<thead>
+<tr>
+<th>Work</th>
+<th>Model</th>
+<th>Effort</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Task 1, build</td>
+<td>Opus</td>
+<td>medium</td>
+<td>Connection lifetimes across four transports</td>
+</tr>
+<tr>
+<td>Task 2, build</td>
+<td>Opus</td>
+<td>high</td>
+<td>Most changes in <code>MyMesh</code>, order of matching matters</td>
+</tr>
+<tr>
+<td>Task 3, build</td>
+<td>Opus</td>
+<td>medium</td>
+<td>Timing and fairness in the main loop</td>
+</tr>
+<tr>
+<td>Task 4, build</td>
+<td>Sonnet</td>
+<td>medium</td>
+<td>Small, fully described by its tests</td>
+</tr>
+<tr>
+<td>Task 5, changelog, builds, size</td>
+<td>Sonnet</td>
+<td>low</td>
+<td>Follows fixed steps</td>
+</tr>
+<tr>
+<td>Review of tasks 1 and 3</td>
+<td>Opus</td>
+<td>medium</td>
+<td>Needs to reason about disconnects</td>
+</tr>
+<tr>
+<td>Review of task 2</td>
+<td>Opus</td>
+<td>high</td>
+<td>A mistake sends replies to the wrong client</td>
+</tr>
+<tr>
+<td>Review of task 4</td>
+<td>Sonnet</td>
+<td>medium</td>
+<td>Small change</td>
+</tr>
+<tr>
+<td>Final review of the branch</td>
+<td>Opus</td>
+<td>high</td>
+<td>Looks across all tasks</td>
+</tr>
+</tbody>
+</table>
+<h2 id="file-structure">File Structure</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Create <code>src/helpers/CompanionClientRef.h</code></td>
+<td>A reply target plus the id of its connection</td>
+</tr>
+<tr>
+<td>Create <code>src/helpers/CompanionClientIds.h</code></td>
+<td>Client id per slot, cleared when the connection changes</td>
+</tr>
+<tr>
+<td>Create <code>examples/companion_radio/CompanionPendingReplies.h</code></td>
+<td>Who waits for which remote reply</td>
+</tr>
+<tr>
+<td>Create <code>examples/companion_radio/CompanionContactLists.h</code></td>
+<td>Contact lists in progress, one per client</td>
+</tr>
+<tr>
+<td>Create <code>examples/companion_radio/CompanionHistoryCursor.h</code></td>
+<td>First sequence number and start position</td>
+</tr>
+<tr>
+<td>Create <code>examples/companion_radio/CompanionProtoTable.h</code></td>
+<td>Protocol version per client id, with reuse of old entries</td>
+</tr>
+<tr>
+<td>Modify <code>src/helpers/BaseSerialInterface.h</code></td>
+<td>Three new virtual methods with safe defaults</td>
+</tr>
+<tr>
+<td>Modify <code>src/helpers/esp32/{TCP,WebSocket}CompanionServer.*</code></td>
+<td>Connection ids</td>
+</tr>
+<tr>
+<td>Modify <code>src/helpers/esp32/MultiTransportCompanionInterface.*</code></td>
+<td>Uses the ids</td>
+</tr>
+<tr>
+<td>Modify <code>examples/companion_radio/MyMesh.{h,cpp}</code></td>
+<td>Uses the tables</td>
+</tr>
+</tbody>
+</table>
+<p>Create the branch first: <code>git switch -c Fix/companion-session-isolation Feat/companion-web-client</code>. It carries the design and this plan.</p>
+<hr />
+<h3 id="task-1-connection-ids-and-client-ids-per-connection-f6">Task 1: Connection ids and client ids per connection (F6)</h3>
+<p><strong>Files:</strong>
+- Create: <code>src/helpers/CompanionClientRef.h</code>, <code>src/helpers/CompanionClientIds.h</code>
+- Modify: <code>src/helpers/BaseSerialInterface.h</code>, <code>src/helpers/esp32/TCPCompanionServer.{h,cpp}</code>, <code>src/helpers/esp32/WebSocketCompanionServer.{h,cpp}</code>, <code>src/helpers/esp32/MultiTransportCompanionInterface.{h,cpp}</code>
+- Test: <code>test/test_companion_client_ids/test_main.cpp</code></p>
+<p><strong>Interfaces, produced:</strong></p>
+<pre><code class="language-cpp">// CompanionClientRef.h
+struct CompanionClientRef {
+  int target;      // same values as BaseSerialInterface::getReplyTarget()
+  uint32_t conn;   // connection id, 0 = not connected
+};
+inline bool sameClient(const CompanionClientRef&amp; a, const CompanionClientRef&amp; b); // both fields equal
+
+// CompanionClientIds.h
+template &lt;int SLOTS, int ID_SIZE&gt; class CompanionClientIds {
+public:
+  void touch(int slot, uint32_t conn);              // clears the id if conn differs from the last one seen
+  void set(int slot, const char* id);               // null or &quot;&quot; clears; cuts to ID_SIZE - 1
+  const char* get(int slot, uint32_t conn) const;   // &quot;&quot; if unset, slot is invalid, or conn differs
+};
+
+// BaseSerialInterface.h, virtual, with defaults for single-transport builds
+virtual uint32_t getConnectionId(int target) const { (void)target; return 1; }
+virtual bool isWriteBusyFor(int target) const { (void)target; return isWriteBusy(); }
+virtual bool isClientIdConnected(const char* id) const { (void)id; return true; }
+
+// TCPCompanionServer and WebSocketCompanionServer
+uint32_t connectionId(int client_index) const;      // 0 if not connected (WebSocket: or handshake not done)
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing test</strong></li>
+</ul>
+<pre><code class="language-cpp">#include &lt;gtest/gtest.h&gt;
+#include &quot;../../src/helpers/CompanionClientIds.h&quot;
+#include &quot;../../src/helpers/CompanionClientRef.h&quot;
+
+using Ids = CompanionClientIds&lt;3, 8&gt;;
+
+TEST(CompanionClientIds, NewConnectionStartsWithoutId) {
+  Ids ids;
+  ids.touch(1, 10); ids.set(1, &quot;phone&quot;);
+  EXPECT_STREQ(&quot;phone&quot;, ids.get(1, 10));
+  ids.touch(1, 11);
+  EXPECT_STREQ(&quot;&quot;, ids.get(1, 11));
+}
+TEST(CompanionClientIds, SameConnectionKeepsId) {
+  Ids ids;
+  ids.touch(0, 5); ids.set(0, &quot;a&quot;); ids.touch(0, 5);
+  EXPECT_STREQ(&quot;a&quot;, ids.get(0, 5));
+}
+TEST(CompanionClientIds, OldIdIsNotReportedBeforeFirstFrameOfNewConnection) {
+  Ids ids;
+  ids.touch(0, 5); ids.set(0, &quot;a&quot;);
+  EXPECT_STREQ(&quot;&quot;, ids.get(0, 6));
+}
+TEST(CompanionClientIds, SlotsAreSeparateAndBoundsAreChecked) {
+  Ids ids;
+  ids.touch(0, 1); ids.touch(1, 1);
+  ids.set(0, &quot;a&quot;); ids.set(1, &quot;b&quot;); ids.set(3, &quot;x&quot;); ids.set(-1, &quot;x&quot;);
+  EXPECT_STREQ(&quot;a&quot;, ids.get(0, 1));
+  EXPECT_STREQ(&quot;b&quot;, ids.get(1, 1));
+  EXPECT_STREQ(&quot;&quot;, ids.get(3, 1));
+  EXPECT_STREQ(&quot;&quot;, ids.get(-1, 1));
+}
+TEST(CompanionClientIds, LongIdIsCutAndNullClears) {
+  Ids ids;
+  ids.touch(0, 1); ids.set(0, &quot;123456789&quot;);
+  EXPECT_STREQ(&quot;1234567&quot;, ids.get(0, 1));
+  ids.set(0, nullptr);
+  EXPECT_STREQ(&quot;&quot;, ids.get(0, 1));
+}
+TEST(CompanionClientRef, NeedsSameTargetAndConnection) {
+  EXPECT_TRUE(sameClient({2, 7}, {2, 7}));
+  EXPECT_FALSE(sameClient({2, 7}, {2, 8}));
+  EXPECT_FALSE(sameClient({2, 7}, {3, 7}));
+}
+
+int main(int argc, char** argv) { ::testing::InitGoogleTest(&amp;argc, argv); return RUN_ALL_TESTS(); }
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 2: See it fail</strong></li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_client_ids</code>
+Expected: compile error, <code>CompanionClientIds.h: No such file</code></p>
+<ul>
+<li>
+<p>[ ] <strong>Step 3: Write the two headers and the three <code>BaseSerialInterface</code> defaults</strong></p>
+</li>
+<li>
+<p>[ ] <strong>Step 4: See it pass</strong></p>
+</li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_client_ids</code>
+Expected: 6 tests pass</p>
+<ul>
+<li>[ ] <strong>Step 5: Give TCP and WebSocket connections an id</strong></li>
+</ul>
+<p>Add <code>uint32_t conn_id</code> to <code>TCPClientState</code> and <code>WSClientState</code>. Set it in <code>acceptNewClients()</code> from a counter in the server that starts at 1 and skips 0 when it wraps. <code>connectionId()</code> follows the signature above. In <code>WebSocketCompanionServer::writeToClient</code>, return 0 when <code>handshake_done</code> is false, so frames cannot land in a handshake.</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 6: Use the ids in <code>MultiTransportCompanionInterface</code></strong></p>
+</li>
+<li>
+<p><code>getConnectionId(target)</code>: USB always 1; TCP and WebSocket from their server, 0 if that server is not started; BLE a counter <code>_ble_conn</code>, 0 if BLE is off or not connected.</p>
+</li>
+<li><code>_ble_conn</code>: in <code>checkRecvFrame</code>, before anything is polled, add 1 when <code>_ble.isConnected()</code> changes from false to true.</li>
+<li>Replace <code>_client_ids</code> by <code>CompanionClientIds&lt;2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS, 32&gt;</code>. Make <code>_clientIdSlot(int target)</code> take the target.</li>
+<li>In <code>checkRecvFrame</code>, call <code>touch(slot, getConnectionId(target))</code> each time a frame is returned.</li>
+<li>Move the default ids into one helper <code>static void defaultClientId(int target, char* dest, size_t max_len)</code> that writes <code>usb</code>, <code>ble</code>, <code>tcp&lt;n&gt;</code> or <code>ws&lt;n&gt;</code> with <code>snprintf</code>. The table of names ends at <code>ws1</code> and goes away.</li>
+<li><code>isWriteBusyFor(target)</code>: BLE asks <code>_ble</code>, USB asks <code>_usb</code>, everything else is false.</li>
+<li>
+<p><code>isClientIdConnected(id)</code>: true if a connected target has this id, as its own or as its default id.</p>
+</li>
+<li>
+<p>[ ] <strong>Step 7: Build and commit</strong></p>
+</li>
+</ul>
+<p>Run: <code>PYTHONUTF8=1 pio run -e heltec_v4_companion_radio_usb_tcp</code>
+Expected: <code>SUCCESS</code></p>
+<pre><code class="language-bash">git add src/helpers test/test_companion_client_ids
+git commit -m &quot;fix(companion): tie client ids to their connection&quot;
+</code></pre>
+<hr />
+<h3 id="task-2-one-pending-remote-request-per-client-f2-f3">Task 2: One pending remote request per client (F2, F3)</h3>
+<p><strong>Files:</strong>
+- Create: <code>examples/companion_radio/CompanionPendingReplies.h</code>
+- Modify: <code>examples/companion_radio/MyMesh.h</code> (355-420, 589, 796-799), <code>examples/companion_radio/MyMesh.cpp</code> (<code>onContactResponse</code>, <code>onContactPathRecv</code>, <code>onControlDataRecv</code>, <code>onRawDataRecv</code>, <code>onTraceRecv</code>, constructor, the handlers of <code>CMD_SEND_LOGIN</code>, <code>CMD_SEND_ANON_REQ</code>, <code>CMD_SEND_STATUS_REQ</code>, <code>CMD_SEND_PATH_DISCOVERY_REQ</code>, <code>CMD_SEND_TELEMETRY_REQ</code>, <code>CMD_SEND_BINARY_REQ</code>, <code>CMD_SEND_TRACE_PATH</code>)
+- Test: <code>test/test_companion_pending_replies/test_main.cpp</code></p>
+<p><strong>Interfaces:</strong>
+- Consumes: <code>CompanionClientRef</code>, <code>sameClient</code>, <code>getConnectionId</code> from Task 1.
+- Produces:</p>
+<pre><code class="language-cpp">enum class PendingKind : uint8_t { None, Login, Status, Telemetry, Binary, PathDiscovery, Trace };
+
+template &lt;int N&gt; class CompanionPendingReplies {
+public:
+  // One entry per target: replaces whatever this target waited for. If the table is
+  // full, reuses the entry that was set the longest time ago.
+  void set(const CompanionClientRef&amp; who, PendingKind kind, uint32_t node, uint32_t tag);
+  // Login, Status, Telemetry or Binary reply from `node`. Fills `who`, removes the entries, returns how many.
+  int takeResponse(uint32_t node, uint32_t tag, bool has_payload, PendingKind&amp; kind, CompanionClientRef* who, int max);
+  // Exact match on kind and tag (path discovery, trace).
+  bool takeByTag(PendingKind kind, uint32_t tag, CompanionClientRef&amp; who);
+};
+
+// MyMesh.h
+static const int COMPANION_MAX_SESSIONS = 10;       // USB, BLE, 3 TCP, 4 WebSocket, touch screen
+static const int COMPANION_TARGET_UI = -100;        // touch screen, not a transport
+CompanionPendingReplies&lt;COMPANION_MAX_SESSIONS&gt; _pending;
+CompanionPendingReplies&lt;COMPANION_MAX_SESSIONS&gt; _pending_traces;
+CompanionClientRef currentClient() const;           // { getReplyTarget(), getConnectionId(getReplyTarget()) }
+size_t writeFrameToClient(const CompanionClientRef&amp; who, const uint8_t* frame, size_t len);
+</code></pre>
+<p><code>node</code> is the first 4 bytes of the remote public key, copied with <code>memcpy</code>. Match order in <code>takeResponse</code>, which matters:</p>
+<ol>
+<li><code>has_payload</code> and an entry of kind Status, Telemetry or Binary with this node <strong>and</strong> this tag: only that one.</li>
+<li>Login entries for this node: all of them. A login belongs to the radio, so every waiting client may know it succeeded.</li>
+<li><code>has_payload</code> and Status entries for this node: all of them. This is for old repeaters that do not return the tag.</li>
+<li>Otherwise 0.</li>
+</ol>
+<p>Traces have their own table, so a trace does not cancel a login or status request, as today.</p>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing test</strong></li>
+</ul>
+<pre><code class="language-cpp">#include &lt;gtest/gtest.h&gt;
+#include &quot;../../examples/companion_radio/CompanionPendingReplies.h&quot;
+
+using Pending = CompanionPendingReplies&lt;3&gt;;
+static const CompanionClientRef RTFM{0, 1}, WEB{100, 2}, PHONE{-2, 3};
+static const uint32_t NODE = 0xAABBCCDD, OTHER = 0x11223344;
+
+struct PendingTest : ::testing::Test {
+  Pending p; PendingKind kind = PendingKind::None; CompanionClientRef who[3];
+  int take(uint32_t node, uint32_t tag, bool payload = true) { return p.takeResponse(node, tag, payload, kind, who, 3); }
+};
+
+TEST_F(PendingTest, ReplyGoesToTheClientThatAsked) {
+  p.set(WEB, PendingKind::Binary, NODE, 7);
+  p.set(RTFM, PendingKind::Binary, OTHER, 8);
+  ASSERT_EQ(1, take(NODE, 7));
+  EXPECT_TRUE(sameClient(WEB, who[0]));
+  EXPECT_EQ(PendingKind::Binary, kind);
+  EXPECT_EQ(0, take(NODE, 7));
+  EXPECT_EQ(1, take(OTHER, 8));
+}
+TEST_F(PendingTest, NewRequestOnlyReplacesTheSameClientsRequest) {
+  p.set(WEB, PendingKind::Telemetry, NODE, 1);
+  p.set(RTFM, PendingKind::Telemetry, NODE, 2);
+  p.set(RTFM, PendingKind::Telemetry, NODE, 3);
+  EXPECT_EQ(0, take(NODE, 2));
+  EXPECT_EQ(1, take(NODE, 1));
+  EXPECT_EQ(1, take(NODE, 3));
+}
+TEST_F(PendingTest, StatusReplyIsNotTakenForALogin) {
+  p.set(WEB, PendingKind::Login, NODE, 0);
+  p.set(RTFM, PendingKind::Status, NODE, 5);
+  ASSERT_EQ(1, take(NODE, 5));
+  EXPECT_EQ(PendingKind::Status, kind);
+  EXPECT_TRUE(sameClient(RTFM, who[0]));
+  ASSERT_EQ(1, take(NODE, 99, false));
+  EXPECT_EQ(PendingKind::Login, kind);
+}
+TEST_F(PendingTest, LoginReplyReachesEveryClientLoggingInToThatNode) {
+  p.set(WEB, PendingKind::Login, NODE, 0);
+  p.set(RTFM, PendingKind::Login, NODE, 0);
+  p.set(PHONE, PendingKind::Login, OTHER, 0);
+  EXPECT_EQ(2, take(NODE, 1234));
+  EXPECT_EQ(0, take(NODE, 1234));
+  EXPECT_EQ(1, take(OTHER, 1234));
+}
+TEST_F(PendingTest, StatusWithoutTagStillMatchesByNode) {
+  p.set(WEB, PendingKind::Status, NODE, 5);
+  EXPECT_EQ(0, take(NODE, 77, false));
+  EXPECT_EQ(1, take(NODE, 77));
+}
+TEST_F(PendingTest, SameTagFromAnotherNodeDoesNotMatch) {
+  p.set(WEB, PendingKind::Binary, NODE, 7);
+  EXPECT_EQ(0, take(OTHER, 7));
+}
+TEST_F(PendingTest, NewConnectionOnTheSameTargetReplacesTheOldRequest) {
+  p.set({0, 1}, PendingKind::Binary, NODE, 1);
+  p.set({0, 9}, PendingKind::Binary, NODE, 2);
+  EXPECT_EQ(0, take(NODE, 1));
+  ASSERT_EQ(1, take(NODE, 2));
+  EXPECT_EQ(9u, who[0].conn);
+}
+TEST_F(PendingTest, FullTableDropsTheOldestRequest) {
+  p.set({0, 1}, PendingKind::Binary, NODE, 1);
+  p.set({1, 1}, PendingKind::Binary, NODE, 2);
+  p.set({2, 1}, PendingKind::Binary, NODE, 3);
+  p.set({3, 1}, PendingKind::Binary, NODE, 4);
+  EXPECT_EQ(0, take(NODE, 1));
+  EXPECT_EQ(1, take(NODE, 4));
+}
+TEST_F(PendingTest, TakeByTagNeedsKindAndTag) {
+  CompanionClientRef r{};
+  p.set(WEB, PendingKind::Trace, 0, 42);
+  EXPECT_FALSE(p.takeByTag(PendingKind::PathDiscovery, 42, r));
+  EXPECT_FALSE(p.takeByTag(PendingKind::Trace, 41, r));
+  EXPECT_TRUE(p.takeByTag(PendingKind::Trace, 42, r));
+  EXPECT_TRUE(sameClient(WEB, r));
+  EXPECT_FALSE(p.takeByTag(PendingKind::Trace, 42, r));
+}
+
+int main(int argc, char** argv) { ::testing::InitGoogleTest(&amp;argc, argv); return RUN_ALL_TESTS(); }
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 2: See it fail</strong></li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_pending_replies</code>
+Expected: compile error, header not found</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 3: Write <code>CompanionPendingReplies.h</code></strong></p>
+</li>
+<li>
+<p>[ ] <strong>Step 4: See it pass</strong></p>
+</li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_pending_replies</code>
+Expected: 9 tests pass</p>
+<ul>
+<li>[ ] <strong>Step 5: Record requests in <code>MyMesh</code></strong></li>
+</ul>
+<p>Replace <code>clearPendingReqs()</code> plus the assignment in each of the six request handlers by one <code>_pending.set(currentClient(), kind, node, tag)</code>. Login has tag 0, anonymous requests have kind <code>Binary</code>. The <code>CMD_SEND_LOGIN</code> answer keeps the node prefix at <code>out_frame[2]</code>. <code>CMD_SEND_TRACE_PATH</code> calls <code>_pending_traces.set(currentClient(), PendingKind::Trace, 0, tag)</code> after <code>sendDirect</code>. <code>uiSendAdminLogin</code> uses the client <code>{COMPANION_TARGET_UI, 1}</code>. Remove the five <code>pending_*</code> members, <code>clearPendingReqs()</code>, and the lines <code>pending_status = 0</code> and <code>pending_telemetry = 0</code> in the two touch screen functions: the touch screen check at the top of <code>onContactResponse</code> already runs first and matches on the tag.</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 6: Deliver replies in <code>MyMesh</code></strong></p>
+</li>
+<li>
+<p><code>writeFrameToClient</code>: returns 0 for <code>COMPANION_TARGET_UI</code>, and when <code>getConnectionId(who.target) != who.conn</code>. Otherwise it sets the reply target, writes, and puts the previous reply target back.</p>
+</li>
+<li><code>onContactResponse</code>: after the touch screen check, call <code>takeResponse</code> with <code>has_payload = len &gt; 4</code>, build the same frame per kind as today, and send it to every returned client. Login still calls <code>startConnection</code> and <code>_ui-&gt;onAdminLoginResult</code> once, whoever asked.</li>
+<li>A matched reply whose client has left is dropped. It must not fall through to the "unhandled" branch.</li>
+<li><code>onContactPathRecv</code>: <code>takeByTag(PathDiscovery, tag, who)</code>, then <code>writeFrameToClient</code>.</li>
+<li><code>onTraceRecv</code>: <code>writeFrameToClient</code> if <code>_pending_traces</code> has the tag, else <code>writeFrameToAll</code>.</li>
+<li>
+<p><code>onControlDataRecv</code>, <code>onRawDataRecv</code> and the unhandled branch of <code>onContactResponse</code>: <code>writeFrameToAll</code>.</p>
+</li>
+<li>
+<p>[ ] <strong>Step 7: Build and check that nothing old is left</strong></p>
+</li>
+</ul>
+<p>Run: <code>grep -nE "pending_(login|status|telemetry|discovery|req)\b|clearPendingReqs" examples/companion_radio/MyMesh.*</code>
+Expected: only <code>_ui_pending_status</code> lines</p>
+<p>Run: <code>PYTHONUTF8=1 pio run -e heltec_v4_companion_radio_usb_tcp</code>
+Expected: <code>SUCCESS</code></p>
+<ul>
+<li>[ ] <strong>Step 8: Commit</strong></li>
+</ul>
+<pre><code class="language-bash">git add examples/companion_radio test/test_companion_pending_replies
+git commit -m &quot;fix(companion): send remote replies to the client that asked&quot;
+</code></pre>
+<hr />
+<h3 id="task-3-one-contact-list-per-client-f4-f5">Task 3: One contact list per client (F4, F5)</h3>
+<p><strong>Files:</strong>
+- Create: <code>examples/companion_radio/CompanionContactLists.h</code>
+- Modify: <code>examples/companion_radio/MyMesh.h</code> (821-827), <code>examples/companion_radio/MyMesh.cpp</code> (constructor, <code>CMD_APP_START</code>, <code>CMD_GET_CONTACTS</code>, <code>checkSerialInterface</code>)
+- Test: <code>test/test_companion_contact_lists/test_main.cpp</code></p>
+<p><strong>Interfaces:</strong>
+- Consumes: <code>CompanionClientRef</code>, <code>getConnectionId</code>, <code>isWriteBusyFor</code> (Task 1); <code>COMPANION_MAX_SESSIONS</code>, <code>currentClient()</code> (Task 2).
+- Produces:</p>
+<pre><code class="language-cpp">template &lt;class Iter&gt; struct CompanionContactList {
+  bool active; CompanionClientRef who; Iter iter; uint32_t since; uint32_t most_recent;
+};
+template &lt;class Iter, int N&gt; class CompanionContactLists {
+public:
+  // false if this connection already has a list, or the table is full. A list left by an
+  // older connection on the same target is replaced.
+  bool start(const CompanionClientRef&amp; who, const Iter&amp; iter, uint32_t since);
+  void cancel(int target);
+  // Next list to serve, in turns. Ends lists where alive(who) is false, skips lists where
+  // ready(who) is false. nullptr if there is nothing to do.
+  template &lt;class Alive, class Ready&gt; CompanionContactList&lt;Iter&gt;* next(Alive alive, Ready ready);
+};
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing test</strong></li>
+</ul>
+<pre><code class="language-cpp">#include &lt;gtest/gtest.h&gt;
+#include &quot;../../examples/companion_radio/CompanionContactLists.h&quot;
+
+using Lists = CompanionContactLists&lt;int, 2&gt;;
+static const CompanionClientRef PHONE{-2, 1}, WEB{100, 5}, RTFM{0, 9};
+static auto yes = [](const CompanionClientRef&amp;) { return true; };
+
+TEST(CompanionContactLists, TwoClientsTakeTurns) {
+  Lists l;
+  ASSERT_TRUE(l.start(PHONE, 0, 0));
+  ASSERT_TRUE(l.start(WEB, 0, 50));
+  auto* a = l.next(yes, yes); auto* b = l.next(yes, yes); auto* c = l.next(yes, yes);
+  ASSERT_TRUE(a &amp;&amp; b &amp;&amp; c);
+  EXPECT_NE(a, b);
+  EXPECT_EQ(a, c);
+  EXPECT_EQ(50u, (a-&gt;who.target == WEB.target ? a : b)-&gt;since);
+}
+TEST(CompanionContactLists, SecondRequestFromTheSameConnectionIsRefused) {
+  Lists l;
+  EXPECT_TRUE(l.start(WEB, 0, 0));
+  EXPECT_FALSE(l.start(WEB, 0, 0));
+}
+TEST(CompanionContactLists, NewConnectionReplacesTheOldListOnThatTarget) {
+  Lists l;
+  l.start({0, 1}, 77, 0);
+  EXPECT_TRUE(l.start({0, 2}, 0, 0));
+  auto* a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  EXPECT_EQ(2u, a-&gt;who.conn);
+  EXPECT_EQ(0, a-&gt;iter);
+  EXPECT_EQ(a, l.next(yes, yes));
+}
+TEST(CompanionContactLists, CancelOnlyStopsThatClient) {
+  Lists l;
+  l.start(PHONE, 0, 0); l.start(WEB, 0, 0);
+  l.cancel(PHONE.target);
+  auto* a = l.next(yes, yes);
+  ASSERT_TRUE(a);
+  EXPECT_EQ(WEB.target, a-&gt;who.target);
+}
+TEST(CompanionContactLists, ListOfAClientThatLeftEnds) {
+  Lists l;
+  l.start(PHONE, 0, 0);
+  EXPECT_EQ(nullptr, l.next([](const CompanionClientRef&amp;) { return false; }, yes));
+  EXPECT_EQ(nullptr, l.next(yes, yes));
+}
+TEST(CompanionContactLists, BusyClientDoesNotHoldUpTheOther) {
+  Lists l;
+  l.start(PHONE, 0, 0); l.start(WEB, 0, 0);
+  auto ready = [](const CompanionClientRef&amp; w) { return w.target != PHONE.target; };
+  for (int i = 0; i &lt; 3; i++) {
+    auto* a = l.next(yes, ready);
+    ASSERT_TRUE(a);
+    EXPECT_EQ(WEB.target, a-&gt;who.target);
+  }
+  l.cancel(WEB.target);
+  EXPECT_EQ(nullptr, l.next(yes, ready));
+  EXPECT_NE(nullptr, l.next(yes, yes));
+}
+TEST(CompanionContactLists, FullTableRefusesAndFinishedListFreesItsPlace) {
+  Lists l;
+  l.start(PHONE, 0, 0); l.start(WEB, 0, 0);
+  EXPECT_FALSE(l.start(RTFM, 0, 0));
+  l.next(yes, yes)-&gt;active = false;
+  EXPECT_TRUE(l.start(RTFM, 0, 0));
+}
+
+int main(int argc, char** argv) { ::testing::InitGoogleTest(&amp;argc, argv); return RUN_ALL_TESTS(); }
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 2: See it fail</strong></li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_contact_lists</code>
+Expected: compile error, header not found</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 3: Write <code>CompanionContactLists.h</code></strong></p>
+</li>
+<li>
+<p>[ ] <strong>Step 4: See it pass</strong></p>
+</li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_contact_lists</code>
+Expected: 7 tests pass</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 5: Use it in <code>MyMesh</code></strong></p>
+</li>
+<li>
+<p>Member <code>CompanionContactLists&lt;ContactsIterator, COMPANION_MAX_SESSIONS&gt; _contact_lists</code>. It replaces <code>_iter</code>, <code>_iter_filter_since</code>, <code>_most_recent_lastmod</code>, <code>_contact_send_index</code>, <code>_contact_list_reply_target</code> and <code>_iter_started</code>.</p>
+</li>
+<li><code>CMD_APP_START</code>: <code>_contact_lists.cancel(_serial-&gt;getReplyTarget())</code>.</li>
+<li><code>CMD_GET_CONTACTS</code>: call <code>start</code> first. On false answer <code>ERR_CODE_BAD_STATE</code>, as today. On true send <code>RESP_CODE_CONTACTS_START</code>.</li>
+<li><code>checkSerialInterface</code>: still at most one contact per pass, and only when no command was handled. <code>alive</code> compares <code>getConnectionId</code> with <code>who.conn</code>, <code>ready</code> is <code>!isWriteBusyFor(who.target)</code>.</li>
+<li>Save the reply target before sending and put it back afterwards. Keep the 10 attempts with <code>delay(5)</code>, but stop them once the client is gone.</li>
+<li>
+<p>The order stays the same: contacts, the Meshcomod contact, then <code>RESP_CODE_END_OF_CONTACTS</code> with <code>most_recent</code>. Then set <code>active = false</code>.</p>
+</li>
+<li>
+<p>[ ] <strong>Step 6: Build and commit</strong></p>
+</li>
+</ul>
+<p>Run: <code>PYTHONUTF8=1 pio run -e heltec_v4_companion_radio_usb_tcp</code>
+Expected: <code>SUCCESS</code></p>
+<pre><code class="language-bash">git add examples/companion_radio test/test_companion_contact_lists
+git commit -m &quot;fix(companion): keep a separate contact list per client&quot;
+</code></pre>
+<hr />
+<h3 id="task-4-history-start-and-protocol-table-f1-f7">Task 4: History start and protocol table (F1, F7)</h3>
+<p><strong>Files:</strong>
+- Create: <code>examples/companion_radio/CompanionHistoryCursor.h</code>, <code>examples/companion_radio/CompanionProtoTable.h</code>
+- Modify: <code>examples/companion_radio/MyMesh.h</code> (869-881), <code>examples/companion_radio/MyMesh.cpp</code> (1181-1184, 1249-1300, 2491)
+- Test: <code>test/test_companion_history_cursor/test_main.cpp</code>, <code>test/test_companion_proto_table/test_main.cpp</code></p>
+<p><strong>Interfaces:</strong>
+- Consumes: <code>isClientIdConnected</code> (Task 1).
+- Produces:</p>
+<pre><code class="language-cpp">// CompanionHistoryCursor.h
+static const uint32_t COMPANION_FIRST_HISTORY_SEQ = 1;  // 0 means &quot;nothing delivered&quot; and &quot;not stored&quot;
+inline uint32_t companionHistoryStart(uint32_t next_seq, uint32_t count);  // one before the oldest stored entry
+
+// CompanionProtoTable.h
+struct CompanionProtoState { char client_id[32]; uint8_t target_ver; bool prefer_live_advance; };
+template &lt;int N&gt; class CompanionProtoTable {
+public:
+  const CompanionProtoState* find(const char* id) const;
+  // Existing entry, else a free one, else the first entry whose client is not connected.
+  // New entries start with target_ver 0xFF and prefer_live_advance false. nullptr if all are connected.
+  template &lt;class IsConnected&gt; CompanionProtoState* findOrAdd(const char* id, IsConnected connected);
+};
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 1: Write the failing tests</strong></li>
+</ul>
+<pre><code class="language-cpp">// test_companion_history_cursor/test_main.cpp
+#include &lt;gtest/gtest.h&gt;
+#include &quot;../../examples/companion_radio/CompanionHistoryCursor.h&quot;
+
+// Number of stored entries a new client gets after `added` messages, with the rule seq &gt; cursor.
+static uint32_t delivered(uint32_t added, uint32_t ring) {
+  uint32_t next = COMPANION_FIRST_HISTORY_SEQ + added;
+  uint32_t count = added &lt; ring ? added : ring;
+  uint32_t cursor = companionHistoryStart(next, count), n = 0;
+  for (uint32_t seq = next - count; seq &lt; next; seq++) if (seq &gt; cursor) n++;
+  return n;
+}
+TEST(CompanionHistoryCursor, FirstMessageAfterBootIsDelivered) { EXPECT_EQ(1u, delivered(1, 128)); }
+TEST(CompanionHistoryCursor, EveryStoredMessageIsDelivered) {
+  EXPECT_EQ(0u, delivered(0, 128));
+  EXPECT_EQ(127u, delivered(127, 128));
+  EXPECT_EQ(128u, delivered(128, 128));
+  EXPECT_EQ(128u, delivered(129, 128));
+  EXPECT_EQ(128u, delivered(5000, 128));
+}
+TEST(CompanionHistoryCursor, CursorDoesNotSkipLaterMessages) {
+  EXPECT_LT(companionHistoryStart(COMPANION_FIRST_HISTORY_SEQ, 0), COMPANION_FIRST_HISTORY_SEQ);
+}
+int main(int argc, char** argv) { ::testing::InitGoogleTest(&amp;argc, argv); return RUN_ALL_TESTS(); }
+</code></pre>
+<pre><code class="language-cpp">// test_companion_proto_table/test_main.cpp
+#include &lt;gtest/gtest.h&gt;
+#include &lt;string&gt;
+#include &quot;../../examples/companion_radio/CompanionProtoTable.h&quot;
+
+static auto all = [](const char*) { return true; };
+static auto none = [](const char*) { return false; };
+
+TEST(CompanionProtoTable, KeepsVersionPerClient) {
+  CompanionProtoTable&lt;2&gt; t;
+  t.findOrAdd(&quot;tcp0&quot;, all)-&gt;target_ver = 1;
+  EXPECT_EQ(0xFF, t.findOrAdd(&quot;web-1&quot;, all)-&gt;target_ver);
+  EXPECT_EQ(1, t.findOrAdd(&quot;tcp0&quot;, all)-&gt;target_ver);
+  EXPECT_EQ(nullptr, t.find(&quot;ble&quot;));
+}
+TEST(CompanionProtoTable, FullTableReusesADisconnectedClient) {
+  CompanionProtoTable&lt;2&gt; t;
+  t.findOrAdd(&quot;a&quot;, all)-&gt;target_ver = 1;
+  auto* b = t.findOrAdd(&quot;b&quot;, all);
+  b-&gt;target_ver = 2; b-&gt;prefer_live_advance = true;
+  auto* c = t.findOrAdd(&quot;c&quot;, [](const char* id) { return std::string(id) != &quot;b&quot;; });
+  ASSERT_TRUE(c);
+  EXPECT_EQ(0xFF, c-&gt;target_ver);
+  EXPECT_FALSE(c-&gt;prefer_live_advance);
+  EXPECT_EQ(nullptr, t.find(&quot;b&quot;));
+  EXPECT_EQ(1, t.find(&quot;a&quot;)-&gt;target_ver);
+}
+TEST(CompanionProtoTable, NeverDropsAConnectedClient) {
+  CompanionProtoTable&lt;1&gt; t;
+  t.findOrAdd(&quot;a&quot;, all);
+  EXPECT_EQ(nullptr, t.findOrAdd(&quot;b&quot;, all));
+  EXPECT_NE(nullptr, t.find(&quot;a&quot;));
+}
+TEST(CompanionProtoTable, NullAndEmptyIdAreTheSame) {
+  CompanionProtoTable&lt;2&gt; t;
+  EXPECT_EQ(t.findOrAdd(nullptr, none), t.findOrAdd(&quot;&quot;, none));
+}
+int main(int argc, char** argv) { ::testing::InitGoogleTest(&amp;argc, argv); return RUN_ALL_TESTS(); }
+</code></pre>
+<ul>
+<li>[ ] <strong>Step 2: See them fail</strong></li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_history_cursor -f test_companion_proto_table</code>
+Expected: compile errors, headers not found</p>
+<ul>
+<li>
+<p>[ ] <strong>Step 3: Write both headers</strong></p>
+</li>
+<li>
+<p>[ ] <strong>Step 4: See them pass</strong></p>
+</li>
+</ul>
+<p>Run: <code>pio test -e native -f test_companion_history_cursor -f test_companion_proto_table</code>
+Expected: 7 tests pass</p>
+<ul>
+<li>[ ] <strong>Step 5: Use them in <code>MyMesh</code></strong></li>
+</ul>
+<p>Start <code>history_next_seq</code> at <code>COMPANION_FIRST_HISTORY_SEQ</code>, and use <code>companionHistoryStart(history_next_seq, history_count)</code> for a new client in <code>getNextFromHistoryForClient</code>. Replace <code>proto_clients</code> and <code>proto_num_clients</code> by <code>CompanionProtoTable&lt;MAX_HISTORY_CLIENTS&gt;</code>. <code>setClientTargetVer</code> and <code>setClientAppName</code> use <code>findOrAdd</code> with <code>isClientIdConnected</code>; the two getters use <code>find</code> and keep their current answer for unknown clients (0xFF and false).</p>
+<ul>
+<li>[ ] <strong>Step 6: Build and commit</strong></li>
+</ul>
+<p>Run: <code>PYTHONUTF8=1 pio run -e heltec_v4_companion_radio_usb_tcp</code>
+Expected: <code>SUCCESS</code></p>
+<pre><code class="language-bash">git add examples/companion_radio test/test_companion_history_cursor test/test_companion_proto_table
+git commit -m &quot;fix(companion): deliver the first message after a boot&quot;
+</code></pre>
+<hr />
+<h3 id="task-5-changelog-full-checks-and-size">Task 5: Changelog, full checks and size</h3>
+<p><strong>Files:</strong>
+- Modify: <code>changelog_ev.md</code> (Unreleased, <code>### Fixed</code>), <code>docs/companion_protocol.md</code> if it describes who receives these replies</p>
+<ul>
+<li>[ ] <strong>Step 1: Add the changelog entry</strong></li>
+</ul>
+<p>One entry under <strong>Unreleased</strong>, <code>### Fixed</code>, for all companion builds. It names: replies go to the client that asked, contact lists are separate, the first message after a boot is delivered, control data, raw data and unmatched frames now go to every client. It ends with "Native tests and builds, not tested on hardware." The PR number is added when the PR exists.</p>
+<ul>
+<li>[ ] <strong>Step 2: Run all native tests</strong></li>
+</ul>
+<p>Run: <code>pio test -e native</code>
+Expected: all suites pass, including the five new ones</p>
+<ul>
+<li>[ ] <strong>Step 3: Build the other kinds of companion, one after the other</strong></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Env</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Heltec_v3_companion_radio_usb_tcp</code></td>
+<td>no PSRAM</td>
+</tr>
+<tr>
+<td><code>heltec_v4_companion_radio_usb_tcp_mqtt</code></td>
+<td>mesh object in PSRAM, MQTT code</td>
+</tr>
+<tr>
+<td><code>heltec_v4_tft_companion_radio_usb_tcp_touch</code></td>
+<td>touch screen login. Needs the short paths <code>PLATFORMIO_BUILD_DIR=G:/p-x/b PLATFORMIO_LIBDEPS_DIR=G:/p-x/ld</code></td>
+</tr>
+<tr>
+<td><code>RAK_4631_companion_radio_ble</code></td>
+<td>nRF52, single transport</td>
+</tr>
+</tbody>
+</table>
+<p>Expected: <code>SUCCESS</code> for each</p>
+<ul>
+<li>[ ] <strong>Step 4: Compare the size</strong></li>
+</ul>
+<p>Compare the <code>RAM:</code> and <code>Flash:</code> lines of the V4 build with the baseline in Global Constraints. If it is over a limit, stop and report. Note the numbers for the PR text.</p>
+<ul>
+<li>[ ] <strong>Step 5: Commit, then ask</strong></li>
+</ul>
+<pre><code class="language-bash">git add changelog_ev.md docs
+git commit -m &quot;docs: note the companion session fixes&quot;
+</code></pre>
+<p>Report the results and ask the user before pushing or opening the PR.</p>
+<h2 id="hardware-checks-for-the-user">Hardware checks for the user</h2>
+<p>Not run by the agent. They go into the PR text.</p>
+<ol>
+<li>RTFM-EV on TCP and the phone on Bluetooth. Log in to a repeater from the phone while RTFM-EV sends commands. The phone gets the answer.</li>
+<li>Connect the phone while RTFM-EV loads contacts. Both get the full list.</li>
+<li>Reboot, let another node send one message, then connect a client. The message arrives.</li>
+<li>Turn Bluetooth on the phone off and on during a contact list. The app loads normally afterwards.</li>
+<li>Touch build: log in to a room from the screen.</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["content.action.edit", "content.code.copy", "search.highlight", "search.suggest"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
