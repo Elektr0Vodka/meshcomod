@@ -17,7 +17,8 @@ poller reads both.
 * **Off by default.** `set snmp on` starts it, no reboot needed.
 
 Builds with the agent (compile flag `-D WITH_SNMP=1`), plus the `_mqtt` variant of each
-board that has one ([companion_mqtt.md](companion_mqtt.md)):
+board that has one ([companion_mqtt.md](companion_mqtt.md)) and
+`heltec_v4_companion_radio_usb_tcp_web` ([companion_web.md](companion_web.md)):
 
 * `heltec_v4_companion_radio_usb_tcp`
 * `Heltec_v3_companion_radio_usb_tcp` (and its `_boot_debug` variant)
