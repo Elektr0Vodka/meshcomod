@@ -232,6 +232,11 @@ class Radio:
             if writer is not but:
                 send_frame(writer, frame)
 
+    def unhandled_response(self, data):
+        """A contact sends a response that nobody asked for. MyMesh::onContactResponse passes it on."""
+        if any(data[:4]) and len(data) >= 4:  # mayForwardResponse
+            self.broadcast(bytes([0x8c, 0]) + data)
+
     def start_app(self, arg, writer):
         # CMD_APP_START: the length of a client id, the id, the app name. A blank id counts as none.
         client = arg[1:1+arg[0]].strip()
@@ -863,6 +868,10 @@ class Mock:
             self.radio.store(message(bytes.fromhex(source) if isinstance(source, str) else source,
                                      row["text"], timestamp=row["time"]))
             self.radio.broadcast(WAITING)
+        if "response" in order:
+            self.radio.unhandled_response(bytes.fromhex(order["response"]))
+        if "push" in order:
+            self.radio.broadcast(bytes.fromhex(order["push"]))  # as it is, also when it is no valid frame
         if "close" in order:
             for writer in list(self.owners):
                 self.close(writer, order["close"])
@@ -1024,7 +1033,10 @@ class Mock:
                     for frame in self.radio.command(data, writer):
                         send_frame(writer, frame)
                     if self.radio.restarting:
-                        self.restart()
+                        self.restart(silent=True)
+                        # A browser only notices when it sends something. That gets a reset.
+                        await reader.read(1)
+                        writer.transport.abort()
                         return
                 await writer.drain()
         finally:

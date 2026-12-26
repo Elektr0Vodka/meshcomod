@@ -415,6 +415,17 @@ assert.equal(receive(groupMessage,[initial],0,[null,{...channel,secret:"00".repe
 assert.equal(receive(groupMessage,[parse(groupPacket(body,4)).rx]).packetHash,undefined);
 assert.equal(receive({...groupMessage,snr:null},[initial]).packetHash,initial.packetHash);
 
+// Does the log prove which channel a message came in on?
+{
+  const tracker = new ReceptionTracker();
+  assert(!tracker.proves(groupMessage,slots));
+  tracker.log(initial,slots,1000);
+  assert(tracker.proves(groupMessage,slots));
+  assert(!tracker.proves({...groupMessage,time:time+1},slots));
+  assert(!tracker.proves({...groupMessage,id:0},slots));
+  assert(!tracker.proves(groupMessage,[null,{...channel,secret:"00".repeat(16)}]));
+}
+
 // Before the queue drains, after a notification and after the message has
 // been saved. Duplicate paths, unrelated traffic and old logs don't count.
 const tracker = new ReceptionTracker();

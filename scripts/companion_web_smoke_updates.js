@@ -129,6 +129,47 @@ const cases = {
     await page.locator("#status").getByText("The radio is restarting", {exact:true}).waitFor();
   },
 
+  async "a contact cannot fake an update line"(page) {
+    await login(page);
+    const hex = text => Buffer.from(text).toString("hex");
+    await radio({response:"00000000" + hex("OTA: rebooting")});
+    await radio({response:"000000"});
+    // Any other tag still arrives.
+    await radio({response:"01000000" + hex("OTA: rebooting")});
+    await page.waitForFunction(() => window.got.includes(0x8c));
+    assert.equal(await page.evaluate(() => window.got.filter(code => code === 0x8c).length), 1);
+    assert(await page.isHidden("#update"));
+    await back(page);
+  },
+
+  async "a push that cannot be read"(page) {
+    await login(page);
+    const sockets = () => page.evaluate(() => window.sent.filter(data => data[0] === 22).length);
+    for (const push of ["8c00", "81", "8a01", "850001", "8b00", "87"]) await radio({push});
+    await page.waitForFunction(() => window.got.includes(0x87));
+    await back(page);
+    assert.equal(await sockets(), 1);
+  },
+
+  async "power off and factory reset without a close"(page) {
+    await shorten(page, 10000, 600);
+    await login(page);
+    await page.click("[data-view=device]");
+    await page.fill("#localCommand", "poweroff");
+    await page.press("#localCommand", "Enter");
+    await page.locator("#question").filter({hasText:"Power off"}).waitFor();
+    await page.locator("#confirmation .danger").click();
+    await status(page, "Power off requested. Turn the radio on before reconnecting.");
+    assert(await page.isVisible("#retry"));
+    await page.click("#retry");
+    await restarted(page);
+    await page.fill("#confirmReset", "RESET");
+    await page.click("#danger button.danger");
+    await page.locator("#confirmation .danger").click();
+    await status(page, "Reset requested. Check the USB console before reconnecting.");
+    assert(await page.isVisible("#retry"));
+  },
+
   async "an update over TCP"(page) {
     // The later tries come sooner than in real life.
     for (const wait of [4000, 8000, 15000, 16000]) await shorten(page, wait, 300);
@@ -153,8 +194,8 @@ const cases = {
   },
 
   async "an update over TCP without a word"(page) {
-    // The later tries come sooner than in real life.
-    for (const wait of [4000, 8000, 15000, 16000]) await shorten(page, wait, 300);
+    // The later tries come sooner than in real life. Not the one after 4 s, or its text is gone too soon.
+    for (const wait of [8000, 15000, 16000]) await shorten(page, wait, 300);
     for (const failed of [true, false]) {
       await login(page);
       // No notice came through. The first time the HTTP port stays open, and answers ws_unavailable.

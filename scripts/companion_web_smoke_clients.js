@@ -9,6 +9,10 @@ const {
   blockStorage, ask, text, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 
+// Writes a channel, as another app does.
+const channelFrame = (index, name, key) =>
+  [32, index, ...text(name), ...Array(32 - name.length).fill(0), ...Buffer.from(key, "hex")];
+
 const cases = {
   async "the browser has an id of its own"(page) {
     await login(page);
@@ -415,6 +419,120 @@ const cases = {
     await page.locator("#adding output.error").getByText(
       "The radio did not take: " + name + ", Maximum hops to auto-add. The page shows what the radio has.", {exact:true}).waitFor();
     assert.equal(await page.inputValue("#hops"), "");
+  },
+
+  async "another app changes the channel before a message is sent"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    const write = (index, name, key) => ask(phone, [channelFrame(index, name, key)]);
+    const sent = () => page.evaluate(() => window.sent.filter(data => data[0] === 3).length);
+    await login(page);
+    await chat(page, "#ridge");
+    await page.fill("#body", "Only for the ridge");
+    await write(2, "Phone channel", "ab".repeat(16));
+    await page.press("#body", "Enter");
+    await page.locator("#notice.error").getByText("Another app changed the channel in slot 2. Nothing was sent. " +
+      "Your text is with the old channel, under Archived threads.", {exact:true}).waitFor();
+    assert.equal(await sent(), 0);
+    // The new channel is an empty chat of its own. The old one keeps its messages and the text.
+    await chat(page, "Phone channel");
+    assert.equal(await page.inputValue("#body"), "");
+    assert.equal(await page.locator("#log .message").count(), 0);
+    await page.click("[data-view=channels]");
+    await page.locator("#archived .summary").filter({hasText:"#ridge"}).click();
+    await page.locator("#channelInfo").getByText("Only for the ridge", {exact:true}).waitFor();
+    await page.locator("#channelInfo").getByText("River: Clear above the pass.", {exact:true}).waitFor();
+
+    // The page finds out for another reason, just before the text goes out: send while it reads that slot.
+    await page.click("[data-view=chats]");
+    await chat(page, "Phone channel");
+    await page.fill("#body", "Still for the old one");
+    await write(2, "Second channel", "cd".repeat(16));
+    await page.evaluate(() => {
+      window.sent.push = function(data) {
+        if (data[0] === 31 && data[1] === 2) {
+          delete this.push;
+          document.querySelector("#compose").requestSubmit();
+        }
+        return Array.prototype.push.call(this, data);
+      };
+      document.querySelector("[data-view=channels]").click();
+    });
+    await page.locator("#notice.error").getByText(/^Another app changed the channel in slot 2\. Nothing was sent\./).waitFor();
+    assert.equal(await sent(), 0);
+    await write(2, "Phone channel", "ab".repeat(16));
+    await page.click("[data-view=channels]");
+    await page.locator("#groups .entry").filter({hasText:"Phone channel"}).waitFor();
+
+    // Only another name: the same channel, so the text stays in the field.
+    await page.click("[data-view=chats]");
+    await chat(page, "Phone channel");
+    await page.fill("#body", "For the phone");
+    await write(2, "Renamed", "ab".repeat(16));
+    await page.press("#body", "Enter");
+    await page.locator("#notice.error").getByText("Another app renamed the channel in slot 2. Nothing was sent. " +
+      "Check the name and send again.", {exact:true}).waitFor();
+    assert.equal(await sent(), 0);
+    assert.equal(await page.textContent("#title"), "Renamed");
+    assert.equal(await page.inputValue("#body"), "For the phone");
+    await page.press("#body", "Enter");
+    await bubble(page, "For the phone").getByText(/Sent/).waitFor();
+    assert.equal(await sent(), 1);
+    assert.equal(await page.inputValue("#body"), "");
+  },
+
+  async "another app takes the slot that the page wants to use"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    const key = "ab".repeat(16);
+    const slot = async index => (await ask(phone, [[31, index]]))[0][0];
+    const wrote = () => page.evaluate(() => window.sent.filter(data => data[0] === 32).map(data => data[1]));
+    await login(page);
+    await page.click("[data-view=channels]");
+    await page.click("#newChannel");
+    await page.fill("#channelName", "mine");
+    await ask(phone, [channelFrame(1, "Phone channel", key)]);
+    await page.click("#saveChannel");
+    await page.locator("#channelError").getByText(
+      "Another app changed the channel in slot 1. Nothing was saved. Check it and try again.", {exact:true}).waitFor();
+    assert.deepEqual(await wrote(), []);
+    // The next try takes the next free slot, and the phone keeps its key.
+    await page.click("#saveChannel");
+    await page.locator("#notice").getByText("#mine joined in slot 3.", {exact:true}).waitFor();
+    assert.deepEqual(await wrote(), [3]);
+    assert.deepEqual(await slot(1), [18, ...channelFrame(1, "Phone channel", key).slice(1)]);
+
+    // The same for a channel that is removed here.
+    await page.locator("#groups .entry").filter({hasText:"Phone channel"}).locator("button.link").click();
+    await page.click("#removeGroup");
+    await page.locator("#removeChannel[open]").waitFor();
+    await ask(phone, [channelFrame(1, "Newer channel", "cd".repeat(16))]);
+    await page.click("#removeChannel button[value=remove]");
+    await page.locator("#notice.error").getByText(
+      "Another app changed the channel in slot 1. Nothing was saved. Check it and try again.", {exact:true}).waitFor();
+    assert.deepEqual(await wrote(), [3]);
+    assert.deepEqual(await slot(1), [18, ...channelFrame(1, "Newer channel", "cd".repeat(16)).slice(1)]);
+    // Opening the view reads the channels again.
+    await ask(phone, [channelFrame(1, "Newest channel", "ef".repeat(16))]);
+    await page.click("[data-view=channels]");
+    await page.locator("#groups .entry").filter({hasText:"Newest channel"}).waitFor();
+  },
+
+  async "a message for a channel that another app changed"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    await login(page);
+    await chat(page, "#ridge");
+    await bubble(page, "Clear above the pass.").waitFor();
+    await ask(phone, [channelFrame(2, "Phone channel", "ab".repeat(16))]);
+    await radio({messages:[{from:2, text:"River: New words", time:1800000400}]});
+    await chat(page, "Phone channel");
+    await bubble(page, "New words").waitFor();
+    assert.equal(await page.locator("#log .message").count(), 1);
+    await page.click("[data-view=channels]");
+    await page.locator("#archived .summary").filter({hasText:"#ridge"}).click();
+    await page.locator("#channelInfo").getByText("River: Clear above the pass.", {exact:true}).waitFor();
+    assert.equal(await page.locator("#channelInfo").getByText("New words").count(), 0);
   },
 
   async "a message that comes again shows once"(page) {

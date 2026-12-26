@@ -209,6 +209,8 @@
       this.watching = new Set();
       socket.onmessage = event => {
         if (link !== this) return;
+        // A push can hold what somebody sent over the mesh. One that makes no sense must not end the connection.
+        const pushed = new Uint8Array(event.data)[0] >= 128;
         try {
           const frame = parse(event.data);
           if (frame.line !== undefined) return this.update(frame.line);
@@ -218,7 +220,8 @@
           else if (frame.code >= 128) this.push(frame);
           else if (this.receive) this.receive(frame);
         } catch (error) {
-          this.fail(error);
+          if (pushed) console.warn("Push ignored:", error.message);
+          else this.fail(error);
         }
       };
     }
@@ -281,7 +284,8 @@
     }
 
     fail(error) {
-      this.abort?.(error);
+      // A radio that goes down as asked does not close the socket. Then onclose needs `restart`.
+      if (!this.restart || link !== this) this.abort?.(error);
       this.drop();
     }
 
@@ -425,14 +429,29 @@
       this.draining = true;
       let done;
       this.drained = new Promise(resolve => done = resolve);
+      const checked = new Set();
       try {
         while (!this.leaving) {
+          if (this.waiting) checked.clear();
           this.waiting = false;
           const message = await this.request(cmd.next(), 7, 8, 10, 16, 17, 27);
           if (message.code === 10) {
             if (this.waiting) continue;
             this.rx.synced();
             break;
+          }
+          let lost;
+          // The message only has the number of its slot. Without its packet it is not certain that the slot still has
+          // the channel that this page knows, so read it, once for all messages that were already waiting.
+          if (message.body !== undefined && slots[message.id] && !checked.has(message.id) &&
+              !this.rx.proves(message,slots)) {
+            try {
+              await checkSlot(message.id);
+              checked.add(message.id);
+            } catch (error) {
+              // The radio will not send this message again, so store it first.
+              if (error.radio == null) lost = error;
+            }
           }
           this.rx.match(message,self,slots,Date.now());
           if (message.body === undefined) continue;
@@ -446,6 +465,7 @@
             message.outPath = storedPath(contact);
           }
           await append(message);
+          if (lost) throw lost;
         }
       } catch (error) {
         this.fail(error);
@@ -754,6 +774,7 @@
   });
 
   function show(id) {
+    if (id === "channels" && $(id).hidden) checkSlots();
     for (const section of main.querySelectorAll("section")) section.hidden = section.id !== id;
     for (const button of main.querySelectorAll("nav button")) {
       if (button.dataset.view === id) button.setAttribute("aria-current", "page");
@@ -775,6 +796,7 @@
         if (page === "contacts") contactOrder = [];
       }
       show(page);
+      if (page === "channels") checkSlots();
     };
   }
 
@@ -1233,6 +1255,10 @@
 
   async function send(id, body, resend = false) {
     const group = typeof id === "number";
+    const change = group && await checkSlot(id);
+    if (change) {
+      throw Error(change.text + " Nothing was sent." + (change.renamed ? " Check the name and send again." : change.draft));
+    }
     const thread = archive.chat(id);
     // Same-second copies otherwise produce identical packets and ACKs.
     let time = now();
@@ -1251,7 +1277,11 @@
     if (resend) {
       $("log").scrollTop = $("log").scrollHeight;
       $("log").focus({preventScroll:true});
-    } else thread.draft = $("body").value = "";
+    } else {
+      // Keep what was typed since then, here or in another chat.
+      if (thread.draft === body) thread.draft = "";
+      if (active === id && $("body").value === body) thread.draft = $("body").value = "";
+    }
     try {
       const response = await request(data, group ? 0 : 6);
       if (!archive.order.has(message)) return;
@@ -2130,14 +2160,66 @@
     return keep ? archive.archiveChannel(index,label) : archive.forget(index);
   }
 
-  async function changeChannel(original, data, keep = true, expectedKey = "0".repeat(32)) {
-    const index = original.index;
-    if (slots[index] !== original) throw Error("The channel has changed. Reopen it to try again.");
-    await request(data);
+  async function readSlot(index) {
     const slot = await request(cmd.channel(index), 18);
     if (slot.index !== index) throw Error("The radio returned a different slot. Reconnect and check your channels.");
-    const saved = original.secret !== slot.secret && retireChannel(index,keep);
+    return slot;
+  }
+
+  // The slots that this page is writing itself.
+  const changing = new Set();
+
+  // Other apps write the same slots, and the radio does not tell. Takes over what the radio has now, and returns
+  // what to say about it if that was different.
+  async function checkSlot(index) {
+    // From before the read: another check can take over the change while this one waits.
+    const old = slots[index], typed = archive.chats.get(index)?.draft;
+    const slot = await readSlot(index);
+    if (!old || (old.name === slot.name && old.secret === slot.secret)) return;
+    const renamed = old.secret === slot.secret;
+    const change = {
+      renamed,
+      text:"Another app " + (renamed ? "renamed" : "changed") + " the channel in slot " + index + ".",
+      draft:!renamed && typed ? " Your text is with the old channel, under Archived threads." : ""
+    };
+    if (slots[index] !== old || changing.has(index)) return change;
+    if (!renamed && active === index) notice(change.text + change.draft,true);
+    const saved = !renamed && retireChannel(index,true);
     slots[index] = slot;
+    renderLists();
+    await saved;
+    return change;
+  }
+
+  let checking;
+  async function checkSlots() {
+    const current = link;
+    if (!current?.ready || checking === current) return;
+    checking = current;
+    try {
+      for (let i = 0; i < slots.length && link === current; i++) await checkSlot(i);
+    } catch (error) {
+      if (link === current) notice(error.message,true);
+    } finally {
+      if (checking === current) checking = undefined;
+    }
+  }
+
+  async function changeChannel(original, data, keep = true, expectedKey = "0".repeat(32)) {
+    const index = original.index;
+    const change = slots[index] === original && await checkSlot(index);
+    if (change) throw Error(change.text + " Nothing was saved. Check it and try again.");
+    if (slots[index] !== original) throw Error("The channel has changed. Reopen it to try again.");
+    let slot, saved;
+    changing.add(index);
+    try {
+      await request(data);
+      slot = await readSlot(index);
+      saved = original.secret !== slot.secret && retireChannel(index,keep);
+      slots[index] = slot;
+    } finally {
+      changing.delete(index);
+    }
     await saved;
     if (slot.secret !== expectedKey) {
       renderLists();
@@ -2241,7 +2323,10 @@
       }
       if (replacing && !changed) return;
       const slot = original && (!changed || replacing) ? original : freeSlot();
-      if (!slot) return;
+      if (!slot) {
+        $("channelError").textContent = "All slots are full. Remove a channel first.";
+        return;
+      }
       dirtyDialogs.add(channelEditor);
       $("channelFields").disabled = true;
       try {

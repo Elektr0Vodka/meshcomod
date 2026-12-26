@@ -420,7 +420,8 @@ const Companion = (() => {
         return {code, rx:rxPath(b)};
       case 0x8c:
         need(6);
-        // Tag 0 is a line about a firmware update (MyMesh::pushCompanionOtaProgressLine).
+        // Tag 0 is a line about a firmware update (MyMesh::pushCompanionOtaProgressLine). Never something from the
+        // mesh, see mayForwardResponse() in CompanionOtaLine.h.
         return {code, tag:u32(2), data:b.slice(6), ...(b[1] || u32(2) ? {} : {line:string(6)})};
       case 0x8e: {
         // Control pushes include unrelated traffic. Ignore malformed discovery payloads.
@@ -566,6 +567,12 @@ const Companion = (() => {
       }
       if (this.logs.length === 128) this.logs.shift();
       this.logs.push({...rx,at,serial:++this.serial});
+    }
+
+    // True if the log has the packet of this channel message, encrypted with the key that we know for its slot.
+    proves(message, slots) {
+      const slot = slots[message.id], known = {...message,channel:slot?.tag};
+      return this.logs.some(rx => rx.group && matchesGroup(known,rx,slot));
     }
 
     match(message, self, slots, at) {
