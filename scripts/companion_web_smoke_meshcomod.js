@@ -5,6 +5,7 @@
 // companion_web_smoke.js:
 //   python scripts/companion_web_mock.py --port 8081 --ws-port 8766 --interval 1
 // Every case starts from a fresh page. BROWSER_CHANNEL works as in companion_web_smoke.js.
+// A second argument runs only the cases with that text in their name.
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright-core");
 const url = process.argv[2] || "http://127.0.0.1:8081";
@@ -35,6 +36,7 @@ const frontEnd = ["get radio.fem.rxgain", "set radio.fem.rxgain on", "set radio.
 // Record the frames, and let a case change what the radio sends before the page sees it.
 function tap() {
   window.sent = [];
+  window.got = [];
   window.unsolicited = [];
   let asked = false;
   window.WebSocket = class extends WebSocket {
@@ -45,6 +47,7 @@ function tap() {
         const data = new Uint8Array(event.data);
         if ([7, 8, 16, 17].includes(data[0]) && !asked) window.unsolicited.push(data[0]);
         if (data[0] < 128) asked = false;
+        window.got.push(data[0]);
         const next = window.rewrite?.(data);
         if (next === undefined) return;
         event.stopImmediatePropagation();
@@ -77,7 +80,33 @@ async function run(page, line) {
   await page.fill("#localCommand", line);
   await page.press("#localCommand", "Enter");
 }
-// Raw frames to the mock, without the page's link. Only one browser can be connected.
+// What happens outside the page, see Mock.control. Resolves with the connected client ids.
+async function radio(order = {}) {
+  const response = await fetch(url + "/mock", {method:"POST", body:JSON.stringify(order)});
+  return (await response.json()).clients;
+}
+const until = async (check, what) => {
+  for (const end = Date.now() + 8000; !await check();) {
+    if (Date.now() > end) throw Error("Timed out: " + what);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+};
+const status = (page, text) => page.locator("#status").filter({hasText:text}).waitFor();
+const chat = (page, name) => page.click("#threads strong:text-is('" + name + "')");
+const bubble = (page, text) => page.locator("#log .message").filter({hasText:text});
+const elsewhere = page => page.locator("#elsewhere").getByText("Open in another tab", {exact:true}).waitFor();
+// Make one long timer of the page short, so that a case does not have to wait for it.
+const shorten = (page, from, to) => page.addInitScript(([from, to]) => {
+  const timer = window.setTimeout;
+  window.setTimeout = (fn, ms, ...args) => timer(fn, ms === from ? to : ms, ...args);
+}, [from, to]);
+const blockStorage = page => page.addInitScript(() => {
+  for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(window, name, {
+    get() { throw new DOMException("Blocked", "SecurityError"); }
+  });
+});
+
+// Raw frames to the mock, without the page's link. Takes a browser place while it runs.
 // Returns the reply frames of each request.
 async function ask(page, frames) {
   await page.goto(url);
@@ -450,6 +479,67 @@ const cases = {
     await clean("settings");
   },
 
+  async "the browser has an id of its own"(page) {
+    await login(page);
+    const started = () => page.evaluate(() => window.sent.find(data => data[0] === 1));
+    const id = await page.evaluate(() => localStorage.clientId);
+    assert.match(id, /^web-[0-9a-f]{16}$/);
+    assert.deepEqual(await started(), [1, 20, ...text(id + "MeshCore Web")]);
+    assert.deepEqual(await radio(), [id]);
+    await page.reload();
+    await connected(page);
+    assert.deepEqual(await radio(), [id]);
+    await page.evaluate(() => localStorage.clientId = "web-<b>");
+    await page.reload();
+    await connected(page);
+    const next = await page.evaluate(() => localStorage.clientId);
+    assert.match(next, /^web-[0-9a-f]{16}$/);
+    assert.notEqual(next, id);
+    assert.deepEqual(await radio(), [next]);
+  },
+
+  async "storage switched off"(page) {
+    await freshRadio(page);
+    await blockStorage(page);
+    await login(page);
+    await page.locator("#volatile").waitFor();
+    const [id] = await radio();
+    assert.match(id, /^web-[0-9a-f]{16}$/);
+    await chat(page, "River");
+    await bubble(page, "Are you at the trailhead?").waitFor();
+    await page.fill("#body", "Without storage");
+    await page.press("#body", "Enter");
+    await bubble(page, "Without storage").getByText(/Confirmed/).waitFor();
+    await radio({rewind:9, close:1013});
+    await status(page, "Disconnected");
+    await connected(page);
+    assert.deepEqual(await radio(), [id]);
+    await page.waitForFunction(() => window.got.filter(code => code === 7).length === 2);
+    await chat(page, "River");
+    assert.equal(await bubble(page, "Are you at the trailhead?").count(), 1);
+    assert.equal(await bubble(page, "Without storage").count(), 1);
+  },
+
+  async "two browsers have their own history"(page, open) {
+    await freshRadio(page);
+    const other = await open();
+    await login(page);
+    await chat(page, "River");
+    await bubble(page, "Are you at the trailhead?").waitFor();
+    // The first browser has read everything. The second one still gets it all.
+    await login(other);
+    await chat(other, "River");
+    await bubble(other, "Are you at the trailhead?").waitFor();
+    const ids = await Promise.all([page, other].map(page => page.evaluate(() => localStorage.clientId)));
+    assert.notEqual(ids[0], ids[1]);
+    assert.deepEqual(await radio(), ids.sort());
+    await radio({messages:[{from:"01".repeat(6), text:"For both", time:1800000000}]});
+    for (const each of [page, other]) {
+      await bubble(each, "For both").waitFor();
+      assert.equal(await bubble(each, "For both").count(), 1);
+    }
+  },
+
   // Keep this one last: it renames the node and adds a contact and a channel.
   async "names with markup stay text"(page) {
     const bad = "<img src=x onerror=self.p=1>";
@@ -511,14 +601,25 @@ const cases = {
 (async () => {
   const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome"});
   let failed = 0;
-  for (const [name, body] of Object.entries(cases)) {
-    const page = await browser.newPage({viewport:{width:1280, height:800}});
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
-    page.setDefaultTimeout(8000);
+  const only = process.argv[3];
+  const chosen = Object.entries(cases).filter(([name]) => !only || name.includes(only));
+  for (const [name, body] of chosen) {
+    const errors = [], contexts = [];
+    const watch = page => {
+      page.on("pageerror", error => errors.push(error.message));
+      page.setDefaultTimeout(8000);
+    };
+    // Each context is a browser of its own.
+    const open = async () => {
+      const context = await browser.newContext({viewport:{width:1280, height:800}});
+      context.on("page", watch);
+      contexts.push(context);
+      return context.newPage();
+    };
+    const page = await open();
     const start = Date.now();
     try {
-      await body(page);
+      await body(page, open);
       assert.deepEqual(errors, []);
       console.log("ok   " + name + " (" + ((Date.now() - start) / 1000).toFixed(1) + " s)");
     } catch (error) {
@@ -527,14 +628,17 @@ const cases = {
       console.log(error.stack);
       if (errors.length) console.log(errors);
     } finally {
-      // Free the radio for the next case, also when this one left a dialog open.
-      await page.evaluate(() => fetch("/api/logout", {method:"POST"})).catch(() => {});
-      await page.close();
+      // Free the radio for the next case, also when this one left a dialog open or an update running.
+      await radio({resume:true});
+      for (const context of contexts) {
+        await context.request.post(url + "/api/logout", {headers:{origin:url}}).catch(() => {});
+        await context.close();
+      }
     }
   }
   await browser.close();
   if (failed) {
-    console.log(failed + " of " + Object.keys(cases).length + " cases failed");
+    console.log(failed + " of " + chosen.length + " cases failed");
     process.exitCode = 1;
-  } else console.log("All " + Object.keys(cases).length + " cases passed.");
+  } else console.log("All " + chosen.length + " cases passed.");
 })();

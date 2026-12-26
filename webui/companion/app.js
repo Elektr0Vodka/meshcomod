@@ -10,6 +10,7 @@
   const contacts = new Map(), discovered = new Map(), pending = new Map();
   let slots = [], self, archive, device, firmware, active, link, reconnect, delay = 1, generation = 0;
   let roomChat = false;
+  const clientId = createClientId();
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -261,6 +262,11 @@
       return next;
     }
 
+    // Names this browser to the radio. The reply holds the current settings.
+    start() {
+      return this.request(cmd.start(clientId()), 5);
+    }
+
     track(message) {
       const remaining = message.sentAt + Companion.repeatWindow - Date.now();
       if (message.outPath?.length !== 0 && remaining > 0 && remaining <= Companion.repeatWindow) {
@@ -420,7 +426,7 @@
 
     async initialize() {
       device = await this.request(cmd.query(), 13);
-      self = await this.request(cmd.start(), 5);
+      self = await this.start();
       await this.syncClock();
       await this.restoreHistory(self.key);
       $("status").textContent = "Loading contacts and channels…";

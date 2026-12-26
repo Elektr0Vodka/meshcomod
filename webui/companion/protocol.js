@@ -200,7 +200,9 @@ const Companion = (() => {
 
   const cmd = {
     query: () => bytes(22, 3),
-    start: () => bytes(1, new Uint8Array(7), encoder.encode("Web")),
+    // The name must not contain "mccli" or "meshcomod": for those apps the radio counts every
+    // live message as read (appPrefersLiveAdvance in MyMesh.cpp).
+    start: id => bytes(1, id.length, encoder.encode(id), encoder.encode("MeshCore Web")),
     contacts: () => bytes(4),
     next: () => bytes(10),
     channel: index => bytes(31, index),
