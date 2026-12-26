@@ -106,6 +106,7 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
 #ifdef ESP32
   #ifdef MULTI_TRANSPORT_COMPANION
     #include <helpers/esp32/MultiTransportCompanionInterface.h>
+    #include <helpers/esp32/RadioStart.h>
     MultiTransportCompanionInterface serial_interface;
     #ifndef TCP_PORT
       #define TCP_PORT 5000
@@ -487,12 +488,17 @@ void setup() {
   /* Wi-Fi + BLE now COEXIST (NimBLE host is light enough — the old Bluedroid
    * heap clash is gone). Bring Wi-Fi up FIRST: esp_wifi_init grabs a big
    * contiguous DMA block, so let it claim memory before BLE. (Association
-   * happens later in loop(); this just inits the stack.) */
+   * happens later in loop(); this just inits the stack.) So when only one radio
+   * fits, saved Wi-Fi wins. */
+  RadioStart::logBootHeap("before wifi");
   if (want_wifi) {
-    WiFi.mode(WIFI_STA);
+    RadioStart::startWifiSta();
     WiFi.setAutoReconnect(false);
     WiFi.persistent(false);
   }
+  char radio_note[48];
+  snprintf(radio_note, sizeof(radio_note), "wifi=%s", RadioStartPolicy::statusText(RadioStart::wifiReason()));
+  RadioStart::logBootHeap("after wifi", radio_note);
 #if defined(BLE_PIN_CODE)
   /* Always stash the BLE params so the toggle can bring BLE up live later, even
    * if we defer it now. Then co-init BLE if the user has it enabled AND there's
@@ -506,6 +512,12 @@ void setup() {
   { NodePrefs* _np = the_mesh.getNodePrefs();
     _np->node_name[sizeof(_np->node_name) - 1] = '\0'; }
   serial_interface.prepareBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
+  // Read on every boot, BLE wanted or not: this also clears the marker.
+  if (RadioStart::lastBleStartHung()) {
+    RadioStart::setBleReason(RadioStartPolicy::Reason::LastStartHung);
+    Serial.println("[ble] last start hung and restarted the board");
+  }
+  const uint32_t ble_start_ms = millis();
   if (wifiConfigGetBleEnabled()) {
 #if defined(HAS_TOUCH_UI)
     /* Touch (LVGL) builds only: the LVGL + TFT framebuffers already hold a big
@@ -518,25 +530,26 @@ void setup() {
     const size_t maxblk = ESP.getMaxAllocHeap();
     if (!want_wifi || (freeh >= BLE_COEXIST_MIN_FREE && maxblk >= BLE_COEXIST_MIN_BLOCK)) {
       serial_interface.beginBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
-      Serial.printf("[boot] BLE co-init OK (wifi=%d free=%u maxblk=%u)\n", (int)want_wifi, (unsigned)freeh, (unsigned)maxblk);
+      if (serial_interface.isBleEnabled())
+        Serial.printf("[boot] BLE co-init OK (wifi=%d free=%u maxblk=%u)\n", (int)want_wifi, (unsigned)freeh, (unsigned)maxblk);
     } else {
+      RadioStart::setBleReason(RadioStartPolicy::Reason::LowMemory);
       Serial.printf("[boot] BLE deferred: low heap (free=%u maxblk=%u) — toggle to retry\n", (unsigned)freeh, (unsigned)maxblk);
     }
 #else
     /* MQTT builds take this path too: the broker TLS sessions only start after
      * it, and the slot cap set right below budgets for BLE (startMqttObserver). */
     /* OLED / e-ink multi-transport companion (no LVGL framebuffers): NimBLE and
-     * Wi-Fi coexist with plenty of internal-RAM headroom here, so co-init BLE
-     * at boot unconditionally — same as v1.15.x. Applying the touch heap-defer
-     * gate to these boards regressed BLE once Wi-Fi credentials were set: BLE
-     * got deferred at boot, and the runtime long-press toggle couldn't bring
-     * the BT controller up after Wi-Fi had already claimed memory, so BLE
-     * silently stayed off while the UI reported it enabled (issue #32). */
-    (void)want_wifi;
-    serial_interface.beginBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
-    Serial.printf("[boot] BLE co-init (wifi=%d free=%u)\n", (int)want_wifi, (unsigned)ESP.getFreeHeap());
+     * Wi-Fi coexist here, so co-init BLE at boot. With PSRAM that is unconditional,
+     * same as v1.15.x: the touch heap-defer gate on these boards regressed BLE once
+     * Wi-Fi credentials were set (issue #32). Without PSRAM the two may not fit, and
+     * NimBLE then waits forever, so beginBle() checks the heap first there. */
+    serial_interface.beginBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin(), true);
 #endif
   }
+  snprintf(radio_note, sizeof(radio_note), "ble=%s ms=%lu", RadioStartPolicy::statusText(RadioStart::bleReason()),
+           (unsigned long)(millis() - ble_start_ms));
+  RadioStart::logBootHeap("after ble", radio_note);
 #endif
 #ifdef WITH_MQTT_BRIDGE
   // After the BLE decision: on boards without PSRAM, BLE running costs one broker slot.
@@ -675,6 +688,7 @@ void loop() {
       serial_interface.enableTcp();
     }
     wifi_started = false;
+    RadioStart::resetWifiRetry();
     // Deliberate downtime is not a dead link. Clear the counters so re-enabling the radio
     // does not immediately trip the dead-link reboot on a stale timestamp.
     wifi_down_since_ms = 0;
@@ -702,16 +716,19 @@ void loop() {
       }
     }
     wifi_started = false;
+    RadioStart::resetWifiRetry();
     last_wifi_retry_ms = 0;
     // Credentials just changed; any prior failures relate to the old ones.
     wifi_down_since_ms = 0;
     wifi_retry_count = 0;
     wifi_was_ever_usable = false;
   }
-  if (wifi_radio_en) {
+  RadioStart::repeatBootHeapLog();
+  /* False while Wi-Fi is refused (too little memory) or its driver fails. Nothing below
+   * may touch the driver or lwIP then; retryWifiSta() asks again at its own pace. */
+  if (wifi_radio_en && (wifi_started || RadioStart::retryWifiSta())) {
     if (!wifi_started) {
       wifi_started = true;
-      WiFi.mode(WIFI_STA);
       /* DO NOT call WiFi.setSleep(false) here. Modem power save is a plausible contributor
        * to missed DHCP renewals (the station keeps reporting WL_CONNECTED while its address
        * silently goes to 0.0.0.0), but this is a multi-transport build: NimBLE co-inits with
@@ -795,7 +812,7 @@ void loop() {
             delay(100);
             WiFi.mode(WIFI_OFF);
             delay(200);
-            WiFi.mode(WIFI_STA);
+            const bool sta_up = RadioStart::startWifiSta();
             delay(100);
             /* WIFI_OFF destroys the netif, which invalidates the sockets the TCP and
              * WebSocket listeners are bound to. They were started once in setup(), and
@@ -806,8 +823,9 @@ void loop() {
              * the link is back. */
             serial_interface.stopTcpServer();
             serial_interface.enableTcp();
+            if (!sta_up) wifi_started = false;   // retryWifiSta() takes over
           }
-          WiFi.begin(ssid, pwd[0] ? pwd : nullptr);
+          if (wifi_started) WiFi.begin(ssid, pwd[0] ? pwd : nullptr);
         }
       }
     }

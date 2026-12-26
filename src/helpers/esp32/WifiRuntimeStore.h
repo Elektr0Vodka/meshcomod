@@ -15,7 +15,8 @@ void wifiConfigGetPwd(char *buf, size_t len);
 bool wifiConfigSetSsid(const char *ssid);
 bool wifiConfigSetPwd(const char *pwd);
 void wifiConfigClear();
-void wifiConfigApply();
+/* False when Wi-Fi was wanted but could not start (RadioStart::wifiReason() says why). */
+bool wifiConfigApply();
 
 bool wifiConfigGetRadioEnabled();
 void wifiConfigSetRadioEnabled(bool enabled);

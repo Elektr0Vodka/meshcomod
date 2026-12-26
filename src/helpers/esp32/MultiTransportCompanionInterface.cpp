@@ -1,5 +1,6 @@
 #include "MultiTransportCompanionInterface.h"
 #include <helpers/RepeaterTcpOtaEmit.h>
+#include "RadioStart.h"
 #include "WifiRuntimeStore.h"   // persist BLE on/off (ble_en) across reboots
 #include <string.h>
 
@@ -77,13 +78,35 @@ void MultiTransportCompanionInterface::prepareBle(const char* prefix, char* name
   _ble_pin_code = pin_code;
 }
 
-void MultiTransportCompanionInterface::beginBle(const char* prefix, char* name, uint32_t pin_code) {
-  prepareBle(prefix, name, pin_code);
-  _ble.begin(prefix, name, pin_code);
+// The only place that brings the NimBLE stack up. Prefix and PIN come from prepareBle().
+RadioStartPolicy::Reason MultiTransportCompanionInterface::launchBle(char* name, bool at_boot,
+                                                                     bool check_memory) {
+  using RadioStartPolicy::Reason;
+  RadioStartPolicy::BleInputs in;
+  in.wanted = true;
+  in.last_start_hung = at_boot && RadioStart::lastBleStartHung();
+  in.check_memory = check_memory;
+  in.heap = RadioStart::heapNow();
+  const Reason reason = RadioStartPolicy::decideBle(in, RadioStart::kBleLimits);
+  RadioStart::setBleReason(reason);
+  if (reason != Reason::Running) {
+    Serial.printf("[ble] %s (free=%u block=%u)\n", RadioStartPolicy::statusText(reason),
+                  (unsigned)in.heap.free_bytes, (unsigned)in.heap.largest_block);
+    return reason;
+  }
+  RadioStart::BleStartWatch watch;
+  _ble.begin(_ble_prefix, name, _ble_pin_code);
   _ble_begun = true;
   _ble_enabled = true;
-  _ota_ble_released = false;
   _ble.enable();
+  return reason;
+}
+
+void MultiTransportCompanionInterface::beginBle(const char* prefix, char* name, uint32_t pin_code,
+                                                bool check_memory) {
+  prepareBle(prefix, name, pin_code);
+  _ota_ble_released = false;
+  launchBle(name, true, check_memory && RadioStart::checksMemory());
 }
 
 #ifdef WITH_MQTT_BRIDGE
@@ -95,30 +118,36 @@ void MultiTransportCompanionInterface::enableBle() {
     // Deferred at boot (heap guard) or toggled on from off: bring the stack up
     // now, live, from the params stashed by prepareBle()/beginBle().
     if (_ble_prefix[0] == '\0' && _ble_name[0] == '\0') return;   // no params known
+    // Refuse instead of hanging inside NimBLE when Wi-Fi holds the internal RAM.
+    bool check_memory = RadioStart::checksMemory();
 #ifdef WITH_MQTT_BRIDGE
-    // MQTT builds: the broker TLS sessions may already hold the internal RAM that
-    // NimBLE needs. Refuse instead of failing inside the BT controller; the caller
-    // sees isBleEnabled() still false. Same thresholds as the touch build's boot gate,
-    // plus the broker slot budget the MQTT glue sets (boards without PSRAM).
-    if (!bleHeapAvailable() || (s_ble_start_guard != nullptr && !s_ble_start_guard())) {
-      Serial.printf("BLE: not started, low heap or too many MQTT slots (free=%u maxblk=%u)\n",
-                    (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    // MQTT builds check on every board: the broker TLS sessions may hold that RAM. Boards
+    // without PSRAM also keep to the broker slot budget the MQTT glue sets.
+    check_memory = true;
+    if (s_ble_start_guard != nullptr && !s_ble_start_guard()) {
+      Serial.println("[ble] not started, too many MQTT slots connected");
+      RadioStart::setBleReason(RadioStartPolicy::Reason::LowMemory);
       return;
     }
 #endif
     char name[sizeof(_ble_name)];
     strncpy(name, _ble_name, sizeof(name) - 1);
     name[sizeof(name) - 1] = '\0';
-    _ble.begin(_ble_prefix, name, _ble_pin_code);
-    _ble_begun = true;
+    const RadioStartPolicy::Reason reason = launchBle(name, false, check_memory);
+    const bool saved = wifiConfigGetBleEnabled();
+    const bool keep = RadioStartPolicy::savedBlePreference(saved, reason);
+    if (keep != saved) wifiConfigSetBleEnabled(keep);   // so it survives a reboot
+    return;
   }
   _ble_enabled = true;
+  RadioStart::setBleReason(RadioStartPolicy::Reason::Running);
   wifiConfigSetBleEnabled(true);    // persist so it survives reboot
   _ble.enable();
 }
 
 void MultiTransportCompanionInterface::disableBle() {
   _ble_enabled = false;
+  RadioStart::setBleReason(RadioStartPolicy::Reason::Off);
   wifiConfigSetBleEnabled(false);   // persist so BT stays off across reboot
   _ble.disable();                    // stop advertising + drop any connection
   // NOTE: we deliberately do NOT NimBLEDevice::deinit() here. Tearing the BT
@@ -227,12 +256,11 @@ void MultiTransportCompanionInterface::restoreAfterHttpOta() {
     char ble_name[sizeof(_ble_name)];
     strncpy(ble_name, _ble_name, sizeof(ble_name) - 1);
     ble_name[sizeof(ble_name) - 1] = '\0';
-    _ble.begin(_ble_prefix, ble_name, _ble_pin_code);
-    _ble_begun = true;
-    _ble_enabled = true;
-    _ble.enable();
     _ota_ble_released = false;
-    meshcoreRepeaterTcpOtaEmitLine("OTA: restored BLE stack");
+    const RadioStartPolicy::Reason reason = launchBle(ble_name, false, RadioStart::checksMemory());
+    meshcoreRepeaterTcpOtaEmitLine(reason == RadioStartPolicy::Reason::Running
+                                       ? "OTA: restored BLE stack"
+                                       : "OTA: BLE not restored, not enough memory");
   }
 #endif
   if (_ota_tcp_suspended) {
