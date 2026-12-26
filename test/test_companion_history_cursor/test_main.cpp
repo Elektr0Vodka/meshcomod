@@ -38,10 +38,30 @@ TEST(CompanionHistoryCursor, EvictsTheOneFurthestBehindIfAllAreAlike) {
   EXPECT_EQ(0, evicted({"phone", "web", "old", "older"}));
 }
 TEST(CompanionHistoryCursor, BroadcastMovesOnlyCursorsOfClientsThatGotIt) {
-  Cursor c[] = {{"phone", 10}, {"web", 40}, {"old", 30}};
+  Cursor c[] = {{"phone", 34}, {"web", 40}, {"old", 34}};
   companionHistoryAdvance(c, 3, 35, [](const char* id) { return strcmp(id, "old") != 0; });
   EXPECT_EQ(35u, c[0].last_delivered_seq);
   EXPECT_EQ(40u, c[1].last_delivered_seq);   // never backwards
-  EXPECT_EQ(30u, c[2].last_delivered_seq);   // away: gets the message at its next sync
+  EXPECT_EQ(34u, c[2].last_delivered_seq);   // away: gets the message at its next sync
+}
+static bool everyone(const char*) { return true; }
+TEST(CompanionHistoryCursor, BroadcastDoesNotSkipABacklog) {
+  Cursor c[] = {{"phone", 10}};   // 11 to 15 came while it was away
+  companionHistoryAdvance(c, 1, 16, everyone);
+  EXPECT_EQ(10u, c[0].last_delivered_seq);
+  c[0].last_delivered_seq = 16;   // it synced
+  companionHistoryAdvance(c, 1, 17, everyone);
+  EXPECT_EQ(17u, c[0].last_delivered_seq);
+}
+TEST(CompanionHistoryCursor, FirstMessageAfterBootCountsAsDelivered) {
+  Cursor c[] = {{"phone", companionHistoryStart(COMPANION_FIRST_HISTORY_SEQ, 0)}};
+  companionHistoryAdvance(c, 1, COMPANION_FIRST_HISTORY_SEQ, everyone);
+  EXPECT_EQ(COMPANION_FIRST_HISTORY_SEQ, c[0].last_delivered_seq);
+}
+TEST(CompanionHistoryCursor, EntryThatWasNotStoredMovesNothing) {
+  Cursor c[] = {{"phone", 0}, {"web", 0xFFFFFFFF}};
+  companionHistoryAdvance(c, 2, 0, everyone);
+  EXPECT_EQ(0u, c[0].last_delivered_seq);
+  EXPECT_EQ(0xFFFFFFFFu, c[1].last_delivered_seq);
 }
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

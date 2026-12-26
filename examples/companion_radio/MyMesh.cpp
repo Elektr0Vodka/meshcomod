@@ -1210,7 +1210,8 @@ int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], 
         code == RESP_CODE_CHANNEL_MSG_RECV ||
         code == RESP_CODE_CHANNEL_MSG_RECV_V3;
       if (!is_sync_message) {
-        if (do_advance) history_clients[slot].last_delivered_seq = e.seq;
+        // Never sent by a sync, so it must not count as outstanding either (see companionHistoryAdvance).
+        history_clients[slot].last_delivered_seq = e.seq;
         last = e.seq;
         continue;
       }

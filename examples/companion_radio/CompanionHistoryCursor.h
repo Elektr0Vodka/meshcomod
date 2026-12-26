@@ -11,12 +11,14 @@ inline uint32_t companionHistoryStart(uint32_t next_seq, uint32_t count) {
   return next_seq > count ? next_seq - count - 1 : 0;
 }
 
-// After a broadcast of entry `seq`: counts it as delivered for the clients that got it.
+// After a broadcast of entry `seq`: counts it as delivered for the clients that got it. Not for a client that
+// still has older entries to fetch: the cursor would skip those. It gets this entry again at its next sync.
+// `seq` 0 (not stored) moves nothing.
 // `delivered(const char* id)` tells whether the client with this id did.
 template <class Cursor, class Delivered>
 void companionHistoryAdvance(Cursor* cursors, int n, uint32_t seq, Delivered delivered) {
   for (int i = 0; i < n; i++) {
-    if (seq > cursors[i].last_delivered_seq && delivered(cursors[i].client_id)) cursors[i].last_delivered_seq = seq;
+    if (seq != 0 && cursors[i].last_delivered_seq == seq - 1 && delivered(cursors[i].client_id)) cursors[i].last_delivered_seq = seq;
   }
 }
 
