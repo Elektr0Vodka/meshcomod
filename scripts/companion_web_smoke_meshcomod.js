@@ -48,6 +48,12 @@ const http1 = (method, path, headers = {}, body = "") => new Promise((resolve, r
 
 const table = page => page.evaluate(() => localCommands(window.fem).map(row => row[0]));
 
+// The middle of a dot, in one step: the map draws its dots again at any moment.
+const dotAt = (page, style) => page.evaluate(style => {
+  const box = document.querySelector("#mapView circle" + style).getBoundingClientRect();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}, style);
+
 const cases = {
   async "observer is gone"(page) {
     await login(page);
@@ -557,6 +563,216 @@ const cases = {
       await shows("#" + view);
       await clean();
     }
+  },
+
+  async "map math"(page) {
+    await page.goto(url);
+    const result = await page.evaluate(() => {
+      const at = (lat, lon) => ({lat, lon});
+      return {
+        valid:[at(52,5),at(0,5),at(-90,180)].map(hasPosition),
+        invalid:[at(0,0),at(91,5),at(52,181),at(2147.4,-2147.4),at(NaN,1),{}].map(hasPosition),
+        away:[
+          distanceFrom(at(52.3702,4.8952),at(51.9244,4.4777)),  // Amsterdam to Rotterdam, 57 km
+          distanceFrom(at(52,5),at(52.005,5)), distanceFrom(at(52,5),at(52,5.05)),
+          distanceFrom(at(0,179.9),at(0,-179.9)), distanceFrom(at(52,5),at(52,5))
+        ],
+        turns:[190,-190,180,540,0].map(wrap),
+        link:mapLink(at(52.1,-5.2))
+      };
+    });
+    assert.deepEqual(result.valid, [true,true,true]);
+    assert.deepEqual(result.invalid, [false,false,false,false,false,false]);
+    assert.deepEqual(result.away, ["57 km SW","556 m N","3.4 km E","22 km E","Same position"]);
+    assert.deepEqual(result.turns, [-170,170,-180,-180,0]);
+    assert.equal(result.link, "https://www.openstreetmap.org/?mlat=52.1&mlon=-5.2#map=14/52.1/-5.2");
+  },
+
+  async "map of the contacts"(page) {
+    await freshRadio(page);
+    const outside = [];
+    page.on("request", request => { if (!request.url().startsWith(url)) outside.push(request.url()); });
+    await login(page);
+    await page.click("[data-view=contacts]");
+    await page.click("#openMap");
+    const names = async () => (await page.locator("#mapView text").allTextContents()).slice(0, -1).sort();
+    await until(async () => (await names()).includes("Summit"), "the names on the map");
+    for (const name of ["Camp","Summit","Trailhead"]) assert((await names()).includes(name), name);
+    assert(!(await names()).includes("Weather Station"));
+    assert(!(await names()).includes("Meshcomod"));
+    assert.match(await page.textContent("#mapCount"), /^\d contacts on the map · 1 without a position$/);
+
+    // A click on a dot tells who it is. A drag moves the map and chooses nothing.
+    const dot = type => dotAt(page, ".role-" + type);
+    const [x, y] = await dot(2);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 50, y + 30, {steps:5});
+    await page.mouse.up();
+    await until(async () => Math.abs((await dot(2))[0] - x + 50) < 8, "the map moves along");
+    assert.equal(await page.textContent("#mapInfo"), "");
+    await page.mouse.click(...await dot(2));
+    await page.locator("#mapInfo strong").getByText("Summit", {exact:true}).waitFor();
+    assert.match(await page.textContent("#mapInfo small"), /^Repeater · 11 km NE · /);
+    const link = page.locator("#mapInfo a");
+    assert.equal(await link.getAttribute("href"), "https://www.openstreetmap.org/?mlat=47.56&mlon=-122.13#map=14/47.56/-122.13");
+    assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+
+    // Buttons, wheel and keys zoom. The scale tells.
+    const scale = () => page.locator("#mapView text").last().textContent();
+    const first = await scale();
+    for (let i = 0; i < 4; i++) await page.click("#mapIn");
+    await until(async () => await scale() !== first, "zoom in");
+    await page.click("#mapAll");
+    await until(async () => await scale() === first, "all in view again");
+    await page.hover("#mapView");
+    await page.mouse.wheel(0, -900);
+    await until(async () => await scale() !== first, "the wheel zooms");
+    await page.focus("#mapView");
+    for (let i = 0; i < 40; i++) await page.keyboard.press("-");
+    for (let i = 0; i < 60; i++) await page.keyboard.press("+");
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForTimeout(100);
+    assert.doesNotMatch(await page.innerHTML("#mapView"), /NaN|Infinity|undefined/);
+
+    // Two dots on one place: a second click takes the other one.
+    await page.click("#mapAll");
+    await page.waitForTimeout(100);
+    const own = await dotAt(page, ".own");
+    const chosen = [];
+    for (let i = 0; i < 2; i++) {
+      await page.mouse.click(...own);
+      chosen.push(await page.textContent("#mapInfo strong"));
+    }
+    assert.deepEqual(chosen.sort(), ["River","Trailhead"]);
+
+    // Positions come from the mesh. A new node with an impossible one is not on the map.
+    const node = (byte, name, lat, lon) => {
+      const frame = Buffer.alloc(148);
+      frame[0] = 0x8a;
+      frame.fill(byte, 1, 33);
+      frame[33] = 1;
+      frame.write(name, 100);
+      frame.writeUInt32LE(Math.floor(Date.now() / 1000), 132);
+      frame.writeInt32LE(Math.round(lat * 1e6), 136);
+      frame.writeInt32LE(Math.round(lon * 1e6), 140);
+      return radio({push:frame.toString("hex")});
+    };
+    const count = async () => (await page.textContent("#mapCount")).match(/\d+/g).map(Number);
+    const [before, without] = await count();
+    await node(0xb1, "Nowhere", 2000, -2000);
+    await until(async () => (await count())[1] === without + 1, "one more without a position");
+    await node(0xb2, "<b>Hut</b>", 47.52, -122.2);
+    await until(async () => (await count())[0] === before + 1, "one more on the map");
+    await until(async () => (await names()).includes("<b>Hut</b>"), "the name as text");
+    assert.equal(await page.locator("#mapView b").count(), 0);
+
+    // From the map to the contact and back, with the keyboard.
+    await page.mouse.click(...await dot(2));
+    await page.click("#mapContact");
+    assert(await page.isHidden("#map"));
+    await page.locator("#contactsTitle").getByText("Summit", {exact:true}).waitFor();
+    await page.locator("#contactInfo").getByText("Position · 47.56, -122.13 · 11 km NE", {exact:true}).waitFor();
+    await page.focus("#showOnMap");
+    await page.keyboard.press("Enter");
+    await page.locator("#mapInfo strong").getByText("Summit", {exact:true}).waitFor();
+    await page.keyboard.press("Escape");
+    assert(await page.isHidden("#map"));
+    assert.deepEqual(outside.filter(address => !address.startsWith("data:")), []);
+  },
+
+  async "map background only when asked"(page) {
+    await freshRadio(page);
+    const asked = [];
+    let online = true;
+    // Never the real server from a test.
+    await page.route(address => address.origin !== new URL(url).origin, route => {
+      asked.push({url:route.request().url(), referer:route.request().headers().referer});
+      if (!online) return route.abort();
+      return route.fulfill({contentType:"image/png", body:Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")});
+    });
+    await login(page);
+    await page.click("[data-view=contacts]");
+    await page.click("#openMap");
+    await page.waitForTimeout(600);
+    assert.deepEqual(asked, []);
+    assert(!await page.isChecked("#mapBackground"));
+    assert(await page.isHidden("#mapCredit"));
+
+    await page.check("#mapBackground");
+    await until(() => asked.length > 3, "pictures of the background");
+    await page.locator("#mapCredit").getByText("© OpenStreetMap contributors", {exact:true}).waitFor();
+    await page.locator("#mapNote").getByText(/The map server sees/).waitFor();
+    await page.waitForTimeout(400);
+    // The whole map is covered, without gaps or doubles.
+    const {box, tiles} = await page.evaluate(() => {
+      const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+      return {box:rect(document.getElementById("mapView")), tiles:[...document.querySelectorAll("#mapTiles img")].map(rect)};
+    });
+    const area = tiles.reduce((sum, [left, top, right, bottom]) => sum + (right - left) * (bottom - top), 0);
+    const edge = i => (i < 2 ? Math.min : Math.max)(...tiles.map(tile => tile[i]));
+    assert(edge(0) <= box[0] && edge(1) <= box[1] && edge(2) >= box[2] && edge(3) >= box[3]);
+    assert(Math.abs(area - (edge(2) - edge(0)) * (edge(3) - edge(1))) < 1);
+    // The place of this radio is on the right picture.
+    const own = await dotAt(page, ".own");
+    const place = await page.evaluate(([x, y]) => {
+      for (const img of document.querySelectorAll("#mapTiles img")) {
+        const r = img.getBoundingClientRect();
+        if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+        const [z, i, j] = img.src.match(/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number), n = 2 ** z;
+        const lon = (i + (x - r.left) / r.width) / n * 360 - 180;
+        return [Math.atan(Math.sinh(Math.PI * (1 - 2 * (j + (y - r.top) / r.height) / n))) * 180 / Math.PI, lon];
+      }
+    }, own);
+    assert(Math.abs(place[0] - 47.5) < .005 && Math.abs(place[1] + 122.25) < .005, String(place));
+
+    // A long zoom asks for the pictures at its end, not for all the ones on the way.
+    const before = asked.length;
+    for (let i = 0; i < 12; i++) await page.click("#mapIn");
+    await page.waitForTimeout(500);
+    assert(new Set(asked.slice(before).map(row => row.url.split("/")[3])).size <= 2);
+    for (const row of asked) {
+      assert.match(row.url, /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
+      assert.equal(row.referer, new URL(url).origin + "/");
+    }
+
+    // The browser remembers the choice, and forgets it as easily.
+    await page.reload();
+    await connected(page);
+    let count = asked.length;
+    await page.waitForTimeout(400);
+    assert.equal(asked.length, count);
+    await page.click("[data-view=contacts]");
+    online = false;
+    await page.click("#openMap");
+    await page.locator("#mapNote").getByText(/needs internet/).waitFor();
+    assert.equal(await page.locator("#mapTiles img:visible").count(), 0);
+    assert(await page.locator("#mapView circle.own").isVisible());
+    await page.uncheck("#mapBackground");
+    assert.equal(await page.locator("#mapTiles img").count(), 0);
+    assert(await page.isHidden("#mapCredit"));
+    count = asked.length;
+    await page.click("#mapAll");
+    await page.waitForTimeout(500);
+    assert.equal(asked.length, count);
+  },
+
+  async "map without the place of this radio"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=device]");
+    await page.fill("#lat", "0");
+    await page.fill("#lon", "0");
+    await page.click("#identity .primary");
+    await page.locator("#identity output").filter({hasText:"saved"}).waitFor();
+    await page.click("[data-view=contacts]");
+    await page.click("#openMap");
+    await page.locator("#mapCount").getByText(/Set the position of this radio in Settings/).waitFor();
+    await page.click("#mapIn");
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator("#mapView circle.own, #mapView circle.ring").count(), 0);
+    assert.doesNotMatch(await page.innerHTML("#mapView"), /NaN|Infinity|undefined/);
   }
 };
 

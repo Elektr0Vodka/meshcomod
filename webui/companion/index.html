@@ -107,6 +107,7 @@ try {
       <div class="tools">
         <div class="bar">
           <h2 class="grow" data-icon="people">Contacts</h2>
+          <button id="openMap" data-icon="pin" aria-haspopup="dialog">Map</button>
           <select id="type" aria-label="Filter contacts">
             <option value="">All types</option><option value="fav">Favorites</option>
           </select>
@@ -428,6 +429,25 @@ try {
   <small id="signalHelp" hidden>Signal-to-noise ratio (SNR) at each radio. Higher values mean a clearer signal.</small>
   <div id="found"></div>
 </dialog>
+<dialog id="map" aria-labelledby="mapTitle">
+  <div class="bar">
+    <h2 id="mapTitle" class="grow">Map</h2>
+    <button id="mapOut" class="plain" data-icon="minus" aria-label="Zoom out" title="Zoom out"></button>
+    <button id="mapIn" class="plain" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
+    <button id="mapAll">Show all</button>
+    <button id="closeMap" class="close">Close</button>
+  </div>
+  <div id="mapBox">
+    <div id="mapTiles"></div>
+    <svg id="mapView" role="img" tabindex="0" aria-label="Positions of your contacts. Arrow keys move, plus and minus zoom."></svg>
+    <a id="mapCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+  </div>
+  <small id="mapTypes"></small>
+  <small id="mapCount" role="status"></small>
+  <div id="mapInfo" aria-live="polite"></div>
+  <label class="check"><input id="mapBackground" type="checkbox">Background from openstreetmap.org</label>
+  <small id="mapNote" role="status"></small>
+</dialog>
 <script src="protocol.js"></script>
 <!-- Keep admin and settings together for compression. App starts after all helpers load. -->
 <script src="console.js"></script>
@@ -435,6 +455,7 @@ try {
 <script src="settings.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
+<script src="map.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
