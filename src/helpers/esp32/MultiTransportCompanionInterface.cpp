@@ -3,6 +3,7 @@
 #include "RadioStart.h"
 #include "WifiRuntimeStore.h"   // persist BLE on/off (ble_en) across reboots
 #ifdef WITH_COMPANION_WEB
+#include "../CompanionOtaLine.h"
 #include "../../../examples/companion_radio/CompanionBrowserPolicy.h"
 #endif
 #include <string.h>
@@ -192,6 +193,12 @@ void MultiTransportCompanionInterface::prepareForHttpOta() {
   _ota_ws_listen_paused = false;
 #ifdef WITH_COMPANION_WEB
   _ws.setDirectWrites(true);   // the main loop stands still during the update
+  // The others lose their connection, or get no answers until it is over. Direct writes, so the notice leaves the
+  // queue before the server stops, and a browser that does not read costs 120 ms at most.
+  uint8_t notice[MAX_FRAME_SIZE];
+  const size_t notice_len = companionOtaLineFrame("OTA: started by another client", notice);
+  for (int i = WS_COMPANION_MAX_CLIENTS; i < WS_ALL_CLIENTS; i++)
+    if (REPLY_TARGET_WS_0 + i != _last_reply_target) _ws.writeToClient(i, notice, notice_len);
 #endif
 
   // Keep the Wi-Fi control path that issued `ota url` (TCP or WebSocket) alive so the meshcomod

@@ -15,6 +15,7 @@ static struct {
 } ESP;
 
 #define WITH_COMPANION_WEB 1
+#include "../../src/helpers/CompanionOtaLine.h"
 #include "../../src/helpers/ArduinoSerialInterface.cpp"
 #include "../../src/helpers/esp32/TCPCompanionServer.cpp"
 #include "../../src/helpers/esp32/WebSocketCompanionServer.cpp"
@@ -144,6 +145,50 @@ TEST_F(MultiTransportTest, TheTicketRuleReachesTheServer) {
   serial.setRequireTicket(true);
   EXPECT_TRUE(other->closed);
   EXPECT_FALSE(web->closed);
+}
+
+// --- HTTP OTA ---
+
+static const string NOTICE = sent(string("\x8C\0\0\0\0\0", 6) + "OTA: started by another client");
+
+TEST(CompanionOtaLine, IsCutAtTheEndOfAFrame) {
+  uint8_t frame[MAX_FRAME_SIZE];
+  EXPECT_EQ((size_t)MAX_FRAME_SIZE, companionOtaLineFrame(string(300, 'x').c_str(), frame));
+  EXPECT_EQ('x', frame[MAX_FRAME_SIZE - 1]);
+  EXPECT_EQ(6u, companionOtaLineFrame("", frame));
+}
+
+TEST_F(MultiTransportTest, BrowsersHearOfAnOtaBeforeTheyAreClosed) {
+  Socket other = connect(OTHER_CLIENT), a = connect(BROWSER), b = connect(BROWSER);
+  serial.setReplyTarget(WEB0);
+  serial.writeFrame((const uint8_t*)"first", 5);   // still in the queue
+  serial.setReplyTarget(0);                        // a TCP client starts it, so the WebSocket server stops
+  serial.prepareForHttpOta();
+  EXPECT_EQ(sent("first") + NOTICE, a->out);
+  EXPECT_EQ(NOTICE, b->out);
+  EXPECT_EQ("", other->out);
+  EXPECT_TRUE(a->closed && b->closed && other->closed);
+  EXPECT_EQ(0, serial.getReplyTarget());
+}
+
+TEST_F(MultiTransportTest, TheBrowserThatStartsAnOtaGetsNoNotice) {
+  Socket a = connect(BROWSER), b = connect(BROWSER);
+  serial.setReplyTarget(WEB1);
+  serial.prepareForHttpOta();
+  EXPECT_EQ(NOTICE, a->out);
+  EXPECT_EQ("", b->out);
+  EXPECT_FALSE(a->closed || b->closed);
+  EXPECT_EQ(WEB1, serial.getReplyTarget());
+}
+
+TEST_F(MultiTransportTest, ASlowBrowserHardlyDelaysAnOta) {
+  Socket a = connect(BROWSER), b = connect(BROWSER);
+  a->room = 0;
+  serial.setReplyTarget(0);
+  const uint32_t started = g_mock_millis;
+  serial.prepareForHttpOta();
+  EXPECT_LE(g_mock_millis - started, 120u);
+  EXPECT_EQ(NOTICE, b->out);
 }
 
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

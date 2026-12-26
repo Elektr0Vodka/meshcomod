@@ -1,5 +1,6 @@
 #include "MyMesh.h"
 #include <helpers/CompanionBattery.h>
+#include <helpers/CompanionOtaLine.h>
 #include <helpers/CompanionTelemetry.h>
 
 #include <Arduino.h> // needed for PlatformIO
@@ -5002,17 +5003,7 @@ void MyMesh::pushCompanionOtaProgressLine(const char* line) {
     _serial->setReplyTarget(s_companion_ota_pinned_reply_target);
 #endif
   if (!_serial->isConnected()) return;
-  int j = 0;
-  out_frame[j++] = PUSH_CODE_BINARY_RESPONSE;
-  out_frame[j++] = 0;
-  uint32_t tag = 0;
-  memcpy(&out_frame[j], &tag, 4);
-  j += 4;
-  int ll = (int)strlen(line);
-  if (j + ll > MAX_FRAME_SIZE) ll = MAX_FRAME_SIZE - j;
-  memcpy(&out_frame[j], line, (size_t)ll);
-  j += ll;
-  _serial->writeFrame(out_frame, j);
+  _serial->writeFrame(out_frame, companionOtaLineFrame(line, out_frame));
 }
 
 void meshcoreRepeaterTcpOtaEmitLine(const char* line) {
