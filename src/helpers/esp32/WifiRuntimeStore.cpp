@@ -1,4 +1,5 @@
 #include "WifiRuntimeStore.h"
+#include "RadioStart.h"
 
 #if defined(ESP32)
 
@@ -261,21 +262,23 @@ bool wifiConfigSetSnmpCommunity(const char *community) {
   return ok;
 }
 
-void wifiConfigApply() {
+bool wifiConfigApply() {
   if (!wifiConfigGetRadioEnabled()) {
     WiFi.disconnect(true);
     delay(50);
     WiFi.mode(WIFI_OFF);
-    return;
+    return true;
   }
-  if (!wifiConfigHasRuntime()) return;
+  if (!wifiConfigHasRuntime()) return true;
   char ssid[WIFI_CONFIG_SSID_MAX];
   char pwd[WIFI_CONFIG_PWD_MAX];
   wifiConfigGetSsid(ssid, sizeof(ssid));
   wifiConfigGetPwd(pwd, sizeof(pwd));
   WiFi.disconnect();
   delay(100);
+  if (!RadioStart::startWifiSta()) return false;
   WiFi.begin(ssid, pwd[0] ? pwd : nullptr);
+  return true;
 }
 
 #endif

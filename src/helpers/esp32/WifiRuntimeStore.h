@@ -16,7 +16,8 @@ void wifiConfigGetPwd(char *buf, size_t len);
 bool wifiConfigSetSsid(const char *ssid);
 bool wifiConfigSetPwd(const char *pwd);
 void wifiConfigClear();
-void wifiConfigApply();
+/* False when Wi-Fi was wanted but could not start (RadioStart::wifiReason() says why). */
+bool wifiConfigApply();
 
 /* Why the station is not usable, in words ("network not found (201)"). False when
  * there is nothing to report. */

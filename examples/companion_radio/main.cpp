@@ -112,6 +112,7 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
 #ifdef ESP32
   #ifdef MULTI_TRANSPORT_COMPANION
     #include <helpers/esp32/MultiTransportCompanionInterface.h>
+    #include <helpers/esp32/RadioStart.h>
     MultiTransportCompanionInterface serial_interface;
     #ifndef TCP_PORT
       #define TCP_PORT 5000
@@ -493,12 +494,17 @@ void setup() {
   /* Wi-Fi + BLE now COEXIST (NimBLE host is light enough — the old Bluedroid
    * heap clash is gone). Bring Wi-Fi up FIRST: esp_wifi_init grabs a big
    * contiguous DMA block, so let it claim memory before BLE. (Association
-   * happens later in loop(); this just inits the stack.) */
+   * happens later in loop(); this just inits the stack.) So when only one radio
+   * fits, saved Wi-Fi wins. */
+  RadioStart::logBootHeap("before wifi");
   if (want_wifi) {
-    WiFi.mode(WIFI_STA);
+    RadioStart::startWifiSta();
     WiFi.setAutoReconnect(false);
     WiFi.persistent(false);
   }
+  char radio_note[48];
+  snprintf(radio_note, sizeof(radio_note), "wifi=%s", RadioStartPolicy::statusText(RadioStart::wifiReason()));
+  RadioStart::logBootHeap("after wifi", radio_note);
 #if defined(BLE_PIN_CODE)
   /* Always stash the BLE params so the toggle can bring BLE up live later, even
    * if we defer it now. Then co-init BLE if the user has it enabled AND there's
@@ -512,6 +518,12 @@ void setup() {
   { NodePrefs* _np = the_mesh.getNodePrefs();
     _np->node_name[sizeof(_np->node_name) - 1] = '\0'; }
   serial_interface.prepareBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
+  // Read on every boot, BLE wanted or not: this also clears the marker.
+  if (RadioStart::lastBleStartHung()) {
+    RadioStart::setBleReason(RadioStartPolicy::Reason::LastStartHung);
+    Serial.println("[ble] last start hung and restarted the board");
+  }
+  const uint32_t ble_start_ms = millis();
   if (wifiConfigGetBleEnabled()) {
 #if defined(HAS_TOUCH_UI)
     /* Touch (LVGL) builds only: the LVGL + TFT framebuffers already hold a big
@@ -524,25 +536,26 @@ void setup() {
     const size_t maxblk = ESP.getMaxAllocHeap();
     if (!want_wifi || (freeh >= BLE_COEXIST_MIN_FREE && maxblk >= BLE_COEXIST_MIN_BLOCK)) {
       serial_interface.beginBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
-      Serial.printf("[boot] BLE co-init OK (wifi=%d free=%u maxblk=%u)\n", (int)want_wifi, (unsigned)freeh, (unsigned)maxblk);
+      if (serial_interface.isBleEnabled())
+        Serial.printf("[boot] BLE co-init OK (wifi=%d free=%u maxblk=%u)\n", (int)want_wifi, (unsigned)freeh, (unsigned)maxblk);
     } else {
+      RadioStart::setBleReason(RadioStartPolicy::Reason::LowMemory);
       Serial.printf("[boot] BLE deferred: low heap (free=%u maxblk=%u) — toggle to retry\n", (unsigned)freeh, (unsigned)maxblk);
     }
 #else
     /* MQTT builds take this path too: the broker TLS sessions only start after
      * it, and the slot cap set right below budgets for BLE (startMqttObserver). */
     /* OLED / e-ink multi-transport companion (no LVGL framebuffers): NimBLE and
-     * Wi-Fi coexist with plenty of internal-RAM headroom here, so co-init BLE
-     * at boot unconditionally — same as v1.15.x. Applying the touch heap-defer
-     * gate to these boards regressed BLE once Wi-Fi credentials were set: BLE
-     * got deferred at boot, and the runtime long-press toggle couldn't bring
-     * the BT controller up after Wi-Fi had already claimed memory, so BLE
-     * silently stayed off while the UI reported it enabled (issue #32). */
-    (void)want_wifi;
-    serial_interface.beginBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
-    Serial.printf("[boot] BLE co-init (wifi=%d free=%u)\n", (int)want_wifi, (unsigned)ESP.getFreeHeap());
+     * Wi-Fi coexist here, so co-init BLE at boot. With PSRAM that is unconditional,
+     * same as v1.15.x: the touch heap-defer gate on these boards regressed BLE once
+     * Wi-Fi credentials were set (issue #32). Without PSRAM the two may not fit, and
+     * NimBLE then waits forever, so beginBle() checks the heap first there. */
+    serial_interface.beginBle(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin(), true);
 #endif
   }
+  snprintf(radio_note, sizeof(radio_note), "ble=%s ms=%lu", RadioStartPolicy::statusText(RadioStart::bleReason()),
+           (unsigned long)(millis() - ble_start_ms));
+  RadioStart::logBootHeap("after ble", radio_note);
 #endif
 #ifdef WITH_MQTT_BRIDGE
   // After the BLE decision: on boards without PSRAM, BLE running costs one broker slot.
@@ -644,15 +657,11 @@ void loop() {
   // After this many consecutive failed recovery attempts, stop retrying the same way and
   // tear the radio all the way down before re-initialising it.
   static const uint8_t  WIFI_RECOVERY_ESCALATE_AFTER = 3;
-  // Last resort for an unattended node: reboot if the link has been unusable this long
-  // despite every retry and escalation. Generous enough that a slow AP reboot or a DHCP
-  // server restart resolves on its own well before we bounce.
-  static const uint32_t WIFI_DEAD_REBOOT_MS = 15UL * 60UL * 1000UL;
   static uint32_t wifi_down_since_ms = 0;   // first moment the link stopped being usable
   static uint8_t  wifi_retry_count = 0;     // consecutive failed recovery attempts
   /* Only reboot for a link that WORKED and then died — that is the wedge this targets.
    * A companion carried out of range of its AP never associates, and rebooting cannot
-   * conjure an access point; without this it would bounce every WIFI_DEAD_REBOOT_MS for
+   * conjure an access point; without this it would bounce every kDeadLinkRebootMs for
    * as long as it is away from home, dropping BLE and USB sessions each time. A node that
    * boots while its AP is still down is covered by the retry and escalation above. */
   static bool     wifi_was_ever_usable = false;
@@ -681,6 +690,7 @@ void loop() {
       serial_interface.enableTcp();
     }
     wifi_started = false;
+    RadioStart::resetWifiRetry();
     // Deliberate downtime is not a dead link. Clear the counters so re-enabling the radio
     // does not immediately trip the dead-link reboot on a stale timestamp.
     wifi_down_since_ms = 0;
@@ -708,16 +718,20 @@ void loop() {
       }
     }
     wifi_started = false;
+    RadioStart::resetWifiRetry();
     last_wifi_retry_ms = 0;
     // Credentials just changed; any prior failures relate to the old ones.
     wifi_down_since_ms = 0;
     wifi_retry_count = 0;
     wifi_was_ever_usable = false;
   }
-  if (wifi_radio_en) {
+  // Not once an app talks on USB: text would mix with its frames.
+  if (!serial_interface.isUsbClientSeen()) RadioStart::repeatBootHeapLog();
+  /* False while Wi-Fi is refused (too little memory) or its driver fails. Nothing below
+   * may touch the driver or lwIP then; retryWifiSta() asks again at its own pace. */
+  if (wifi_radio_en && (wifi_started || RadioStart::retryWifiSta())) {
     if (!wifi_started) {
       wifi_started = true;
-      WiFi.mode(WIFI_STA);
       /* DO NOT call WiFi.setSleep(false) here. Modem power save is a plausible contributor
        * to missed DHCP renewals (the station keeps reporting WL_CONNECTED while its address
        * silently goes to 0.0.0.0), but this is a multi-transport build: NimBLE co-inits with
@@ -801,7 +815,7 @@ void loop() {
             delay(100);
             WiFi.mode(WIFI_OFF);
             delay(200);
-            WiFi.mode(WIFI_STA);
+            const bool sta_up = RadioStart::startWifiSta(true);   // takes back what WIFI_OFF released
             delay(100);
             /* WIFI_OFF destroys the netif, which invalidates the sockets the TCP and
              * WebSocket listeners are bound to. They were started once in setup(), and
@@ -812,30 +826,11 @@ void loop() {
              * the link is back. */
             serial_interface.stopTcpServer();
             serial_interface.enableTcp();
+            if (!sta_up) wifi_started = false;   // retryWifiSta() takes over
           }
-          WiFi.begin(ssid, pwd[0] ? pwd : nullptr);
+          if (wifi_started) WiFi.begin(ssid, pwd[0] ? pwd : nullptr);
         }
       }
-    }
-    /* Last resort. Everything above has had WIFI_DEAD_REBOOT_MS to bring the link back.
-     * A reboot is the only remaining lever, and for an unattended node an automatic one
-     * beats staying dark until someone is physically present. Gated on runtime credentials
-     * for the same reason the retry above is: with none there is no recovery path to have
-     * failed, so rebooting on a loop would be worse than sitting idle. */
-    if (wifiConfigHasRuntime() && wifi_was_ever_usable && wifi_down_since_ms != 0 &&
-        (uint32_t)(millis() - wifi_down_since_ms) >= WIFI_DEAD_REBOOT_MS) {
-      Serial.printf("[wifi] link unusable for %lus after %u retries, rebooting\n",
-                    (unsigned long)((millis() - wifi_down_since_ms) / 1000),
-                    (unsigned)wifi_retry_count);
-      /* Flush pending contact writes first. Contact updates are rate-capped behind
-       * dirty_contacts_expiry to spare the flash, so a bare restart drops whatever has
-       * not been written yet — the same data loss the CMD_REBOOT handler avoids by
-       * saving before it reboots. A deliberate reboot must not cost the user contacts.
-       * board.reboot() rather than ESP.restart() to match every other reset path here. */
-      the_mesh.uiPersistContacts();
-      Serial.flush();
-      delay(200);
-      board.reboot();
     }
     /* SNTP: kick off when Wi-Fi associates; after every sync (every 3 hours) push
      * the time into the mesh RTC so timestamps on messages are accurate. An RTC chip
@@ -879,6 +874,29 @@ void loop() {
     if (wifiConfigTakeReasonChange(why, sizeof(why)) && !serial_interface.isUsbClientSeen()) {
       Serial.printf("[wifi] not connected: %s\n", why);
     }
+  }
+  /* Last resort. Everything above has had kDeadLinkRebootMs to bring the link back, and a
+   * reboot is the only remaining lever. Outside the block above on purpose: that one is
+   * skipped while the driver fails, which is when this is needed most. */
+  RadioStartPolicy::DeadLinkInputs dead_link;
+  dead_link.radio_enabled = wifi_radio_en;
+  dead_link.has_network = wifiConfigHasRuntime();
+  dead_link.was_usable = wifi_was_ever_usable;
+  dead_link.down_since_ms = wifi_down_since_ms;
+  dead_link.now_ms = millis();
+  if (RadioStartPolicy::deadLinkRebootDue(dead_link)) {
+    Serial.printf("[wifi] link unusable for %lus after %u retries, rebooting\n",
+                  (unsigned long)((millis() - wifi_down_since_ms) / 1000),
+                  (unsigned)wifi_retry_count);
+    /* Flush pending contact writes first. Contact updates are rate-capped behind
+     * dirty_contacts_expiry to spare the flash, so a bare restart drops whatever has
+     * not been written yet, the same data loss the CMD_REBOOT handler avoids by
+     * saving before it reboots. A deliberate reboot must not cost the user contacts.
+     * board.reboot() rather than ESP.restart() to match every other reset path here. */
+    the_mesh.uiPersistContacts();
+    Serial.flush();
+    delay(200);
+    board.reboot();
   }
   // Defer TCP and WebSocket until after splash dismisses so the_mesh.loop() never blocks on accept() before ui_task.loop() runs.
   static const uint32_t TCP_DEFER_MS = 5000;   // 5 s: don't start TCP/WS until version screen has dismissed

@@ -6,6 +6,7 @@
 #include "WebSocketCompanionServer.h"
 #ifdef BLE_PIN_CODE
 #include "SerialBLEInterface.h"
+#include "RadioStartPolicy.h"
 #endif
 
 #ifndef TCP_COMPANION_DEFAULT_PORT
@@ -30,12 +31,15 @@ public:
   void stopTcpServer();   // stop TCP server and disconnect clients; prevents startTcpServer until enableTcp()
 
 #ifdef BLE_PIN_CODE
-  // Call after begin() and the_mesh is ready (e.g. after startInterface). Enables BLE by default.
-  void beginBle(const char* prefix, char* name, uint32_t pin_code);
+  // Boot-time BLE start; call after begin() once the_mesh is ready. Skipped when the
+  // previous start hung, and with check_memory (boards without PSRAM only) when too little
+  // is free. isBleEnabled() is false then and RadioStart::bleReason() says why.
+  void beginBle(const char* prefix, char* name, uint32_t pin_code, bool check_memory = false);
   // Store the BLE name/pin WITHOUT bringing the stack up. Used at boot when the
   // heap guard defers co-initialising BLE alongside Wi-Fi: the params are kept so
   // a later enableBle() can lazily bring BLE up live (no reboot).
   void prepareBle(const char* prefix, char* name, uint32_t pin_code);
+  // Live start. When refused, BLE stays off and the saved setting stays as it was.
   void enableBle() override;
   void disableBle() override;
   bool isBleEnabled() const override { return _ble_enabled; }
@@ -43,11 +47,6 @@ public:
   bool isUsbClientSeen() const { return _usb.isConnected(); }
   bool hasBleCapability() const override { return true; }
   bool getBlePeerAddress(char* buf, size_t len) const override;
-  // Enough internal RAM left to start NimBLE next to Wi-Fi: 50 KB free and a 20 KB
-  // block. The touch build gates boot on it; MQTT builds also gate the live toggle.
-  static bool bleHeapAvailable() {
-    return ESP.getFreeHeap() >= 50 * 1024 && ESP.getMaxAllocHeap() >= 20 * 1024;
-  }
 #ifdef WITH_MQTT_BRIDGE
   // Extra condition for a live BLE start, set by the MQTT glue (broker slot budget
   // on boards without PSRAM). Null means none.
@@ -87,6 +86,9 @@ public:
   void setReplyTarget(int target) override { _last_reply_target = target; }
 
 private:
+#ifdef BLE_PIN_CODE
+  RadioStartPolicy::Reason launchBle(char* name, bool at_boot, bool check_memory);
+#endif
   int _clientIdSlot() const;
   static const size_t _max_client_id_len = 32;
 
@@ -106,7 +108,7 @@ private:
   bool _ota_ws_listen_paused;
 #ifdef BLE_PIN_CODE
   SerialBLEInterface _ble;
-  bool _ble_begun;    // beginBle() was called
+  bool _ble_begun;    // the NimBLE stack is up
 #if defined(BLE_PIN_CODE) && defined(WITH_MQTT_BRIDGE)
   static bool (*s_ble_start_guard)();
 #endif
