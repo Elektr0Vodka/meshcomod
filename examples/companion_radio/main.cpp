@@ -22,7 +22,7 @@
 #if defined(ESP32) && defined(MULTI_TRANSPORT_COMPANION)
 #include <esp_sntp.h>
 #include <helpers/NtpClockSync.h>
-static NtpClockSync ntp_clock_sync;
+NtpClockSync ntp_clock_sync;   // the touch UI reads it for its "sync clock" button
 #endif
 
 // Believe it or not, this std C function is busted on some platforms!
@@ -837,7 +837,7 @@ void loop() {
       delay(200);
       board.reboot();
     }
-    /* SNTP: kick off when Wi-Fi associates; after every sync (hourly by default) push
+    /* SNTP: kick off when Wi-Fi associates; after every sync (every 3 hours) push
      * the time into the mesh RTC so timestamps on messages are accurate. An RTC chip
      * keeps its own time, so it needs the later syncs too. */
     static bool sntp_kicked = false;
