@@ -308,7 +308,7 @@ TEST(WebRequest, ChecksHostOnEveryRoute) {
   EXPECT_EQ(0, check("192.0.2.10:8080", nullptr, 8080, false));
   EXPECT_EQ(0, check("radio", nullptr, 80, false));
   for (auto host : {"", "radio:80", "radio:8080", "radio.", "radio.example",
-                    "192.0.2.10@radio", "192.0.2.10:80"}) {
+                    "192.0.2.10@radio", "192.0.2.10:80", "rad", "192.0.2.1"}) {
     EXPECT_EQ(421, check(host, nullptr, 80, false));
     EXPECT_EQ(421, check(host, "http://radio", 80, true));
   }
@@ -317,13 +317,23 @@ TEST(WebRequest, ChecksHostOnEveryRoute) {
   EXPECT_EQ(421, check("radio:08080", "http://radio:8080", 8080));
 }
 
+TEST(WebRequest, AnEmptyHostnameMatchesNothing) {
+  using CompanionWebRequest::check;
+  for (const char* none : {"", (const char*)nullptr}) {
+    EXPECT_EQ(421, check("", "192.0.2.10", none, 80, 80, false, false, nullptr, nullptr));
+    EXPECT_EQ(421, check("radio", "192.0.2.10", none, 80, 80, false, false, nullptr, nullptr));
+    EXPECT_EQ(421, check(":8765", "192.0.2.10", none, 8765, 80, false, true, "http://", "meshcore-companion-v1"));
+    EXPECT_EQ(0, check("192.0.2.10", "192.0.2.10", none, 80, 80, false, false, nullptr, nullptr));
+  }
+}
+
 TEST(WebRequest, RequiresOriginOnPostsIncludingLogin) {
   EXPECT_EQ(0, check("radio", "http://radio"));
   EXPECT_EQ(0, check("radio:8080", "http://RADIO:8080", 8080));
   EXPECT_EQ(403, check("radio", nullptr));
   EXPECT_EQ(403, check("radio:8080", "http://radio", 8080));
   for (auto origin : {"", "null", "http://radio:80", "http://radio/", "https://radio",
-                      "http://radio.example", "http://radio:8080", "http://192.0.2.10"}) {
+                      "http://radio.example", "http://radio:8080", "http://192.0.2.10", "http://rad"}) {
     EXPECT_EQ(403, check("radio", origin));
   }
 }
