@@ -33,6 +33,21 @@ TEST(McuTemperature, AddedOnTheGivenChannel) {
   EXPECT_EQ(0, memcmp(expected, lpp.buf, sizeof(expected)));
 }
 
+// The fake writes the entry the way CayenneLPP does; the real library is not in the native env.
+TEST(McuTemperature, NegativeValueDecodes) {
+  FakeLpp lpp;
+  companion_telemetry::addMcuTemperature(lpp, 1, -12.5f, 168);
+
+  LPPReader reader(lpp.getBuffer(), lpp.getSize());
+  uint8_t channel = 0, type = 0;
+  float celsius = 0;
+  ASSERT_TRUE(reader.readHeader(channel, type));
+  EXPECT_EQ(1, channel);
+  EXPECT_EQ(LPP_TEMPERATURE, type);
+  ASSERT_TRUE(reader.readTemperature(celsius));
+  EXPECT_FLOAT_EQ(-12.5f, celsius);
+}
+
 TEST(McuTemperature, SkippedWhenUnsupported) {
   FakeLpp lpp;
   companion_telemetry::addMcuTemperature(lpp, 1, NAN, 168);
