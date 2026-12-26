@@ -1,12 +1,14 @@
 // Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
 "use strict";
 
+const http = require("node:http");
+
 // What the page does differently on meshcomod. Needs its own mock, so that it can run beside
 // the other browser tests:
 //   python scripts/companion_web_mock.py --port 8081 --ws-port 8766 --interval 1
 process.env.MOCK_URL ??= "http://127.0.0.1:8081";
 const {
-  assert, url, connected, login, localLines, run, ask, text, cli, answerOf, freshRadio, answer,
+  assert, url, connected, login, localLines, radio, run, until, ask, text, cli, answerOf, freshRadio, answer,
   runCases
 } = require("./companion_web_smoke_common.js");
 
@@ -32,6 +34,17 @@ const suggested = [
   "get snmp", "set snmp on", "set snmp off"
 ];
 const frontEnd = ["get radio.fem.rxgain", "set radio.fem.rxgain on", "set radio.fem.rxgain off"];
+
+// One request with exactly these headers. An aborted connection resolves as "reset".
+const http1 = (method, path, headers = {}, body = "") => new Promise((resolve, reject) => {
+  const request = http.request(url + path, {method, headers}, response => {
+    const chunks = [];
+    response.on("data", chunk => chunks.push(chunk));
+    response.on("end", () => resolve({status:response.statusCode, headers:response.headers, body:Buffer.concat(chunks)}));
+  });
+  request.on("error", error => error.code === "ECONNRESET" ? resolve("reset") : reject(error));
+  request.end(body);
+});
 
 const table = page => page.evaluate(() => localCommands(window.fem).map(row => row[0]));
 
@@ -65,6 +78,19 @@ const cases = {
     await page.locator("#localTranscript .error").filter({hasText:"Unknown command"}).waitFor();
     await run(page, "get web.enabled");
     await answer(page, "1");
+    await run(page, "get web.status");
+    await page.locator("#localTranscript").getByText(/^web=on http:.* browsers=1 free=\d+ block=\d+ lowest=\d+$/).waitFor();
+    await run(page, "set web.enabled 2");
+    await page.locator("#localTranscript .error").getByText("ERR: use 0 or 1", {exact:true}).waitFor();
+    // Not suggested. Whoever types one of these learns why it does not work.
+    const refused = page.locator("#localTranscript .error").getByText("ERR: only over USB or Bluetooth", {exact:true});
+    let count = 0;
+    for (const line of ["set ws.auth ticket", "get web.password", "set web.password new-secret", "web.password reset"]) {
+      await run(page, line);
+      if (line.includes("password")) await page.click("#approve");
+      await refused.nth(count++).waitFor();
+    }
+    assert.doesNotMatch(await page.textContent("#localTranscript"), /new-secret/);
     await run(page, "filter");
     await page.locator("#localTranscript").getByText(/Filter off: Hidden/).waitFor();
     await run(page, "set web.enabled 0");
@@ -244,7 +270,10 @@ const cases = {
 
   async "mock answers like the firmware"(page) {
     const bytes = meshcomod.match(/../g).map(pair => parseInt(pair, 16));
-    const lines = ["memory", "gps", "set txdelay 1", "get web.password", "set ws.auth ticket", "xx|get tx"];
+    const local = ["get web.password", "SET web.password abcdefgh", "set  web.password", "web.password reset",
+      "web.password", "set ws.auth ticket", "set ws.auth"];
+    const lines = ["memory", "gps", "set txdelay 1", ...local, "set web.enabled", "set web.enabled 2",
+      "xx|get web.enabled", "xx|get tx"];
     const [[info], [unknown], [lookup], [low], rows, ...replies] = await ask(page, [[22, 3], [200], [30, ...bytes],
       // 200 MHz, 62.5 kHz, SF8, CR5
       [11, 0x40, 0x0d, 0x03, 0, 0x24, 0xf4, 0, 0, 8, 5], [4], ...lines.map(cli)]);
@@ -257,7 +286,99 @@ const cases = {
     assert.equal(contacts.at(-1), meshcomod);
     assert.deepEqual(replies.map(([row]) => row[0]), lines.map(() => 29));
     assert.deepEqual(replies.map(answerOf), ["Unknown command", "Unknown command", "Error: unsupported",
-      "ERR: only over USB or Bluetooth", "ERR: only over USB or Bluetooth", "xx|> 17"]);
+      ...local.map(() => "ERR: only over USB or Bluetooth"), "ERR: use 0 or 1", "ERR: use 0 or 1", "xx|> 1", "xx|> 17"]);
+  },
+
+  async "the HTTP answers are those of the firmware"() {
+    const host = new URL(url).host, form = {"content-type":"application/x-www-form-urlencoded"};
+    const origin = {origin:url};
+    const refused = async (status, error, ...request) => {
+      const answer = await http1(...request);
+      assert.equal(answer.status, status, request.join(" "));
+      assert.deepEqual(JSON.parse(answer.body), {ok:false, error});
+      assert.equal(answer.headers["cache-control"], "no-store");
+      assert.equal(answer.headers["x-frame-options"], "DENY");
+    };
+    await refused(421, "invalid_request", "GET", "/", {host:"evil.example"});
+    await refused(421, "invalid_request", "POST", "/api/login", {host:"evil.example", ...origin});
+    await refused(403, "invalid_request", "POST", "/api/login");
+    await refused(403, "invalid_request", "POST", "/api/logout", {origin:"null"});
+    await refused(404, "not_found", "GET", "/x");
+    await refused(404, "not_found", "GET", "/api/login");
+    await refused(404, "not_found", "POST", "/", origin);
+    await refused(404, "not_found", "POST", "/api/logout", {...origin, ...form}, "a=b");
+    await refused(404, "not_found", "POST", "/api/login", {...origin, "content-type":"application/json"}, "{}");
+    await refused(413, "too_large", "POST", "/api/login", {...origin, ...form}, "password=" + "x".repeat(600));
+    await refused(401, "unauthorized", "GET", "/api/session");
+    await refused(401, "unauthorized", "POST", "/api/ws-ticket", origin);
+    assert.equal(await http1("GET", "/?" + "x".repeat(128)), "reset");
+    assert.equal(await http1("GET", "/", Object.fromEntries([...Array(41)].map((_, i) => ["x-" + i, "1"]))), "reset");
+    assert.equal(await http1("POST", "/api/login", {...origin, ...form}, "a&a&a&a&a"), "reset");
+
+    // Five wrong passwords lock the login, also for the right one.
+    for (let i = 0; i < 4; i++) {
+      await refused(401, "bad_password", "POST", "/api/login", {...origin, ...form}, "password=wrong-password");
+    }
+    for (const password of ["wrong-password", "meshcore"]) {
+      const locked = await http1("POST", "/api/login", {...origin, ...form}, "password=" + password);
+      assert.equal(locked.status, 429);
+      assert.deepEqual(JSON.parse(locked.body), {ok:false, error:"locked", retry_s:5});
+    }
+    await new Promise(resolve => setTimeout(resolve, 5100));
+    const login = await http1("POST", "/api/login", {...origin, ...form}, "password=meshcore");
+    assert.deepEqual(JSON.parse(login.body), {ok:true});
+    assert.match(login.headers["set-cookie"][0], /^mc_session=[0-9a-f]{32}; Path=\/; HttpOnly; SameSite=Strict$/);
+    const cookie = {cookie:login.headers["set-cookie"][0].split(";")[0]};
+    const session = JSON.parse((await http1("GET", "/api/session", cookie)).body);
+    assert.deepEqual(Object.keys(session), ["ok", "ws_port", "ws_path", "fw", "node"]);
+    const ticket = JSON.parse((await http1("POST", "/api/ws-ticket", {...origin, ...cookie})).body);
+    assert.deepEqual(Object.keys(ticket), ["ok", "ticket", "ttl_s"]);
+    const logout = await http1("POST", "/api/logout", {...origin, ...cookie});
+    assert.equal(logout.headers["set-cookie"][0], "mc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    assert.equal((await http1("GET", "/", {host, "accept-encoding":"gzip"})).status, 200);
+  },
+
+  async "the page is cached and has a strict policy"(page) {
+    const gzip = {"accept-encoding":"gzip, deflate"};
+    const first = await http1("GET", "/", gzip);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers["content-encoding"], "gzip");
+    assert.equal(first.headers["cache-control"], "no-cache");
+    const policy = first.headers["content-security-policy"];
+    const again = await http1("GET", "/", {...gzip, "if-none-match":first.headers.etag});
+    assert.equal(again.status, 304);
+    assert.equal(again.body.length, 0);
+    assert.equal(again.headers["content-encoding"], undefined);
+    assert.equal(again.headers["content-security-policy"], policy);
+    assert.equal((await http1("GET", "/", {...gzip, "if-none-match":'"other"'})).status, 200);
+    for (const accept of [{}, {"accept-encoding":"br"}, {"accept-encoding":"gzip;q=0"}]) {
+      const plain = await http1("GET", "/", accept);
+      assert.equal(plain.status, 406);
+      assert.equal(plain.body.toString(), "This page needs a browser that accepts gzip.\n");
+    }
+
+    const {hostname} = new URL(url);
+    assert.match(policy, new RegExp("; connect-src 'self' ws://" + hostname.replaceAll(".", "\\.") + ":\\d+$"));
+    assert.doesNotMatch(policy, /unsafe|\*/);
+    page.mayBreakPolicy = true;
+    await login(page);
+    const tried = await page.evaluate(async () => {
+      const script = document.createElement("script");
+      script.textContent = "window.injected = true";
+      document.body.append(script);
+      const element = document.createElement("div");
+      element.innerHTML = "<img src=x onerror='window.injected = true'>";
+      document.body.append(element);
+      const port = Number(location.port) === 1 ? 2 : 1;
+      const failed = [];
+      addEventListener("securitypolicyviolation", event => failed.push(event.effectiveDirective));
+      await fetch("http://" + location.hostname + ":" + port + "/").catch(() => {});
+      try { new WebSocket("ws://" + location.hostname + ":" + port + "/"); } catch {}
+      await new Promise(resolve => setTimeout(resolve, 300));
+      return {injected:window.injected, failed};
+    });
+    assert.equal(tried.injected, undefined);
+    assert.equal(tried.failed.filter(name => name === "connect-src").length, 2);
   },
 
   async "the mock answers every suggested command"(page) {
@@ -274,11 +395,29 @@ const cases = {
       assert(line in values, "No test value for " + line);
       return line + values[line];
     });
+    // This one closes the page, so it comes last.
+    const off = "set web.enabled 0";
+    assert.equal(lines.splice(lines.indexOf(off), 1)[0], off);
     const replies = (await ask(page, lines.map(cli))).map(answerOf);
+    const web = {"get web.enabled":"> 1", "set web.enabled 1":"OK", "get ws.auth":"> open",
+      "get web.status":"> web=on http://127.0.0.1 browsers=1 free=91816 block=40960 lowest=30000"};
+    for (const [line, reply] of Object.entries(web)) assert.equal(replies[lines.indexOf(line)], reply);
+    assert.deepEqual((await ask(page, [cli(off)])).map(answerOf), ["OK"]);
+    await assert.rejects(fetch(url));
+    await radio({web:true});
     assert.equal(replies[lines.indexOf("filter path add a1")], "> Filter: path A1 added");
     assert.deepEqual(lines.map((line, i) => line + " => " + replies[i])
       .filter(row => /=> (> )?(unknown|err|failed|filter: (command |syntax )?error)/i.test(row)), []);
     await freshRadio(page);
+  },
+
+  async "turning the web page off ends its session"(page) {
+    await login(page);
+    await page.click("[data-view=device]");
+    await run(page, "set web.enabled 0");
+    await page.click("#approve");
+    await page.locator("#loginError").getByText("Your session ended. Log in again.", {exact:true}).waitFor();
+    await until(async () => (await radio()).length === 0, "the socket is closed");
   },
 
   async "no path count without receptions"(page) {

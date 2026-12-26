@@ -118,7 +118,8 @@ async function ask(page, frames) {
       replies.push(rows);
     }
     socket.close();
-    await fetch("/api/logout", {method:"POST"});
+    // Fails after `set web.enabled 0`.
+    await fetch("/api/logout", {method:"POST"}).catch(() => {});
     return replies;
   }, frames);
 }
@@ -138,6 +139,10 @@ async function runCases(cases) {
     const errors = [], contexts = [];
     const watch = page => {
       page.on("pageerror", error => errors.push(error.message));
+      // The page must work under the policy that the radio sends with it.
+      page.on("console", message => {
+        if (!page.mayBreakPolicy && /Content Security Policy/i.test(message.text())) errors.push(message.text());
+      });
       page.setDefaultTimeout(8000);
     };
     // Each context is a browser of its own.
@@ -160,7 +165,7 @@ async function runCases(cases) {
       if (errors.length) console.log(errors);
     } finally {
       // Free the radio for the next case, also when this one left a dialog open or an update running.
-      await radio({resume:true});
+      await radio({resume:true, web:true, update_page:false});
       for (const context of contexts) {
         await context.request.post(url + "/api/logout", {headers:{origin:url}}).catch(() => {});
         await context.close();

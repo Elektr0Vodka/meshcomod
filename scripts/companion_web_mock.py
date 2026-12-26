@@ -4,7 +4,7 @@
 Requires the Python cryptography package for encrypted radio packets.
 
 It has two browser places, and a message history that each client id reads at its own pace.
-A test drives it with POST /mock and a JSON object, see Mock.control.
+A test drives it with POST /mock and a JSON object, see Mock.control. The rest answers as CompanionWebServer.cpp does.
 """
 
 import argparse
@@ -18,6 +18,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 import json
 import math
+import re
 import secrets
 import struct
 import time
@@ -25,7 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from generate_companion_web import shipped_page, compress, etag
+from generate_companion_web import shipped_page, compress, etag, policy
 
 PROTOCOL = "meshcore-companion-v1"
 BROWSER_PLACES = 2
@@ -43,7 +44,13 @@ MESHCOMOD_CONTACT = struct.pack("<32sBBB64s32sIiiI", MESHCOMOD, 1, 0, 255, bytes
 HELP = ("help\nstatus\nota start\nota check\nota update\nota url <https://...bin>\nota netdiag\n"
         "ota status\nwifi scan\nwifi use <n>\nwifi set ssid <v>\nwifi set pwd <v>\nwifi status\n"
         "wifi on\nwifi off\nwifi apply\nwifi clear\ntcp on\ntcp off\ntcp status\nble on\n"
-        "ble off\nble status\nmac")
+        "ble off\nble status\nget ws.auth\nset ws.auth <open|ticket>\nget web.status\nset web.enabled <0|1>\n"
+        "get web.password\nset web.password <new>\nweb.password reset\nmac")
+ONLY_LOCAL = "ERR: only over USB or Bluetooth"
+# CompanionWebServer.cpp and CompanionWebRequestLimit.h.
+MAX_BODY, MAX_REQUEST, MAX_FIRST_LINE, MAX_HEADERS, MAX_FIELDS = 512, 3072, 128, 40, 4
+FORM = "application/x-www-form-urlencoded"
+SAFETY = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
 # MyMesh::handleCommand: settings the companion has no field for.
 UNSUPPORTED_KEYS = ("int.thresh", "agc.reset.interval", "txdelay", "direct.txdelay")
 # CompanionFilter.cpp help texts.
@@ -157,7 +164,9 @@ class Radio:
         self.clients = {} if clients is None else clients
         self.settings = {"af": "1", "dutycycle": "50.0%", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
-                         "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off", "web.enabled": "1"}
+                         "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
+        self.web = True  # web.enabled, see Mock.set_web
+        self.on_web = None
         self.reset_filter()
         self.name = b"Trailhead"
         self.power = 17
@@ -348,12 +357,32 @@ class Radio:
         rules[sub][pattern] = int(secs), int(prob)
         return f"> Filter: {sub} {pattern} added"
 
+    def web_command(self, line):
+        """MyMesh::handleWebCommand for a browser. None: another command."""
+        words = re.split(r"[ \t]+", line.strip(" \t"))
+        verb, key = (words[0].lower(), words[1].lower() if len(words) > 1 else "")
+        if verb == "web.password" or verb in ("get", "set") and key == "web.password" or (verb, key) == ("set", "ws.auth"):
+            return ONLY_LOCAL
+        if (verb, key) == ("get", "ws.auth"):
+            return "> open"
+        if (verb, key) == ("get", "web.enabled"):
+            return f"> {int(self.web)}"
+        if (verb, key) == ("set", "web.enabled"):
+            if words[2:] not in (["0"], ["1"]):
+                return "ERR: use 0 or 1"
+            self.on_web(words[2] == "1")
+            return "OK"
+        if (verb, key) == ("get", "web.status"):
+            where = "on http://127.0.0.1" if self.web else "off"
+            return f"> web={where} browsers={len(self.clients)} free=91816 block=40960 lowest=30000"
+        return None
+
     def cli(self, line, data):
         """The replies of MyMesh::handleCommand and the V4 board for what the page sends."""
         verb, key, value = (line.split(" ", 2) + ["", ""])[:3]
-        # Over a browser connection the web password and the ticket setting stay closed.
-        if "web.password" in line or line.startswith("set ws.auth "):
-            return "ERR: only over USB or Bluetooth"
+        web = self.web_command(line)
+        if web:
+            return web
         if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
             return "Error: unsupported"
         if line.split(" ")[0] == "filter":
@@ -380,9 +409,8 @@ class Radio:
             "get freq": f"> {freq / 1000:g}", "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
             "get mac": "> wifi=AA:BB:CC:DD:EE:01 ble=AA:BB:CC:DD:EE:02",
             "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1", "get wifi.pwd": "> mock-wifi-secret",
-            "get path.hash.mode": f"> {self.path_mode}", "get ws.auth": "> open",
+            "get path.hash.mode": f"> {self.path_mode}",
             "get snmp.status": "> off", "get snmp.community": "> mock-community",
-            "get web.status": "> on, http://127.0.0.1, 1 browser, heap 91816, largest 40960, lowest 30000",
             "set wifi.clear": "> wifi config cleared", "wifi.apply": "OK",
         }
         if line in replies:
@@ -582,7 +610,9 @@ class Radio:
             self.override = arg
         elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
             if code == 51:
+                on_web = self.on_web
                 self.__init__(self.password, self.clients)
+                self.on_web = on_web
             self.people = {key: row for key, row in self.people.items() if row[32]}
             self.anon_slots.clear()
             self.restarting = True
@@ -607,7 +637,8 @@ class Radio:
 
     def meshcomod(self, timestamp, text, writer):
         """Accepted and confirmed at once. Replies go into the history, one frame per 160 bytes."""
-        reply = "wifi mac: AA:BB:CC:DD:EE:01\nble mac: AA:BB:CC:DD:EE:02" if text == "mac" else HELP
+        reply = self.web_command(text) or (
+            "wifi mac: AA:BB:CC:DD:EE:01\nble mac: AA:BB:CC:DD:EE:02" if text == "mac" else HELP)
         while reply:
             take = len(reply) if len(reply) <= 160 else reply.rfind("\n", 0, 160) + 1
             self.store(message(MESHCOMOD, reply[:take], path=255))
@@ -669,7 +700,7 @@ def send_frame(writer, payload, opcode=2):
 
 def respond(writer, status, body=b"", **headers):
     lines = [f"HTTP/1.1 {status} {HTTPStatus(status).phrase}", f"Content-Length: {len(body)}", "Connection: close"]
-    lines.extend(f"{key}: {value}" for key, value in headers.items())
+    lines.extend(f"{key}: {value}" for key, value in {**SAFETY, **headers}.items())
     writer.write(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
 
 
@@ -682,10 +713,32 @@ def checked_host(headers, port):
     return next((host for host in ("127.0.0.1", "localhost") if value == authority(host, port)), None)
 
 
+def accepts_gzip(value):
+    """CompanionWebRequest::acceptsGzip."""
+    any_coding = False
+    for item in value.lower().split(","):
+        name, *rest = [part.strip() for part in item.split(";")]
+        allowed = not (rest and re.fullmatch(r"q=0(\.0*)?", rest[0]))
+        if name == "gzip":
+            return allowed
+        if name == "*":
+            any_coding = allowed
+    return any_coding
+
+
+def within_limits(head, body):
+    """CompanionWebRequestLimit. The radio resets the connection of anything larger."""
+    first, *lines = head.decode("latin1").strip().split("\r\n")
+    return (len(first) < MAX_FIRST_LINE and len(lines) <= MAX_HEADERS
+            and body.count(b"&") + body.count(b"\0") < MAX_FIELDS and len(head) + len(body) <= MAX_REQUEST)
+
+
 class Mock:
     def __init__(self, args):
         self.args = args
         self.radio = Radio(args.password)
+        self.radio.on_web = self.set_web
+        self.update_page = False  # `ota start`: another server has the HTTP port
         self.owners = {}  # writer of each browser to its session
         self.pushes = None
         self.ready = asyncio.Event()  # not set while an update keeps the main loop waiting
@@ -697,7 +750,9 @@ class Mock:
         self.sessions = {}
         self.tickets = {}
         self.locked = self.failures = 0
-        self.page = None if args.no_ui else compress(shipped_page())
+        page = shipped_page()
+        self.page = None if args.no_ui else compress(page)
+        self.policy = policy(page) + "{}:" + str(args.ws_port)
 
     def revoke(self, sid):
         self.sessions.pop(sid, None)
@@ -739,14 +794,14 @@ class Mock:
         by: "tcp" for an app on TCP, "other" for another WebSocket client. Otherwise a browser started it: the one
         with this client id, or the first one. Only that browser gets the lines.
         notice: false leaves out the line for the other browsers, as older firmware does.
-        http: false also closes the HTTP port.
+        http: true leaves the HTTP port open, as firmware does that only stops its WebSocket server.
         """
         if not self.radio.updating:
             by = order.get("by")
             self.ready.clear()
             self.radio.updating = True
             self.listening = False
-            self.http_open = order.get("http", True)
+            self.http_open = order.get("http", False)
             self.starter = None if by in ("tcp", "other") else next(
                 (writer for writer in self.owners if by in (None, self.radio.clients[writer])), None)
             for writer in list(self.owners):
@@ -769,12 +824,33 @@ class Mock:
         self.starter = None
         self.ready.set()
 
+    def set_web(self, on):
+        """`set web.enabled`. Off ends all sessions, and the browsers are closed at their next check."""
+        self.radio.web = on
+        if on:
+            return
+        self.sessions.clear()
+        self.tickets.clear()
+        for writer in list(self.owners):
+            asyncio.get_running_loop().call_later(0.5, lambda writer=writer: writer in self.owners
+                                                  and self.close(writer, 1008, b"session ended"))
+
     def control(self, order):
         """What a test can make happen from outside. Returns the client ids that are connected."""
         if "update" in order:
             self.update(order)
         if "resume" in order:
             self.resume()  # the update failed
+        if "web" in order:
+            self.set_web(order["web"])  # over USB
+        if "update_page" in order:
+            self.update_page = order["update_page"]
+        if order.get("ws") is False:
+            # The WebSocket server stops for another reason than an update. `resume` starts it again.
+            self.listening = False
+            for writer in list(self.owners):
+                writer.close()
+                self.leave(writer)
         if "restart" in order:
             self.restart(order["restart"], order.get("silent", False))
         if "rewind" in order:
@@ -793,6 +869,9 @@ class Mock:
 
     def expire(self):
         t = time.monotonic()
+        for sid in self.owners.values():
+            if sid in self.sessions:
+                self.sessions[sid] = t + 86400  # an open socket counts as activity
         for sid in list(self.sessions):
             if self.sessions[sid] <= t:
                 self.revoke(sid)
@@ -812,21 +891,33 @@ class Mock:
 
         if (method, path) == ("POST", "/mock"):
             return reply(200, **self.control(json.loads(body)))
-        if not self.http_open:
+        if not self.http_open or not self.radio.web:
             return
+        if self.update_page:
+            home = (method, path) == ("GET", "/")
+            return respond(writer, 200 if home else 404, b"update page" if home else b"")
         host = checked_host(headers, self.args.port)
         if not host:
             return reply(421, error="invalid_request")
         if method == "POST" and headers.get("origin") != "http://" + authority(host, self.args.port):
             return reply(403, error="invalid_request")
-        if method == "GET" and path == "/":
-            if not self.page:
-                return respond(writer, 404)
+        path = path.partition("?")[0]
+        form = headers.get("content-type", "").split(";")[0] == FORM
+        if len(body) > MAX_BODY or "transfer-encoding" in headers:
+            return reply(413, error="too_large")
+        if body and not ((method, path) == ("POST", "/api/login") and form):
+            return reply(404, error="not_found")
+        if method == "GET" and path == "/" and self.page:
+            if not accepts_gzip(headers.get("accept-encoding", "")):
+                return respond(writer, 406, b"This page needs a browser that accepts gzip.\n",
+                               **{"Content-Type": "text/plain", "Cache-Control": "no-store"})
             tag = etag(self.page)
-            cached = headers.get("if-none-match") == tag
-            return respond(writer, 304 if cached else 200, b"" if cached else self.page,
-                           **{"ETag": tag, "Content-Encoding": "gzip", "Content-Type": "text/html; charset=utf-8",
-                              "Cache-Control": "no-cache"})
+            same = {"ETag": tag, "Cache-Control": "no-cache",
+                    "Content-Security-Policy": self.policy.format(headers["host"].rsplit(":", 1)[0])}
+            if tag in headers.get("if-none-match", ""):
+                return respond(writer, 304, **same)
+            return respond(writer, 200, self.page, **same,
+                           **{"Content-Encoding": "gzip", "Content-Type": "text/html; charset=utf-8"})
         t = self.expire()
         cookie = SimpleCookie(headers.get("cookie", "")).get("mc_session")
         sid = cookie.value if cookie else ""
@@ -834,9 +925,8 @@ class Mock:
         if route == ("POST", "/api/login"):
             if t < self.locked:
                 return reply(429, error="locked", retry_s=math.ceil(self.locked - t))
-            form = headers.get("content-type", "").split(";")[0] == "application/x-www-form-urlencoded"
-            supplied = parse_qs(body.decode()).get("password", []) if form else []
-            if len(supplied) != 1 or not secrets.compare_digest(supplied[0].encode(), self.radio.password.encode()):
+            supplied = parse_qs(body.decode(errors="replace")).get("password", []) if form else []
+            if not supplied or not secrets.compare_digest(supplied[0].encode(), self.radio.password.encode()):
                 self.failures += 1
                 if self.failures >= 5:
                     wait = min(300, 5 << min(self.failures - 5, 6))
@@ -852,10 +942,10 @@ class Mock:
             return reply(200)
         if route == ("POST", "/api/logout"):
             self.revoke(sid)
-            extra["Set-Cookie"] = "mc_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"
+            extra["Set-Cookie"] = "mc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
             return reply(200)
         if route not in (("GET", "/api/session"), ("POST", "/api/ws-ticket")):
-            return reply(404)
+            return reply(404, error="not_found")
         if not (self.ws_running and self.listening):
             return reply(503, error="ws_unavailable")
         if sid not in self.sessions:
@@ -873,10 +963,8 @@ class Mock:
     async def ws(self, reader, writer, method, path, headers):
         url = urlsplit(path)
         host = checked_host(headers, self.args.ws_port)
-        if not host:
-            return respond(writer, 421)
         key = headers.get("sec-websocket-key")
-        if (method != "GET" or headers.get("origin") != "http://" + authority(host, self.args.port)
+        if (not host or method != "GET" or headers.get("origin") != "http://" + authority(host, self.args.port)
                 or not key or url.path != "/companion" or headers.get("sec-websocket-protocol") != PROTOCOL
                 or headers.get("upgrade", "").lower() != "websocket" or headers.get("sec-websocket-version") != "13"):
             return respond(writer, 401)
@@ -960,8 +1048,11 @@ class Mock:
             else:
                 length = int(headers.get("content-length", 0))
                 if not 0 <= length <= 4096:
-                    return respond(writer, 400)
+                    return
                 body = await asyncio.wait_for(reader.readexactly(length), 10)
+                # The radio does not read a body that is too long, it only answers.
+                if path != "/mock" and not within_limits(head, body if length <= MAX_BODY else b""):
+                    return writer.transport.abort()
                 self.http(writer, method, path, headers, body)
         except (ConnectionError, asyncio.IncompleteReadError, asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError):
             pass

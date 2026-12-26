@@ -12,6 +12,9 @@ if (screenshots) require("node:fs").mkdirSync(screenshots,{recursive:true});
 
 async function login(page, wrong = false) {
   page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (/Content Security Policy/i.test(message.text())) errors.push(message.text());
+  });
   page.setDefaultTimeout(8000);
   await page.goto(url);
   assert.equal(await page.locator("#login code").evaluate(el => el.getClientRects().length), 1);
@@ -351,7 +354,7 @@ async function localConsole(page, shot, viewport) {
   await input.fill("get web.st");
   await suggestions.getByText("get web.status",{exact:true}).click();
   await input.press("Enter");
-  await log.getByText(/^on, http:.*lowest 30000$/).waitFor();
+  await log.getByText(/^web=on http:.* lowest=30000$/).waitFor();
   await shot("settings-console");
   await page.click("header .theme");
   await shot("settings-console-light");
