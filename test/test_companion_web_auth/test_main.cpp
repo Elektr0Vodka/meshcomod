@@ -5,6 +5,7 @@
 #include <vector>
 #include "../../examples/companion_radio/CompanionWebAuth.h"
 #include "../../examples/companion_radio/CompanionWebGate.h"
+#include "../../examples/companion_radio/CompanionWebLocalName.h"
 #include "../../examples/companion_radio/CompanionWebLogin.h"
 #include "../../examples/companion_radio/CompanionWebRequest.h"
 #include "../../examples/companion_radio/CompanionWebRequestLimit.h"
@@ -302,6 +303,35 @@ TEST(WebRequest, HostAndOrigin) {
   EXPECT_EQ(403, check("192.168.1.5", "192.168.1.5", "radio", 80, 80, true, false, nullptr, nullptr));
 }
 
+TEST(WebRequest, TakesTheLocalName) {
+  auto local = [](const char* host, const char* origin, const char* name) {
+    return CompanionWebRequest::check(host, "192.0.2.10", "radio", 80, 80, true, false, origin, nullptr, name);
+  };
+  EXPECT_EQ(0,   local("meshcomod.local", "http://meshcomod.local", "meshcomod.local"));
+  EXPECT_EQ(0,   local("Meshcomod.Local", "http://meshcomod.local", "meshcomod.local"));
+  EXPECT_EQ(0,   local("radio", "http://radio", "meshcomod.local"));
+  EXPECT_EQ(403, local("meshcomod.local", "http://192.0.2.10", "meshcomod.local"));
+  EXPECT_EQ(421, local("meshcomod", "http://meshcomod", "meshcomod.local"));
+  EXPECT_EQ(421, local("meshcomod.local", "http://meshcomod.local", "meshcomod-2.local"));
+  EXPECT_EQ(421, local("meshcomod.local.example", "http://meshcomod.local.example", "meshcomod.local"));
+  EXPECT_EQ(421, local("meshcomod.local", "http://meshcomod.local", ""));   // mDNS is not running
+  EXPECT_EQ(421, local("", "http://", ""));
+}
+
+TEST(WebLocalName, FollowsTheNameThatTheLibraryHas) {
+  std::string ours;
+  char name[CompanionWebLocalName::Size];
+  auto find = [&](const char* label) {
+    ours = label;
+    CompanionWebLocalName::find([&](const char* asked) { return ours == asked; }, name);
+    return std::string(name);
+  };
+  EXPECT_EQ("meshcomod.local", find("meshcomod"));
+  EXPECT_EQ("meshcomod-2.local", find("meshcomod-2"));
+  EXPECT_EQ("meshcomod-9.local", find("meshcomod-9"));
+  EXPECT_EQ("", find("meshcomod-10"));
+}
+
 static int check(const char* host, const char* origin, unsigned port = 80, bool post = true) {
   return CompanionWebRequest::check(host, "192.0.2.10", "radio", port, port == 8765 ? 80 : port,
                                     post, port == 8765, origin, nullptr);
@@ -396,6 +426,7 @@ struct LoginEnv {
   uint32_t now() { EXPECT_TRUE(locked) << "read before the lock was taken"; return time; }
   void ip(char (&buf)[16]) { snprintf(buf, sizeof(buf), "192.0.2.10"); }
   const char* hostname() { return "radio"; }
+  const char* localName() { return ""; }
 };
 
 struct WebLogin : ::testing::Test {

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <WiFi.h>
 #include "CompanionWebCommands.h"
+#include "CompanionWebLocalName.h"
 #include "CompanionWebLogin.h"
 #include "CompanionWebPassword.h"
 #include "CompanionWebRequestLimit.h"
@@ -33,6 +34,8 @@ struct CompanionWebEnv {
     snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
   }
   const char* hostname() { return WiFi.getHostname(); }
+  const char* localName() { return local_name; }
+  char local_name[CompanionWebLocalName::Size] = {};   // the main loop writes it, others read it with the lock
 };
 
 // The library answers requests on its own task. That task only uses the login, the copies below that `_env` guards,
@@ -90,6 +93,7 @@ private:
   WebPortHold _hold;
   bool _check_now = true;
   bool _opened_before = false;
+  bool _name_tried = false, _name_running = false;
   uint32_t _last_check = 0;
 
   std::mutex _connections_mutex;   // which places are taken, and _accepting
@@ -104,6 +108,7 @@ private:
 
   void open(uint32_t address);
   void close();
+  void updateLocalName();
   void endSlowAnswers();
   void resetConnections(const bool (&which)[MaxConnections]);   // with _connections_mutex held
 

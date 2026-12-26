@@ -2,7 +2,7 @@
 
 ## Overview
 
-The radio can serve its own web client. Open `http://<radio-ip>/` in a browser on
+The radio can serve its own web client. Open `http://meshcomod.local/` or `http://<radio-ip>/` in a browser on
 the same network, log in, and chat, manage contacts and channels, and change
 settings. There is nothing to install and nothing is loaded from the internet.
 
@@ -124,8 +124,13 @@ In the phone app you can do the same in the Meshcomod chat (`wifi set ssid`,
 
 ## 3. Find the address
 
-The OLED home screen shows the IP address. Over USB, `get wifi.ip` or
-`get web.status` also show it.
+Try `http://meshcomod.local/`. It works on most computers and phones, on the same
+network as the radio. If two radios have a web client, the second one becomes
+`meshcomod-2.local`. `get web.status` shows the name that a radio has.
+
+If the name does not open, use the IP address. The OLED home screen shows it. Over
+USB, `get wifi.ip` or `get web.status` also show it. Guest networks and some routers
+block the name, and some Android browsers do not know `.local` names.
 
 ## 4. Get the first password
 
@@ -147,8 +152,10 @@ This works over USB, or in the Meshcomod chat over Bluetooth.
 
 ## 5. Open the page and log in
 
-Open `http://<radio-ip>/` and enter the password. Use the IP address. The radio
-also accepts its Wi-Fi host name, but no other name.
+Open `http://meshcomod.local/` or `http://<radio-ip>/` and enter the password. The
+radio also accepts its Wi-Fi host name, but no other name. Always use the same
+address: for the browser, the name and the IP address are two radios, each with its
+own login and its own copy of your messages.
 
 ---
 
@@ -203,7 +210,7 @@ work from the mesh.
 | --- | --- | --- | --- |
 | `get web.enabled` | Shows `1` (on) or `0` (off). | USB, Bluetooth, TCP, WebSocket, page | on |
 | `set web.enabled <0\|1>` | Turns the web client off or on, without a restart. | USB, Bluetooth, TCP, WebSocket, page | on |
-| `get web.status` | On or off, address or why it is closed, open browsers, free memory. | USB, Bluetooth, TCP, WebSocket, page | |
+| `get web.status` | On or off, address or why it is closed, the `.local` name, open browsers, free memory. | USB, Bluetooth, TCP, WebSocket, page | |
 | `get web.password` | Shows the password. | USB, Bluetooth | random, 12 characters |
 | `set web.password <new>` | 8 to 64 bytes, no space at the start or end. Ends all web sessions. | USB, Bluetooth | |
 | `web.password reset` | Makes a new random password, ends all web sessions and clears a lockout. Read it with `get web.password`. | USB, Bluetooth | |
@@ -219,6 +226,9 @@ A factory reset also removes the web password, and the radio makes a new one.
 * **HTTP only.** The password, the session and your messages cross the network
   unencrypted. Use a trusted network only. Do not forward the port to the
   internet.
+* **A name is no proof.** Any device on your network can say that it is
+  `meshcomod.local` and show a login page. On a network with people you do not trust,
+  do not use the page at all.
 * **The password protects the page, not the radio.** Apps on TCP port 5000, and
   with `ws.auth open` (the default) on WebSocket port 8765, need no password.
   They can do everything such an app may do, including reading the Wi-Fi password
@@ -324,7 +334,7 @@ or Bluetooth and read the new one with `get web.password`.
 | `closed, not enough memory` | Restart the radio. If it stays, report the `free=` and `block=` numbers from this reply. |
 | `closed for an update` | Wait for the update to end. |
 | `closed, update page open until a restart` | Restart the radio. |
-| an address | Open exactly that address, on the same network. |
+| an address | Open exactly that address, on the same network. Without `name=` only the IP address works. |
 
 If `ota start` answers "ERR: port 80 is busy, try again in a minute", do that.
 

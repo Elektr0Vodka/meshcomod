@@ -15,6 +15,7 @@
 #include <lwip/priv/tcp_priv.h>
 #include <lwip/priv/tcpip_priv.h>
 #include <lwip/tcp.h>
+#include <mdns.h>
 #include <new>
 #ifdef BLE_PIN_CODE
 #include <NimBLEDevice.h>
@@ -32,6 +33,7 @@ static const char OK_JSON[] = "{\"ok\":true}";
 static const size_t MAX_BODY = 512;
 static const size_t MAX_REQUEST = 3072;   // all of it, see also CompanionWebRequestLimit
 static const uint32_t CHECK_MS = 1000;
+static const uint32_t NAME_BYTES = 10240;   // by estimate: a task with 4 KB of stack, its queue, sockets and packets
 
 // The library calls its private AsyncWebServerRequest::_onData() from a handler that it installs. To count the bytes
 // before that, receive() takes the place of the handler. An explicit instantiation may name a private member.
@@ -153,20 +155,22 @@ bool CompanionWebServer::handleCommand(const WebCommandParsed& c, char* reply, s
 
 void CompanionWebServer::writeStatus(char* reply, size_t size) {
   char where[56] = "";
+  char name[sizeof(" name=") + CompanionWebLocalName::Size] = "";
   if (!_login.enabled()) {
     // nothing to add
   } else if (_hold.any()) {
     snprintf(where, sizeof(where), " (%s)", _hold.text());
   } else if (_listener != nullptr) {
     snprintf(where, sizeof(where), " http://%s", IPAddress(_address.load()).toString().c_str());
+    if (_env.local_name[0]) snprintf(name, sizeof(name), " name=%s", _env.local_name);
   } else {
     strlcpy(where, _closed == Closed::LowMemory  ? " (closed, not enough memory)"
                    : _closed == Closed::PortBusy ? " (closed, port 80 is busy)"
                                                  : " (closed, no Wi-Fi)", sizeof(where));
   }
   const RadioStartPolicy::Heap heap = RadioStart::heapNow();
-  snprintf(reply, size, "> web=%s%s browsers=%d free=%u block=%u lowest=%u", _login.enabled() ? "on" : "off", where,
-           _login.browsers(), (unsigned)heap.free_bytes, (unsigned)heap.largest_block, (unsigned)ESP.getMinFreeHeap());
+  snprintf(reply, size, "> web=%s%s%s browsers=%d free=%u block=%u lowest=%u", _login.enabled() ? "on" : "off", where,
+           name, _login.browsers(), (unsigned)heap.free_bytes, (unsigned)heap.largest_block, (unsigned)ESP.getMinFreeHeap());
 }
 
 // --- Listener, main loop ---
@@ -204,6 +208,7 @@ void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool 
   }
   if (_listener != nullptr && _address != sta_address) close();
   if (_listener == nullptr) open(sta_address);
+  if (_listener != nullptr) updateLocalName();
 }
 
 void CompanionWebServer::suspend(WebPortHold::Reason reason) {
@@ -241,6 +246,28 @@ void CompanionWebServer::open(uint32_t address) {
     close();
     _closed = Closed::PortBusy;
   }
+}
+
+// Started once and never stopped: the library follows Wi-Fi by itself. While it is off, only the IP address works.
+void CompanionWebServer::updateLocalName() {
+  if (!_name_running) {
+    if (_name_tried) return;
+    RadioStartPolicy::Heap heap = RadioStart::heapNow();
+    if (heap.free_bytes < NAME_BYTES) return;
+    heap.free_bytes -= NAME_BYTES;
+    if (!RadioStartPolicy::webFits(heap, bleStackUp(), true, RadioStart::bleLimitsNow())) return;
+    _name_tried = true;
+    if (mdns_init() != ESP_OK) return;
+    if (mdns_hostname_set(CompanionWebLocalName::Base) != ESP_OK) {   // waits until the name is set
+      mdns_free();
+      return;
+    }
+    _name_running = true;
+  }
+  char name[CompanionWebLocalName::Size];
+  CompanionWebLocalName::find(mdns_hostname_exists, name);
+  std::lock_guard<CompanionWebEnv> guard(_env);
+  memcpy(_env.local_name, name, sizeof(name));
 }
 
 void CompanionWebServer::close() {
@@ -571,16 +598,18 @@ void CompanionWebServer::addRoutes() {
   _routes->addMiddleware([this](AsyncWebServerRequest* request, ArMiddlewareNext next) {
     const uint32_t address = _address;
     char hostname[sizeof(_hostname)];
+    char local_name[CompanionWebLocalName::Size];
     {
       std::lock_guard<CompanionWebEnv> guard(_env);
       memcpy(hostname, _hostname, sizeof(hostname));
+      memcpy(local_name, _env.local_name, sizeof(local_name));
     }
     const auto& headers = request->getHeaders();
     int status = 421;
     if (request->client()->getLocalAddress() == address) {
       status = CompanionWebRequest::check(uniqueHeader(headers, "Host"), IPAddress(address).toString().c_str(),
                                           hostname, Port, Port, request->method() == HTTP_POST, false,
-                                          uniqueHeader(headers, "Origin"), nullptr);
+                                          uniqueHeader(headers, "Origin"), nullptr, local_name);
     }
     if (status) return sendJson(request, status, "{\"ok\":false,\"error\":\"invalid_request\"}");
     next();
