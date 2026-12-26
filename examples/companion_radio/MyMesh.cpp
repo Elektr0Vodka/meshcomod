@@ -1,5 +1,6 @@
 #include "MyMesh.h"
 #include <helpers/CompanionBattery.h>
+#include <helpers/CompanionTelemetry.h>
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -2115,6 +2116,12 @@ void MyMesh::onChannelDataRecv(const mesh::GroupChannel &channel, mesh::Packet *
   }
 }
 
+static McuTemperatureCache mcu_temperature;   // stays empty when COMPANION_CHIP_TEMP is 0
+
+static void addChipTemperature(CayenneLPP& lpp, int max_size) {
+  companion_telemetry::addMcuTemperature(lpp, TELEM_CHANNEL_SELF, mcu_temperature.get(), max_size);
+}
+
 uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_timestamp, const uint8_t *data,
                                  uint8_t len, uint8_t *reply) {
   if (data[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
@@ -2147,6 +2154,8 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
       companion_battery::addVoltage(telemetry, TELEM_CHANNEL_SELF, board);
       // query other sensors -- target specific
       sensors.querySensors(permissions, telemetry);
+      // base permission, as upstream; after the sensors so a temperature of theirs wins
+      addChipTemperature(telemetry, companion_telemetry::maxRemoteData(_req_flood_path_bytes));
 
       memcpy(reply, &sender_timestamp,
              4); // reflect sender_timestamp back in response packet (kind of like a 'tag')
@@ -3611,6 +3620,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     companion_battery::addVoltage(telemetry, TELEM_CHANNEL_SELF, board);
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);
+    addChipTemperature(telemetry, MAX_FRAME_SIZE - 8);   // 8 byte frame header
 
     int i = 0;
     out_frame[i++] = PUSH_CODE_TELEMETRY_RESPONSE;
@@ -4830,6 +4840,9 @@ void MyMesh::checkSerialInterface() {
 void MyMesh::loop() {
   BaseChatMesh::loop();
   fcLoop();
+#if COMPANION_CHIP_TEMP
+  if (mcu_temperature.due(millis())) mcu_temperature.store(board.getMCUTemperature(), millis());
+#endif
 #ifdef WITH_MQTT_BRIDGE
   companionMqttLoop();
 #endif
