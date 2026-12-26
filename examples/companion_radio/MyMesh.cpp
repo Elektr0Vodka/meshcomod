@@ -500,7 +500,12 @@ bool MyMesh::sendPrivateReply() {
     _serial->getCurrentClientId(client_id, sizeof(client_id));
     uint8_t adapted[MAX_FRAME_SIZE];
     const size_t len = adaptHistoryFrameForClient(client_id, r.frame, r.len, adapted);
-    if (_serial->writeFrame(adapted, len) != len) return true;   // no room: the client asks again
+    // As for a message from the history: try again when the queue is full. A browser that does not take it is closed.
+    const int max_tries = isFromBrowser() ? 1 : 10;
+    for (int n = 1; _serial->writeFrame(adapted, len) != len; n++) {
+      if (n == max_tries) return true;   // the client asks again
+      delay(25);
+    }
   }
   memset(r.frame, 0, sizeof(r.frame));
   r.len = 0;
