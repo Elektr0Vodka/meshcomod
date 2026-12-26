@@ -46,6 +46,9 @@ namespace mesh {
 class MainBoard {
 public:
   virtual uint16_t getBattMilliVolts() = 0;
+  // False when mv is not a battery reading (no sense pin, mains powered; a running board
+  // never reads 0 V from a real cell). Callers then leave the voltage out.
+  virtual bool isBattReadingValid(uint16_t mv) const { return mv > 0; }
   virtual float getMCUTemperature() { return NAN; }
   virtual bool setAdcMultiplier(float multiplier) { return false; };
   virtual float getAdcMultiplier() const { return 0.0f; }
