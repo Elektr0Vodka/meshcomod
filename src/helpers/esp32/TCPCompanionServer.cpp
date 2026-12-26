@@ -1,5 +1,6 @@
 #include "TCPCompanionServer.h"
 #include "SocketSendNow.h"
+#include "StillConnected.h"
 
 #define RECV_STATE_IDLE        0
 #define RECV_STATE_HDR_FOUND   1
@@ -32,7 +33,7 @@ void TCPCompanionServer::stop() {
 void TCPCompanionServer::acceptNewClients() {
   while (_server.hasClient()) {
     WiFiClient incoming = _server.accept();
-    if (!incoming) continue;
+    if (!stillConnected(incoming)) continue;
     int slot = -1;
     for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++) {
       if (!_clients[i].in_use) {
@@ -56,7 +57,7 @@ void TCPCompanionServer::acceptNewClients() {
 
 void TCPCompanionServer::pruneDisconnected() {
   for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++) {
-    if (_clients[i].in_use && !_clients[i].client.connected()) {
+    if (_clients[i].in_use && !stillConnected(_clients[i].client)) {
       _clients[i].client.stop();
       _clients[i].in_use = false;
       _clients[i].state = RECV_STATE_IDLE;
@@ -76,7 +77,7 @@ void TCPCompanionServer::disconnectClient(int client_index) {
 
 bool TCPCompanionServer::isClientConnected(int client_index) const {
   if (client_index < 0 || client_index >= TCP_COMPANION_MAX_CLIENTS) return false;
-  return _clients[client_index].in_use && _clients[client_index].client.connected();
+  return _clients[client_index].in_use && stillConnected(_clients[client_index].client);
 }
 
 uint32_t TCPCompanionServer::connectionId(int client_index) const {
@@ -86,7 +87,7 @@ uint32_t TCPCompanionServer::connectionId(int client_index) const {
 int TCPCompanionServer::connectedCount() const {
   int n = 0;
   for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++) {
-    if (_clients[i].in_use && _clients[i].client.connected()) n++;
+    if (_clients[i].in_use && stillConnected(_clients[i].client)) n++;
   }
   return n;
 }
@@ -102,7 +103,7 @@ size_t TCPCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index_out) 
 
   for (int off = 0; off < TCP_COMPANION_MAX_CLIENTS; off++) {
     int idx = (start + off) % TCP_COMPANION_MAX_CLIENTS;
-    if (!_clients[idx].in_use || !_clients[idx].client.connected()) continue;
+    if (!_clients[idx].in_use || !stillConnected(_clients[idx].client)) continue;
     TCPClientState* c = &_clients[idx];
     WiFiClient* cl = &c->client;
 
@@ -145,7 +146,7 @@ size_t TCPCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index_out) 
 
 size_t TCPCompanionServer::writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind) {
   if (client_index < 0 || client_index >= TCP_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
-  if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
+  if (!_clients[client_index].in_use || !stillConnected(_clients[client_index].client)) return 0;
 
   uint8_t pkt[3 + MAX_FRAME_SIZE];
   pkt[0] = '>';

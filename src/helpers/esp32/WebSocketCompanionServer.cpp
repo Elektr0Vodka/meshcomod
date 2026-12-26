@@ -1,10 +1,10 @@
 #include "WebSocketCompanionServer.h"
 #include "SocketSendNow.h"
+#include "StillConnected.h"
 #ifdef WITH_COMPANION_WEB
 #include "WebSocketSlots.h"
 #endif
 #include <Arduino.h>
-#include <errno.h>
 #include <mbedtls/sha1.h>
 #include <string.h>
 
@@ -67,17 +67,6 @@ static const char WS_UPGRADE_REPLY[] =
   "Upgrade: websocket\r\n"
   "Connection: Upgrade\r\n"
   "Sec-WebSocket-Accept: ";
-
-// connected() of the core decides by errno after a recv() of 0 bytes, but lwIP leaves errno as it is while data
-// waits. An error left there by another socket would then end a healthy connection.
-#ifdef WITH_COMPANION_WEB
-static bool stillConnected(WiFiClient& client) {
-  errno = 0;
-  return client.connected();
-}
-#else   // a macro, so that these builds keep exactly the code they had
-#define stillConnected(client) (client).connected()
-#endif
 
 WebSocketCompanionServer::WebSocketCompanionServer()
   : _server(WiFiServer()), _port(0), _listening(false), _poll_start_idx(0), _next_conn_id(1) {
@@ -503,7 +492,10 @@ void WebSocketCompanionServer::acceptNewClients() {
     // hasClient() already accepts, so it is only asked with a place free. The rest waits in the listen queue.
     if (h.in_use || !_server.hasClient()) continue;
     h.client = _server.accept();
-    if (!stillConnected(h.client)) continue;
+    if (!stillConnected(h.client)) {   // already gone: do not keep its socket until this place is used again
+      h.client.stop();
+      continue;
+    }
     h.in_use = true;
     h.waits_for_place = false;
     h.accept_ms = millis();

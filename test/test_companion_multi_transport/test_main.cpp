@@ -191,4 +191,34 @@ TEST_F(MultiTransportTest, ASlowBrowserHardlyDelaysAnOta) {
   EXPECT_EQ(NOTICE, b->out);
 }
 
+// The core looks at errno after a recv() that does not always set it, so it can hold the error of a dead browser.
+TEST(TCPCompanionServer, AnErrorOfAnotherSocketDoesNotEndAClient) {
+  FakeSocket::listenQueue().clear();
+  Socket s = std::make_shared<FakeSocket>();
+  s->in = string("<\x02\0hi<\x02\0ho", 10);
+  FakeSocket::byFd()[1000] = s;
+  FakeSocket::listenQueue().push_back(1000);
+  TCPCompanionServer tcp;
+  tcp.begin(5000);
+  uint8_t buf[MAX_FRAME_SIZE];
+  int from = -1;
+  for (const char* want : {"hi", "ho"}) {
+    errno = ENOTCONN;
+    ASSERT_EQ(2u, tcp.pollRecvFrame(buf, &from));
+    EXPECT_EQ(want, string((const char*)buf, 2));
+    s->in += "<";   // data waits, so errno stays as it is
+    errno = ENOTCONN;
+    EXPECT_TRUE(tcp.isClientConnected(0));
+    errno = ENOTCONN;
+    EXPECT_EQ(1, tcp.connectedCount());
+    errno = ENOTCONN;
+    EXPECT_EQ(1u, tcp.writeToClient(0, buf, 1));
+    s->in.pop_back();
+  }
+  s->in.clear();
+  s->gone = true;
+  tcp.pollRecvFrame(buf, &from);
+  EXPECT_TRUE(s->closed);
+}
+
 int main(int argc, char** argv) { ::testing::InitGoogleTest(&argc, argv); return RUN_ALL_TESTS(); }

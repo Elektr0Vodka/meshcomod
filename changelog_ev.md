@@ -22,6 +22,7 @@ Newest first. Each entry names the PR that landed it.
   - `set ws.auth ticket` closes the WebSocket for everything but browsers with a ticket, `set ws.auth open` (the default) undoes that, and `get ws.auth` shows it. Only USB and Bluetooth can change it. TCP port 5000 stays open in both cases. As long as there is no login, `ticket` shuts out all WebSocket apps.
   - A browser fetches its messages with a sync and gets no live copy. It has its own place in the message history. A message counts as delivered when the browser asks for the next one, so after a lost connection it can get one twice.
   - Browsers do not get channel data (code 27), cannot use `CMD_SYNC_SINCE`, and cannot export or import the private key.
+  - These limits hold for the coming web page, which offers `meshcore-companion-v1`. As long as `ws.auth` is `open`, any other web page can still connect as an ordinary WebSocket app, as before. It can then do everything such an app may do, including reading and replacing the private key.
   - A slow browser does not hold up the radio: what it cannot take waits in a queue of 8 frames, and when that is full its connection is closed.
   - When another app starts an update over Wi-Fi, browsers get the line `OTA: started by another client`.
   - The mesh object lives in PSRAM in this env.
