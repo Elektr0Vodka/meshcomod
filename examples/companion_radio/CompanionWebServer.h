@@ -1,0 +1,106 @@
+#pragma once
+
+#ifdef WITH_COMPANION_WEB
+
+// The web client's HTTP server on port 80: login, sessions and the tickets for the WebSocket.
+//
+// Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore),
+// branch observer-firmware-dev, commit 28a57bb2, MIT license.
+
+#include <atomic>
+#include <mutex>
+#include <WiFi.h>
+#include "CompanionWebCommands.h"
+#include "CompanionWebLogin.h"
+#include "CompanionWebPassword.h"
+
+class AsyncClient;
+class AsyncServer;
+class AsyncWebServer;
+class AsyncWebServerRequest;
+
+// See CompanionWebGate.h. Its lock guards the CompanionWebAuth.
+struct CompanionWebEnv {
+  std::mutex mutex;
+  void lock() { mutex.lock(); }
+  void unlock() { mutex.unlock(); }
+  uint32_t now() { return millis(); }
+  void ip(char (&buf)[16]) {
+    const IPAddress a = WiFi.localIP();
+    snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+  }
+  const char* hostname() { return WiFi.getHostname(); }
+};
+
+// The library answers requests on its own task. That task only uses the login, the copies below that `_env` guards,
+// and the connections. All public functions are for the main loop.
+class CompanionWebServer {
+public:
+  static constexpr uint16_t Port = 80;
+  static constexpr int MaxConnections = 4;
+  static constexpr size_t MaxReply = 160;   // the longest reply of handleCommand(), with its end
+
+  CompanionWebServer(CompanionWebAuth& auth, CompanionWebEnv& env) : _env(env), _login(auth, env) {}
+
+  // Loads the password, or makes one at the first start. After SPIFFS and the radios have started.
+  void begin(const char* version);
+  // `sta_address`: 0 while Wi-Fi is not connected. `ws_running`: the WebSocket server has started.
+  void loop(const char* node_name, uint32_t sta_address, bool ws_running);
+  // For a command that webCommandAllowed() let through. False: none of ours.
+  bool handleCommand(const WebCommandParsed& c, char* reply, size_t size);
+  // Closes the listener and its connections and keeps them closed, for an update. Sessions stay.
+  void suspend();
+  void resume();
+  bool listening() const { return _listener != nullptr; }
+
+private:
+  struct Connection {
+    AsyncClient* client = nullptr;   // null: free
+    AsyncWebServerRequest* request = nullptr;
+    size_t received;
+    bool feeding, gone, refused;
+  };
+  enum class Closed : uint8_t { NoWifi, LowMemory, PortBusy };
+
+  CompanionWebEnv& _env;
+  CompanionWebLogin<CompanionWebEnv> _login;
+  CompanionWebPassword _password{"/spiffs/web_auth", "/spiffs/web_auth.tmp", "/spiffs/web_auth.bak"};
+  bool _provision = false;    // the first password is still to be made
+  char _node[32] = {};        // guarded by _env
+  char _hostname[33] = {};    // guarded by _env
+  const char* _version = "";
+
+  AsyncWebServer* _routes = nullptr;
+  AsyncServer* _listener = nullptr;
+  std::atomic<uint32_t> _address{0};
+  std::atomic<bool> _ws_running{false};
+  Closed _closed = Closed::NoWifi;
+  bool _suspended = false;
+  bool _check_now = true;
+  bool _opened_before = false;
+  uint32_t _last_check = 0;
+
+  std::mutex _connections_mutex;   // which places are taken, and _accepting
+  Connection _connections[MaxConnections];
+  bool _accepting = false;
+
+  void provision();
+  bool changePassword(const char* password, bool announce);
+  void useStoredPassword();
+  void writeStatus(char* reply, size_t size);
+
+  void open(uint32_t address);
+  void close();
+
+  void accept(AsyncClient* client);
+  void release(Connection& c);
+  void receive(Connection& c, void* data, size_t len);
+  void addRoutes();
+  void login(AsyncWebServerRequest* request);
+  void logout(AsyncWebServerRequest* request);
+  void session(AsyncWebServerRequest* request, bool issue_ticket);
+};
+
+extern CompanionWebServer companion_web;
+
+#endif

@@ -122,21 +122,12 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
     #endif
     #ifdef WITH_COMPANION_WEB
       #include "CompanionWebGate.h"
+      #include "CompanionWebServer.h"
       static_assert(WS_BROWSER_MAX_CLIENTS <= CompanionWebAuth::MaxSockets, "every browser place needs a login place");
-      struct CompanionWebEnv {
-        std::mutex mutex;
-        void lock() { mutex.lock(); }
-        void unlock() { mutex.unlock(); }
-        uint32_t now() { return millis(); }
-        void ip(char (&buf)[16]) {
-          const IPAddress a = WiFi.localIP();
-          snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
-        }
-        const char* hostname() { return WiFi.getHostname(); }
-      };
       static CompanionWebEnv web_env;                  // its lock guards web_auth
       static CompanionWebAuth web_auth(esp_random);
-      static CompanionWebGate<CompanionWebEnv> web_gate(web_auth, web_env, WS_PORT, 80);
+      static CompanionWebGate<CompanionWebEnv> web_gate(web_auth, web_env, WS_PORT, CompanionWebServer::Port);
+      CompanionWebServer companion_web(web_auth, web_env);
     #endif
   #elif defined(WIFI_SSID)
     #include <helpers/wifi/SerialWifiInterface.h>
@@ -579,6 +570,9 @@ void setup() {
            (unsigned long)(millis() - ble_start_ms));
   RadioStart::logBootHeap("after ble", radio_note);
 #endif
+#ifdef WITH_COMPANION_WEB
+  companion_web.begin(FIRMWARE_VERSION);
+#endif
 #ifdef WITH_MQTT_BRIDGE
   // After the BLE decision: on boards without PSRAM, BLE running costs one broker slot.
   the_mesh.startMqttObserver(serial_interface.isBleEnabled());
@@ -929,6 +923,11 @@ void loop() {
     serial_interface.startTcpServer(WiFi.status() == WL_CONNECTED);
     serial_interface.tickWebSocketHandshake();
   }
+#ifdef WITH_COMPANION_WEB
+  companion_web.loop(the_mesh.getNodePrefs()->node_name,
+                     wifi_started && WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() : 0,
+                     serial_interface.isWsStarted());
+#endif
 #ifdef WITH_SNMP
   // Same rule as TCP: never touch lwIP unless Wi-Fi was brought up this session.
   companionSnmpLoop(wifi_started && WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0);

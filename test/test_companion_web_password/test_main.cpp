@@ -9,6 +9,8 @@
 #include <string>
 #include "../../examples/companion_radio/CompanionWebCommands.h"
 #include "../../examples/companion_radio/CompanionWebPassword.h"
+#define WITH_COMPANION_WEB 1
+#include <helpers/SerialCliRouting.h>
 
 using std::string;
 
@@ -522,6 +524,29 @@ TEST(WebCommands, AMalformedPasswordCommandNeedsPermissionFirst) {
   }
   for (const CliOrigin origin : ORIGINS) {
     EXPECT_TRUE(webCommandAllowed(parseWebCommand("set web.enabled 2").cmd, origin)) << (int)origin;
+  }
+}
+
+// The USB console, in the way a terminal sends a line key by key.
+TEST(WebConsole, KeepsALineWithAWebPassword) {
+  using namespace SerialCliRouting;
+  EXPECT_TRUE(continuesLine("web.password", ' ', 100));
+  EXPECT_TRUE(continuesLine("w", 'e', 100));
+  EXPECT_FALSE(continuesLine("wx", ' ', 100));
+  EXPECT_EQ(Byte::Append, classify("set web.password ab", '<', 100));
+  EXPECT_EQ(Byte::FrameStart, classify("set web.password ab", '<', 5000));
+  EXPECT_EQ(Byte::Reject, classify("set web.password ab", 0, 100));
+  EXPECT_TRUE(isWifiValueLine("set web.password "));   // refused if it is cut
+  EXPECT_FALSE(isWifiValueLine("get web.password"));
+}
+
+TEST(WebCommands, OnlyThePasswordCommandsAreKeptOutOfLogs) {
+  for (const char* text : {"get web.password", "set web.password 12345678", "SET  web.password 1", "web.password reset",
+                           "web.password my secret"}) {
+    EXPECT_TRUE(isWebPasswordCommand(parseWebCommand(text).cmd)) << text;
+  }
+  for (const char* text : {"get web.status", "set web.enabled 2", "set web.enabled 0", "ver"}) {
+    EXPECT_FALSE(isWebPasswordCommand(parseWebCommand(text).cmd)) << text;
   }
 }
 

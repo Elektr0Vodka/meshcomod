@@ -144,6 +144,12 @@ public:
     if (Socket* socket = findSocket(conn)) socket->conn = 0;
   }
 
+  int socketCount() const {
+    int n = 0;
+    for (const auto& socket : _sockets) n += socket.conn != 0;
+    return n;
+  }
+
   void logout(const char* id) {
     for (auto& session : _sessions) {
       if (session.id[0] && strcmp(id, session.id) == 0) revoke(session);

@@ -65,17 +65,13 @@ inline WebCommandParsed parseWebCommand(const char* text) {
   return parsed(WebCommand::None);
 }
 
+// These and their replies are for the client that asked, and stay out of logs and histories.
+inline bool isWebPasswordCommand(WebCommand cmd) {
+  return cmd == WebCommand::GetPassword || cmd == WebCommand::SetPassword || cmd == WebCommand::ResetPassword ||
+         cmd == WebCommand::InvalidPassword;
+}
+
 // The password is read and changed only over USB and Bluetooth, everything else from any local client.
 inline bool webCommandAllowed(WebCommand cmd, CliOrigin origin) {
-  switch (cmd) {
-    case WebCommand::GetPassword:
-    case WebCommand::SetPassword:
-    case WebCommand::ResetPassword:
-    case WebCommand::InvalidPassword:
-      return mayChangeWebSecurity(origin);
-    case WebCommand::None:
-      return false;
-    default:
-      return true;
-  }
+  return cmd != WebCommand::None && (!isWebPasswordCommand(cmd) || mayChangeWebSecurity(origin));
 }

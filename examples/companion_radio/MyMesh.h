@@ -808,7 +808,10 @@ private:
   /** `origin` is null for a command from the mesh. Not to be told from sender_timestamp, which the sender chooses. */
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply, const CliOrigin* origin);
 #ifdef WITH_COMPANION_WEB
-  bool handleWebCommand(const char* command, CliOrigin origin, char* reply);
+  bool handleWebCommand(const char* command, CliOrigin origin, char* reply, size_t size);
+  /** For the client whose command is being handled only: never logged, broadcast or kept in the history. */
+  void pushPrivateReply(const char* text);
+  bool sendPrivateReply();   // true if this was the answer to its sync
 #endif
   bool handleRadioCommand(const char* command, char* reply);
   bool printSharedCliReply();
@@ -867,6 +870,8 @@ private:
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
 #ifdef WITH_MQTT_BRIDGE
   char cli_command[161];   // broker hostnames and tokens run long
+#elif defined(WITH_COMPANION_WEB)
+  char cli_command[128];   // `set web.password ` and 64 bytes
 #else
   char cli_command[80];
 #endif
@@ -912,6 +917,15 @@ private:
   int history_num_clients;
 #ifdef WITH_COMPANION_WEB
   CompanionQueuedSyncs<COMPANION_MAX_SESSIONS> _queued_syncs;
+
+  // The reply to a password command in the Meshcomod chat. It waits here for the next sync of the client that asked,
+  // because history_ring goes to every client.
+  struct PrivateReply {
+    CompanionClientRef who;
+    uint32_t since_ms;
+    int len = 0;   // 0: none
+    uint8_t frame[MAX_FRAME_SIZE];
+  } _private_reply;
 #endif
   CompanionProtoTable<MAX_HISTORY_CLIENTS> proto_clients;
   static_assert(sizeof(CompanionProtoState::client_id) == MAX_CLIENT_ID_LEN + 1,
