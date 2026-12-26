@@ -2411,7 +2411,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     } else {
       handled = false;
     }
-    if (!handled) {   // let the app know about unknown/unhandled responses (eg. push telemetry packets)
+    if (!handled && mayForwardResponse(data, len)) {   // let the app know about unknown/unhandled responses (eg. push telemetry packets)
       int i = 0;
       out_frame[i++] = PUSH_CODE_BINARY_RESPONSE;
       out_frame[i++] = 0; // reserved
