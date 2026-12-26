@@ -130,7 +130,9 @@ network as the radio. If two radios have a web client, one of them becomes
 restarts, so with two radios the IP address is safer. `get web.status` shows the
 name that a radio has.
 
-If the name does not open, use the IP address. The OLED home screen shows it. Over
+The first time, the name can take about 3 seconds: the computer also asks for an
+IPv6 address, which the radio does not have. If the name does not open, use the IP
+address. The OLED home screen shows it. Over
 USB, `get wifi.ip` or `get web.status` also show it. Guest networks and some routers
 block the name, and some Android browsers do not know `.local` names.
 
