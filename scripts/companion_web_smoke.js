@@ -1313,7 +1313,7 @@ async function test(browser) {
   await page.press("#localCommand","Enter");
   await page.locator("#localTranscript").getByText("<b>Test</b>",{exact:true}).waitFor();
   assert.equal(await page.locator("#localTranscript b").count(),0);
-  await see("other apps won’t get them");
+  await see("Other apps get them too.");
   await button("Clear message history on this browser");
   await page.keyboard.press("Escape");
   await click("[data-view=chats]");

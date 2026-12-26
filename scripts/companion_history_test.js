@@ -77,6 +77,19 @@ async function test() {
   assert.equal(saved.unread,2);
   assert.equal(saved.messages.length,2);
   assert.deepEqual(saved.messages[0],received);
+  // Heard live, with a packet hash. After a reconnect the radio sends it again, and no radio log comes with it.
+  const heard = {id:3, time:45, body:"River: same", sender:null};
+  await history.append({...heard, packetHash:"AFFD4A30C2FC78E2"});
+  await history.append({...heard});
+  // The same text and time from someone else in this channel, in another chat, and in a room.
+  await history.append({...heard, body:"Camp: same"});
+  await history.append({...heard, id:4});
+  await history.append({...direct, id:peer, body:"same", sender:"aabbccdd"});
+  await history.append({...direct, id:peer, body:"same", sender:"aabbccde"});
+  const again = await load();
+  assert.deepEqual(again.chat(3).messages.map(m => m.body), ["River: same","Camp: same"]);
+  assert.equal(again.chat(4).messages.length, 1);
+  assert.equal(again.chat(peer).messages.filter(m => m.body === "same").length, 2);
   await history.forget(0);
   assert.equal((await load()).chats.has(0), false);
   await history.clear();

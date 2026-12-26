@@ -732,6 +732,42 @@ const cases = {
     await page.locator("#status").getByText("The radio is restarting", {exact:true}).waitFor();
   },
 
+  async "a message that comes again shows once"(page) {
+    await freshRadio(page);
+    await login(page);
+    const time = Math.floor(Date.now() / 1000);
+    // The same text and time from two people, in their own chats and in one channel.
+    await radio({messages:[
+      {from:"01".repeat(6), text:"Same words", time}, {from:"03".repeat(6), text:"Same words", time},
+      {from:0, text:"River: Same words", time}, {from:0, text:"Camp: Same words", time}]});
+    const counts = async () => {
+      const found = {};
+      for (const name of ["River", "Camp", "Public"]) {
+        await chat(page, name);
+        await bubble(page, "Same words").first().waitFor();
+        found[name] = await bubble(page, "Same words").count();
+      }
+      return found;
+    };
+    const once = {River:1, Camp:1, Public:2};
+    assert.deepEqual(await counts(), once);
+    await page.evaluate(() => window.got = []);
+    // The radio lost track of what this browser has, and starts at its oldest message.
+    await radio({rewind:128, close:1013});
+    await status(page, "Disconnected");
+    await connected(page);
+    await page.waitForFunction(() => window.got.includes(10));
+    const again = await page.evaluate(() => window.got.filter(code => [7, 8, 16, 17].includes(code)).length);
+    assert(again >= 8, again + " messages came again");
+    assert.deepEqual(await counts(), once);
+    // The same after a reload, from the stored history.
+    await radio({rewind:128});
+    await page.reload();
+    await connected(page);
+    await page.waitForFunction(() => window.got.includes(10));
+    assert.deepEqual(await counts(), once);
+  },
+
   // Keep this one last: it renames the node and adds a contact and a channel.
   async "names with markup stay text"(page) {
     const bad = "<img src=x onerror=self.p=1>";
