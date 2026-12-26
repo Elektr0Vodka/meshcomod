@@ -62,11 +62,19 @@ If the radio has other firmware now, such as standard MeshCore, back up its key
 first. The key is what makes it the same node to your contacts.
 
 * Companion firmware: in the MeshCore app, open Settings, press `Export Settings`,
-  choose `Select All` and confirm (see the [FAQ](faq.md), 6.7). Keep the file
-  private, because it can hold the key. Check that it does before you go on. After
-  flashing, `Import Settings` in the app puts it back.
+  choose `Select All` and confirm (see the [FAQ](faq.md), 6.7). Open the file and
+  look for `"private_key"`, followed by 128 characters. **If it is not there, do
+  not flash.** The `"public_key"` in the file should be the one that the app shows
+  for this radio. Keep the file private: with that key, anyone can pose as your
+  radio. After flashing, use `Import Settings` in the app, then check that the app
+  shows the same public key.
 * Repeater or room server firmware: send `get prv.key` on the USB serial console
-  and keep the answer (see the [FAQ](faq.md), 3.5).
+  and keep the 128 characters of the answer (see the [FAQ](faq.md), 3.5). If there
+  is no such answer, do not flash. The web client build is a companion and does not
+  take `set prv.key`. You need it when you put repeater or room server firmware on
+  a radio again: send `set prv.key <the 128 characters>` over USB serial and
+  reboot. The reply shows the public key, so note the old one (`get public.key`)
+  and compare.
 
 Then:
 
