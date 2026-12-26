@@ -517,6 +517,24 @@ TEST(CompanionWebRequest, OnlyTheLoginFormMayHaveABody) {
     EXPECT_FALSE(isLoginForm(true, "/api/login", type, false)) << type;
 }
 
+TEST(CompanionWebRequest, AcceptsGzip) {
+  using CompanionWebRequest::acceptsGzip;
+  for (const char* yes : {"gzip", "gzip, deflate", "gzip, deflate, br, zstd", "br,GZIP", "br;q=1.0, gzip;q=0.8, *;q=0.1",
+                          "gzip;q=0.001", "gzip ; q=1", "*", "br, *;q=0.5", "*;q=0, gzip"})
+    EXPECT_TRUE(acceptsGzip(yes)) << yes;
+  for (const char* no : {"", ",", " , ", "identity", "br", "deflate, br", "gzip;q=0", "gzip; q=0.000", "gzip;q=0, *",
+                         "xgzip", "gzipx", "*;q=0", "br;gzip"})
+    EXPECT_FALSE(acceptsGzip(no)) << no;
+  EXPECT_FALSE(acceptsGzip(nullptr));
+}
+
+TEST(CompanionWebRequest, MatchesTheTagOfThePage) {
+  using CompanionWebRequest::matchesTag;
+  for (const char* yes : {"\"abc\"", "W/\"abc\"", "\"x\", \"abc\""}) EXPECT_TRUE(matchesTag(yes, "\"abc\"")) << yes;
+  for (const char* no : {"", "abc", "\"abcd\"", "\"xabc\""}) EXPECT_FALSE(matchesTag(no, "\"abc\"")) << no;
+  EXPECT_FALSE(matchesTag(nullptr, "\"abc\""));
+}
+
 // --- Limits on a request ---
 
 using Limit = CompanionWebRequestLimit;
@@ -611,6 +629,29 @@ TEST(CompanionWebRequestLimit, IsLateAfterTenSeconds) {
   EXPECT_FALSE(limit.late(0xFFFFF000u));
   EXPECT_FALSE(limit.late(0xFFFFF000u + 10000));
   EXPECT_TRUE(limit.late(0xFFFFF000u + 10001));
+}
+
+TEST(CompanionWebRequestLimit, IsOverAfterAMinute) {
+  Limit limit;
+  limit.begin(0xFFFFF000u);
+  EXPECT_FALSE(limit.over(0xFFFFF000u + 60000));
+  EXPECT_TRUE(limit.over(0xFFFFF000u + 60001));
+}
+
+// A client that never closes its side must not keep its place.
+TEST(CompanionWebRequestLimit, IsSilentWithoutDataOrConfirmations) {
+  Limit limit;
+  const uint32_t start = 0xFFFFF000u;
+  limit.begin(start);
+  EXPECT_FALSE(limit.silent(start + 3000, false));
+  EXPECT_TRUE(limit.silent(start + 3001, false));
+  limit.heard(start + 3000);
+  EXPECT_FALSE(limit.silent(start + 6000, false));
+  EXPECT_FALSE(limit.silent(start + 13000, true));   // longer once the answer is out
+  EXPECT_TRUE(limit.silent(start + 13001, true));
+  EXPECT_TRUE(limit.over(start + 60001));            // hearing something does not extend that
+  limit.begin(start + 70000);
+  EXPECT_FALSE(limit.silent(start + 70000, false));
 }
 
 int main(int argc, char** argv) {

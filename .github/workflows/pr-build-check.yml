@@ -11,6 +11,7 @@ on:
       - 'build.sh'
       - 'companion_boards.ini'
       - 'scripts/**'
+      - 'webui/**'
       - '.github/workflows/pr-build-check.yml'
   push:
     branches: [main, dev]
@@ -22,6 +23,7 @@ on:
       - 'build.sh'
       - 'companion_boards.ini'
       - 'scripts/**'
+      - 'webui/**'
       - '.github/workflows/pr-build-check.yml'
 
 jobs:
@@ -53,6 +55,11 @@ jobs:
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
+
+      # A build with the web client makes its page, scripts/generate_companion_web.py. No other build needs this.
+      - name: Install zopfli for the web page
+        if: endsWith(matrix.environment, '_web')
+        run: pip install zopfli==0.4.3
 
       # Build through build.sh with the same flags as the release workflow, so the
       # flags it adds (OTA_VARIANT and the manifest OTA code, DISABLE_DEBUG) compile on PRs too.

@@ -1,0 +1,7 @@
+# The companion web page is hashed and embedded byte for byte,
+# so its sources are checked out with LF on every system.
+webui/companion/** text eol=lf
+scripts/generate_companion_web.py text eol=lf
+scripts/web_asset_strip.py text eol=lf
+scripts/companion_web_*.* text eol=lf
+scripts/companion_*_test.js text eol=lf

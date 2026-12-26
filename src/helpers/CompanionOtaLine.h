@@ -14,3 +14,10 @@ inline size_t companionOtaLineFrame(const char* line, uint8_t* frame) {
   memcpy(&frame[header], line, len);
   return header + len;
 }
+
+// For a response from the mesh that no client asked for. The same push code carries it to all clients, so its own tag
+// comes where the tag 0 of an OTA line is. A contact picks these bytes: with tag 0 it could pretend that the radio
+// updates or restarts. Our requests never have tag 0, see RTCClock::getCurrentTimeUnique().
+inline bool mayForwardResponse(const uint8_t* data, size_t len) {
+  return len >= 4 && (data[0] | data[1] | data[2] | data[3]) != 0;
+}

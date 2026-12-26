@@ -13,9 +13,15 @@ public:
   static constexpr int MaxHeaders = 40;           // browsers send about 10 to 20
   static constexpr int MaxFields = 4;             // of a form in the body. The login has one.
   static constexpr uint32_t MaxMillis = 10000;    // from the connection to the answer
+  static constexpr uint32_t MaxLifeMillis = 60000;   // to the end of the answer. The page needs 1 KB/s for that.
+
+  static constexpr uint32_t MaxSilentMillis = 3000;         // before the answer
+  // After it, until the client closes the connection. lwIP sends a lost piece again after 3 s at first, and a client on
+  // weak Wi-Fi needs time for more than one try.
+  static constexpr uint32_t MaxSilentAfterMillis = 10000;
 
   void begin(uint32_t now) {
-    _started = now;
+    _started = _heard = now;
     _first_line = 0;
     _headers = 0;
     _fields = 1;
@@ -47,9 +53,15 @@ public:
   }
 
   bool late(uint32_t now) const { return now - _started > MaxMillis; }
+  // The client sent something or confirmed a part of the answer.
+  void heard(uint32_t now) { _heard = now; }
+  bool silent(uint32_t now, bool answered) const {
+    return now - _heard > (answered ? MaxSilentAfterMillis : MaxSilentMillis);
+  }
+  bool over(uint32_t now) const { return now - _started > MaxLifeMillis; }
 
 private:
-  uint32_t _started;
+  uint32_t _started, _heard;
   size_t _first_line;
   int _headers, _fields;
   bool _in_first_line, _blank, _in_body;

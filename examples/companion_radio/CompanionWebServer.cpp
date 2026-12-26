@@ -5,11 +5,14 @@
 
 #include "CompanionWebServer.h"
 #include "CompanionWebRequest.h"
+#include "CompanionWebUiAsset.h"   // made by scripts/generate_companion_web.py
 #include "WiFiConfig.h"
+#include <algorithm>
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include <esp_random.h>
 #include <helpers/esp32/RadioStart.h>
+#include <lwip/priv/tcp_priv.h>
 #include <lwip/priv/tcpip_priv.h>
 #include <lwip/tcp.h>
 #include <new>
@@ -191,6 +194,7 @@ void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool 
     strlcpy(_hostname, hostname ? hostname : "", sizeof(_hostname));
   }
 
+  endSlowAnswers();
   if (_hold.any() || !_login.enabled()) return;   // closed already
   if (!sta_address) {
     // A short drop changes nothing. When Wi-Fi is switched off or starts anew, the WebSocket server stops too.
@@ -245,19 +249,40 @@ void CompanionWebServer::close() {
   _accepting = false;   // for a connection that the library is just handing over
   delete _listener;
   _listener = nullptr;
+  bool all[MaxConnections];
+  std::fill_n(all, MaxConnections, true);
+  resetConnections(all);
+}
 
-  // Only the task of the library may use or delete its objects. So reset the connections below it, in lwIP. The
-  // library then hears of an error and cleans up on its own task, in release(). That waits for this mutex, so no
-  // client disappears here. lwIP itself never takes the mutex.
+// For a client that takes the page byte by byte: it confirms something now and then, so nothing else ends it.
+void CompanionWebServer::endSlowAnswers() {
+  std::lock_guard<std::mutex> guard(_connections_mutex);
+  const uint32_t now = millis();   // with the lock held: an older value would wrap and end a new connection
+  bool over[MaxConnections];
+  bool any = false;
+  for (int i = 0; i < MaxConnections; i++) {
+    over[i] = _connections[i].client != nullptr && _connections[i].limit.over(now);
+    any |= over[i];
+  }
+  if (any) resetConnections(over);
+}
+
+// Only the task of the library may use or delete its objects. So this resets the connections below it, in lwIP. The
+// library then hears of an error and cleans up on its own task, in release(). That waits for the mutex that the caller
+// holds, so no client disappears here. lwIP itself never takes the mutex.
+void CompanionWebServer::resetConnections(const bool (&which)[MaxConnections]) {
   struct Call {
     tcpip_api_call_data call;   // first
     Connection* connections;
+    const bool* which;
   } data;
   data.connections = _connections;
+  data.which = which;
   tcpip_api_call([](tcpip_api_call_data* call) -> err_t {
-    Connection* connections = reinterpret_cast<Call*>(call)->connections;
+    const Call* data = reinterpret_cast<Call*>(call);
     for (int i = 0; i < MaxConnections; i++) {
-      tcp_pcb* pcb = connections[i].client ? connections[i].client->pcb() : nullptr;
+      AsyncClient* client = data->which[i] ? data->connections[i].client : nullptr;
+      tcp_pcb* pcb = client ? client->pcb() : nullptr;
       if (pcb != nullptr) tcp_abort(pcb);
     }
     return ERR_OK;
@@ -274,6 +299,7 @@ void CompanionWebServer::accept(AsyncClient* client) {
       if (!_accepting || c.client != nullptr) continue;
       place = &c;
       c.client = client;
+      c.limit.begin(millis());   // here, because endSlowAnswers() reads it
       break;
     }
   }
@@ -290,20 +316,76 @@ void CompanionWebServer::accept(AsyncClient* client) {
     delete client;
     return;
   }
+  place->pcb = client->pcb();
+  place->remote_address = client->getRemoteAddress();
+  place->remote_port = client->getRemotePort();
   place->received = 0;
-  place->limit.begin(millis());
   place->feeding = place->gone = place->refused = false;
-  client->setRxTimeout(3);
-  // Both in place of the handlers that the request has just installed.
+  // All in place of the handlers that the request has just installed. Those close a connection as soon as the last
+  // piece of the answer is queued, or when the client confirms nothing for a while. The place is then free, but lwIP
+  // keeps the connection and up to 5760 bytes: for ever, if the client takes nothing and still answers the probes. A
+  // few of those take all TCP connections of the radio. So here the client closes first, and a connection that this
+  // side ends is reset, which leaves nothing. Chrome, Edge, Firefox and curl do close after "Connection: close". Safari
+  // was not tried: a client that does not is reset by poll().
+  client->setAckTimeout(CompanionWebRequestLimit::MaxSilentAfterMillis);
+  client->onAck([](void* c, AsyncClient*, size_t len, uint32_t time) {
+    companion_web.acknowledged(*static_cast<Connection*>(c), len, time);
+  }, place);
+  client->onPoll([](void* c, AsyncClient*) { companion_web.poll(*static_cast<Connection*>(c)); }, place);
+  client->onTimeout([](void*, AsyncClient* client, uint32_t) { client->abort(); }, nullptr);
   client->onData([](void* c, AsyncClient*, void* data, size_t len) {
     companion_web.receive(*static_cast<Connection*>(c), data, len);
   }, place);
   client->onDisconnect([](void* c, AsyncClient*) {
     Connection& connection = *static_cast<Connection*>(c);
     // The parser of the library goes on after an abort(), so the request has to stay until it returns.
+    companion_web.resetLeftover(connection);
     if (connection.feeding) connection.gone = true;
     else companion_web.release(connection);
   }, place);
+}
+
+// The client confirmed `len` bytes. Never closes: see accept().
+void CompanionWebServer::acknowledged(Connection& c, size_t len, uint32_t time) {
+  c.limit.heard(millis());
+  AsyncWebServerResponse* response = c.request->getResponse();
+  if (response != nullptr && !response->_finished()) response->_ack(c.request, len, time);
+}
+
+// About twice a second.
+void CompanionWebServer::poll(Connection& c) {
+  const bool sent = c.request->isSent();
+  if (c.limit.silent(millis(), sent)) {
+    c.client->abort();   // calls release()
+    return;
+  }
+  AsyncWebServerResponse* response = c.request->getResponse();
+  if (sent && response != nullptr && !response->_finished() && c.client->canSend()) response->_ack(c.request, 0, 0);
+}
+
+// When the client closes its side, the library closes ours at once and leaves the unconfirmed rest to lwIP, for up to
+// 2 minutes. The client does not want that rest, so reset the connection. Not if all is confirmed: then only our own
+// goodbye is on its way. A client that closes only its sending side and still reads gets the reset too, and loses the
+// rest of the answer. After a reset lwIP does not have the connection any more, and this finds nothing.
+void CompanionWebServer::resetLeftover(const Connection& c) {
+  struct Call {
+    tcpip_api_call_data call;   // first
+    const Connection* c;
+  } data;
+  data.c = &c;
+  tcpip_api_call([](tcpip_api_call_data* call) -> err_t {
+    const Connection& c = *reinterpret_cast<Call*>(call)->c;
+    for (tcp_pcb* pcb = tcp_active_pcbs; pcb != nullptr; pcb = pcb->next) {
+      if (pcb != c.pcb) continue;
+      // The same memory can hold a new connection by now. One with a callback_arg belongs to somebody.
+      if (pcb->local_port == Port && pcb->remote_port == c.remote_port && pcb->callback_arg == nullptr &&
+          ip_2_ip4(&pcb->remote_ip)->addr == c.remote_address && pcb->snd_buf < TCP_SND_BUF) {
+        tcp_abort(pcb);
+      }
+      break;
+    }
+    return ERR_OK;
+  }, &data.call);
 }
 
 void CompanionWebServer::release(Connection& c) {
@@ -316,7 +398,13 @@ void CompanionWebServer::release(Connection& c) {
   delete request;   // and the client with it
 }
 
-// Every answer goes through here.
+static void addSafetyHeaders(AsyncWebServerResponse* response) {
+  response->addHeader("X-Content-Type-Options", "nosniff");
+  response->addHeader("X-Frame-Options", "DENY");
+  response->addHeader("Referrer-Policy", "no-referrer");
+}
+
+// Every answer except the page goes through here.
 static void sendText(AsyncWebServerRequest* request, int status, const char* type, const String& text,
                      const String& cookie = "") {
   // The library runs our handlers also after it gave up on a broken request. send() would then keep nothing, and the
@@ -324,15 +412,46 @@ static void sendText(AsyncWebServerRequest* request, int status, const char* typ
   if (request->isSent()) return;
   auto* response = request->beginResponse(status, type, text);
   response->addHeader("Cache-Control", "no-store");
-  response->addHeader("X-Content-Type-Options", "nosniff");
-  response->addHeader("X-Frame-Options", "DENY");
-  response->addHeader("Referrer-Policy", "no-referrer");
+  addSafetyHeaders(response);
   if (cookie.length()) response->addHeader("Set-Cookie", cookie);
   request->send(response);
 }
 
 static void sendJson(AsyncWebServerRequest* request, int status, const String& json, const String& cookie = "") {
   sendText(request, status, "application/json", json, cookie);
+}
+
+// With the port, because the policy has it too. A 304 may leave the browser with its stored policy.
+#define PAGE_TEXT_(x) #x
+#define PAGE_TEXT(x) PAGE_TEXT_(x)
+static const char PAGE_ETAG[] = "\"" COMPANION_WEB_UI_HASH "-" PAGE_TEXT(WS_PORT) "\"";
+
+// Straight from flash. The library copies it in pieces of at most 2872 bytes, and lwIP keeps at most 5760 bytes that
+// the browser has not confirmed. So a download holds about 6 KB, by estimate up to 9 KB with its request. It gives
+// that back when it ends, however it ends, see accept().
+static void sendPage(AsyncWebServerRequest* request) {
+  if (request->isSent()) return;   // see sendText()
+  if (!CompanionWebRequest::acceptsGzip(request->header("Accept-Encoding").c_str())) {
+    return sendText(request, 406, "text/plain", "This page needs a browser that accepts gzip.\n");
+  }
+  const bool cached = CompanionWebRequest::matchesTag(request->header("If-None-Match").c_str(), PAGE_ETAG);
+  auto* response = cached ? request->beginResponse(304)
+                          : request->beginResponse(200, "text/html; charset=utf-8", COMPANION_WEB_UI_GZ,
+                                                   COMPANION_WEB_UI_GZ_LEN);
+  if (!cached) response->addHeader("Content-Encoding", "gzip");
+  response->addHeader("ETag", PAGE_ETAG);
+  response->addHeader("Cache-Control", "no-cache");
+  addSafetyHeaders(response);
+  // The Host is our address or our name here, the middleware has checked it.
+  const String& host = request->header("Host");
+  String policy;
+  policy.reserve(sizeof(COMPANION_WEB_UI_POLICY) + host.length() + 6);
+  policy = COMPANION_WEB_UI_POLICY;
+  policy += host;
+  policy += ':';
+  policy += WS_PORT;
+  response->addHeader("Content-Security-Policy", policy);
+  request->send(response);
 }
 
 // The length is known before the first byte of the body is kept. A chunked body has none, and no page sends one.
@@ -368,8 +487,9 @@ public:
 void CompanionWebServer::receive(Connection& c, void* data, size_t len) {
   if (c.refused) return;   // answered, and the connection closes when the browser has the answer
   if (len == 0) return;    // the library would write before the buffer
+  c.limit.heard(millis());
   c.received += len;
-  // setRxTimeout() starts again with every packet, so it does not end a request that comes in byte by byte.
+  // silent() starts again with every packet, so it does not end a request that comes in byte by byte.
   if (c.received > MAX_REQUEST || !c.limit.take(static_cast<const char*>(data), len) ||
       (!c.request->isSent() && c.limit.late(millis()))) {
     c.client->abort();     // calls release()
@@ -466,9 +586,7 @@ void CompanionWebServer::addRoutes() {
     next();
   });
   _routes->addHandler(new BodyLimit());   // before the others
-  _routes->on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
-    sendText(request, 200, "text/plain", "MeshCore companion. This version has no web page yet.\n");
-  });
+  _routes->on("/", HTTP_GET, sendPage);
   _routes->on(CompanionWebRequest::LoginPath, HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
   _routes->on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
   _routes->on(CompanionWebRequest::SessionPath, HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });

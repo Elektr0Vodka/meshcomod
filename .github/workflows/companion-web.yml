@@ -1,0 +1,109 @@
+name: Companion Web Client
+
+# The page that a companion build with WITH_COMPANION_WEB serves (webui/companion). Checks that it builds within
+# its flash budget, and tests it in Chrome against a simulated radio. pr-build-check.yml compiles the firmware side.
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - 'webui/**'
+      - 'scripts/generate_companion_web.py'
+      - 'scripts/web_asset_strip.py'
+      - 'scripts/companion_web_*'
+      - 'scripts/companion_*_test.js'
+      - 'examples/companion_radio/CompanionWeb*'
+      - 'examples/companion_radio/CompanionBrowserPolicy.h'
+      - '.github/workflows/companion-web.yml'
+  push:
+    branches: [main, dev]
+    paths:
+      - 'webui/**'
+      - 'scripts/generate_companion_web.py'
+      - 'scripts/web_asset_strip.py'
+      - 'scripts/companion_web_*'
+      - 'scripts/companion_*_test.js'
+      - 'examples/companion_radio/CompanionWeb*'
+      - 'examples/companion_radio/CompanionBrowserPolicy.h'
+      - '.github/workflows/companion-web.yml'
+
+permissions:
+  contents: read
+
+# zopfli: as in scripts/generate_companion_web.py and pr-build-check.yml.
+env:
+  ZOPFLI: zopfli==0.4.3
+  CRYPTOGRAPHY: cryptography==51.0.1
+  PLAYWRIGHT: playwright-core@1.66.1
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install zopfli
+        run: pip install "$ZOPFLI"
+
+      # Nothing is compared with a stored file: the gzip bytes may differ between systems.
+      - name: Check the page and its size
+        run: |
+          python scripts/generate_companion_web.py
+          python scripts/generate_companion_web.py --check
+
+      - name: Protocol test
+        run: node scripts/companion_protocol_test.js
+
+      - name: History test
+        run: node scripts/companion_history_test.js
+
+      - name: Session test
+        run: node scripts/companion_session_test.js
+
+  # One runner and one simulated radio for each test.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { test: companion_web_smoke, port: 8080, ws_port: 8765, interval: 3 }
+          - { test: companion_web_smoke_meshcomod, port: 8081, ws_port: 8766, interval: 1 }
+          - { test: companion_web_smoke_clients, port: 8082, ws_port: 8767, interval: 1 }
+          - { test: companion_web_smoke_updates, port: 8083, ws_port: 8768, interval: 1 }
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # playwright-core brings no browser. The test uses the Chrome of the runner.
+      - name: Install Test Packages
+        run: |
+          pip install "$ZOPFLI" "$CRYPTOGRAPHY"
+          npm install --no-save --no-package-lock --ignore-scripts "$PLAYWRIGHT"
+
+      - name: Run ${{ matrix.test }}
+        env:
+          BROWSER_CHANNEL: chrome
+        run: |
+          python scripts/companion_web_mock.py --port ${{ matrix.port }} --ws-port ${{ matrix.ws_port }} \
+            --interval ${{ matrix.interval }} > mock.log 2>&1 &
+          curl --silent --show-error --fail --compressed --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:${{ matrix.port }}/
+          node scripts/${{ matrix.test }}.js http://127.0.0.1:${{ matrix.port }}
+
+      - name: Show the log of the simulated radio
+        if: failure()
+        run: cat mock.log

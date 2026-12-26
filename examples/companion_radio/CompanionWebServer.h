@@ -20,6 +20,7 @@ class AsyncClient;
 class AsyncServer;
 class AsyncWebServer;
 class AsyncWebServerRequest;
+struct tcp_pcb;
 
 // See CompanionWebGate.h. Its lock guards the CompanionWebAuth.
 struct CompanionWebEnv {
@@ -39,8 +40,9 @@ struct CompanionWebEnv {
 class CompanionWebServer {
 public:
   static constexpr uint16_t Port = 80;
-  // lwIP has 16 TCP connections. The TCP and WebSocket servers can use about 12 of them, which leaves one for a
-  // connection that the radio opens itself. No proven maximum: connections that wait in the listen queues come on top.
+  // lwIP has 16 TCP connections, and listeners count too. TCP, WebSocket and this server listen, so 13 are left. Of
+  // those, TCP has 3 clients, and WebSocket has 4 and 2 handshakes. With 3 here, that leaves one for a connection that
+  // the radio opens itself. No proven maximum: connections that wait in the listen queues come on top.
   static constexpr int MaxConnections = 3;
   static constexpr size_t MaxReply = 160;   // the longest reply of handleCommand(), with its end
 
@@ -62,6 +64,9 @@ private:
   struct Connection {
     AsyncClient* client = nullptr;   // null: free
     AsyncWebServerRequest* request = nullptr;
+    tcp_pcb* pcb;                    // with the next two only to find it again, see resetLeftover()
+    uint32_t remote_address;
+    uint16_t remote_port;
     size_t received;
     CompanionWebRequestLimit limit;
     bool feeding, gone, refused;
@@ -99,9 +104,14 @@ private:
 
   void open(uint32_t address);
   void close();
+  void endSlowAnswers();
+  void resetConnections(const bool (&which)[MaxConnections]);   // with _connections_mutex held
 
   void accept(AsyncClient* client);
   void release(Connection& c);
+  void resetLeftover(const Connection& c);
+  void acknowledged(Connection& c, size_t len, uint32_t time);
+  void poll(Connection& c);
   void receive(Connection& c, void* data, size_t len);
   void addRoutes();
   void login(AsyncWebServerRequest* request);

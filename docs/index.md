@@ -25,6 +25,7 @@ This site documents the Elektr0Vodka fork of meshcomod. Fork-only features and c
 - [Runtime CAD toggle](./companion_cad_toggle.md)
 - [Receive filter](./companion_receive_filter.md)
 - [SNMP agent](./companion_snmp.md)
+- [Web client](./companion_web.md)
 - [Manifest OTA (`ota check` / `ota update`)](./companion_manifest_ota.md)
 - [CI releases](./CI_RELEASES.md): how firmware is built and published, and which boards are released
 - [Fork changelog](https://github.com/Elektr0Vodka/meshcomod/blob/main/changelog_ev.md) and [supported devices](https://github.com/Elektr0Vodka/meshcomod#supported-devices)

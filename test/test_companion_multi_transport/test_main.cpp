@@ -158,6 +158,22 @@ TEST(CompanionOtaLine, IsCutAtTheEndOfAFrame) {
   EXPECT_EQ(6u, companionOtaLineFrame("", frame));
 }
 
+TEST(CompanionOtaLine, AResponseFromTheMeshCannotLookLikeOne) {
+  const auto passes = [](const string& data) {
+    return mayForwardResponse((const uint8_t*)data.data(), data.size());
+  };
+  EXPECT_FALSE(passes(string("\0\0\0\0", 4) + "OTA: rebooting"));
+  EXPECT_FALSE(passes(string("\0\0\0\0", 4)));
+  for (size_t len = 0; len < 4; len++) EXPECT_FALSE(passes(string(len, '\x01'))) << len;   // no whole tag
+  // Any other tag passes, with or without data.
+  EXPECT_TRUE(passes("\x01\x02\x03\x04"));
+  for (int i = 0; i < 4; i++) {
+    string data(20, '\0');
+    data[i] = '\x80';
+    EXPECT_TRUE(passes(data)) << i;
+  }
+}
+
 TEST_F(MultiTransportTest, BrowsersHearOfAnOtaBeforeTheyAreClosed) {
   Socket other = connect(OTHER_CLIENT), a = connect(BROWSER), b = connect(BROWSER);
   serial.setReplyTarget(WEB0);

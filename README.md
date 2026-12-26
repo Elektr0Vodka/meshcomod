@@ -23,6 +23,7 @@ This is the **Elektr0Vodka fork** of [ALLFATHER-BV/meshcomod](https://github.com
 | [Runtime CAD toggle](docs/companion_cad_toggle.md) | Turn Channel Activity Detection before TX on or off from the app or the device, no reboot. On by default. | Verified on Heltec V4 and V3 (ui-new). Other UIs build only. |
 | [Receive filter](docs/companion_receive_filter.md) | `filter` CLI that drops junk group text (malformed, too old, relayed by a blocked repeater) and hides channel text by sender or content. Off by default. | Builds, not tested on hardware. |
 | [SNMP agent](docs/companion_snmp.md) | Read-only SNMPv2c on UDP 161, same OID layout as the Dutch-MeshCore observer. Off by default (`set snmp on`). Not in the touch build. | Builds, not tested on hardware. |
+| [Web client](docs/companion_web.md) | The radio serves its own web client on port 80, next to the phone app and other clients. Heltec V4 only, env `heltec_v4_companion_radio_usb_tcp_web`, not in the releases. | Builds, not tested on hardware. |
 | [Manifest OTA](docs/companion_manifest_ota.md) | `ota check` and `ota update` against the DutchMeshCore OTA server. Never downgrades, refuses a partition layout change. | Builds, not tested on hardware. |
 | Extra boards | `usb_tcp` builds for V4 R8, V4 R8 TFT, V4 TFT (no touch), Wireless Stick Lite V3 and Wireless Tracker, plus experimental ones for Wireless Tracker V2, Vision Master E213, Xiao S3, RAK3112, T-ETH Elite, T-Beam S3 Supreme, Vision Master E290 and T190, RC32, T-Beam 1W, Meshnology W12, Station G2 and G3, and ThinkNode M9. BLE and USB builds for 17 nRF52840 boards, among them the Wio Tracker L1, T-Echo family, RAK4631, T1000-E, Heltec T114 and ThinkNode M1 / M8. | Builds, not tested on hardware. |
 | CI | One runner per board, cached toolchains, pre-releases for test builds. | In use. |
@@ -279,7 +280,7 @@ In this fork, companion test builds go out as **pre-releases**: a manual run wit
 - [Packet format](docs/packet_format.md) · [Payloads](docs/payloads.md) · [Stats binary frames](docs/stats_binary_frames.md)
 - [Device WebSocket / Wi-Fi](docs/DEVICE_WEBSOCKET_WIFI.md) · [Companion manifest OTA](docs/companion_manifest_ota.md) · [FAQ](docs/faq.md)
 - [CI releases](docs/CI_RELEASES.md) · [Release process](docs/RELEASE_PROCEDURE.md) · [Release log](RELEASES.md)
-- Fork: [Changelog](changelog_ev.md) · [CAD toggle](docs/companion_cad_toggle.md) · [Receive filter](docs/companion_receive_filter.md) · [SNMP agent](docs/companion_snmp.md)
+- Fork: [Changelog](changelog_ev.md) · [CAD toggle](docs/companion_cad_toggle.md) · [Receive filter](docs/companion_receive_filter.md) · [SNMP agent](docs/companion_snmp.md) · [Web client](docs/companion_web.md)
 
 ---
 
