@@ -77,13 +77,15 @@ inline bool acceptsGzip(const char* accept) {
 // `*` is left out: no browser sends it for a page, and the answer is then the whole page.
 inline bool matchesTag(const char* header, const char* tag) { return header && strstr(header, tag); }
 
-// Returns 0, 401, 403 or 421.
+// `hostname`: from the router's DNS. `local_name`: with .local. Returns 0, 401, 403 or 421.
 inline int check(const char* host, const char* ip, const char* hostname, unsigned port, unsigned httpPort,
-                 bool post, bool upgrade, const char* origin, const char* protocol) {
+                 bool post, bool upgrade, const char* origin, const char* protocol,
+                 const char* local_name = nullptr) {
   const char* name = nullptr;
   if (host && *host) {
     if (matches(host, ip, port)) name = ip;
     else if (matches(host, hostname, port)) name = hostname;
+    else if (matches(host, local_name, port)) name = local_name;
   }
   if (!name) return 421;
   if (post || upgrade) {

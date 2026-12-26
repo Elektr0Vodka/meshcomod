@@ -345,6 +345,18 @@ TEST(WebServerStart, DoesNotCountTheTaskTwiceWhenItOpensAgain) {
   EXPECT_FALSE(webFits({WEB_SERVER_BYTES + 60000, 30000}, false, false, ble));
 }
 
+// The name must not keep the server from opening again, or BLE from starting.
+TEST(WebServerStart, TheLocalNameLeavesRoomForBoth) {
+  const Limits ble{60000, 30000};
+  const uint32_t need = LOCAL_NAME_BYTES + WEB_SERVER_BYTES;
+  EXPECT_TRUE(localNameFits({need + 60000, LOCAL_NAME_BYTES + 30000}, false, ble));
+  EXPECT_FALSE(localNameFits({need + 59999, LOCAL_NAME_BYTES + 30000}, false, ble));
+  EXPECT_FALSE(localNameFits({need + 60000, LOCAL_NAME_BYTES + 29999}, false, ble));
+  EXPECT_TRUE(localNameFits({need + WEB_START_MIN_LEFT, LOCAL_NAME_BYTES + WEB_SERVER_TASK_BYTES}, true, ble));
+  EXPECT_FALSE(localNameFits({need + WEB_START_MIN_LEFT - 1, LOCAL_NAME_BYTES + WEB_SERVER_TASK_BYTES}, true, ble));
+  EXPECT_FALSE(localNameFits({LOCAL_NAME_BYTES - 1, LOCAL_NAME_BYTES - 1}, true, ble));   // no wrap
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

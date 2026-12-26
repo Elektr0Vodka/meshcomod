@@ -10,7 +10,7 @@
 //   lock(), unlock()        guard CompanionWebAuth
 //   now()                   millis(). Only called with the lock held: an older value would wrap and end live sessions.
 //   ip(char (&buf)[16])     the current address
-//   hostname()
+//   hostname(), localName() the names, see CompanionWebRequest::check()
 template <class Env>
 class CompanionWebGate : public WebSocketBrowserGate {
 public:
@@ -21,7 +21,8 @@ public:
     char ip[16];
     _env.ip(ip);
     const char* protocol = r.exact_protocol ? WebSocketHandshake::BrowserProtocol : nullptr;
-    if (CompanionWebRequest::check(r.host, ip, _env.hostname(), _port, _http_port, false, true, r.origin, protocol))
+    if (CompanionWebRequest::check(r.host, ip, _env.hostname(), _port, _http_port, false, true, r.origin, protocol,
+                                   _env.localName()))
       return false;
 
     std::lock_guard<Env> guard(_env);

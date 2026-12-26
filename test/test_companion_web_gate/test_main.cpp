@@ -14,12 +14,13 @@ static uint32_t nextWord() {
 struct Env {
   uint32_t time = 1000;
   bool locked = false;
-  std::string address = "192.0.2.10", name = "radio";
+  std::string address = "192.0.2.10", name = "radio", local_name = "meshcomod.local";
   void lock() { EXPECT_FALSE(locked); locked = true; }
   void unlock() { EXPECT_TRUE(locked); locked = false; }
   uint32_t now() { EXPECT_TRUE(locked) << "read before the lock was taken"; return time; }
   void ip(char (&buf)[16]) { snprintf(buf, sizeof(buf), "%s", address.c_str()); }
   const char* hostname() { return name.c_str(); }
+  const char* localName() { return local_name.c_str(); }
 };
 
 struct WebGate : ::testing::Test {
@@ -54,6 +55,10 @@ TEST_F(WebGate, ATicketWorksOnce) {
 }
 TEST_F(WebGate, TakesAddressAndNameOfTheRadio) {
   EXPECT_TRUE(gate.admit(request("192.0.2.10:8765", "http://192.0.2.10"), 5));
+  EXPECT_TRUE(gate.admit(request("meshcomod.local:8765", "http://meshcomod.local"), 6));
+  EXPECT_FALSE(gate.admit(request("meshcomod-2.local:8765", "http://meshcomod-2.local"), 7));
+  EXPECT_FALSE(gate.admit(request("meshcomod.local:8765", "http://radio"), 7));
+  gate.closed(6);
   env.address = "192.0.2.11";   // new lease
   EXPECT_FALSE(gate.admit(request("192.0.2.10:8765", "http://192.0.2.10"), 6));
   EXPECT_TRUE(gate.admit(request("192.0.2.11:8765", "http://192.0.2.11"), 6));
