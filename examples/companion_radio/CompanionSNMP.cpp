@@ -14,6 +14,7 @@
 #include <string.h>
 #include <string>
 
+#include <helpers/CompanionBattery.h>
 #include <helpers/esp32/MultiTransportCompanionInterface.h>
 #include <helpers/esp32/WifiRuntimeStore.h>
 #include "MyMesh.h"   // the_mesh, FIRMWARE_VERSION; pulls in target.h (radio_driver, board)
@@ -59,11 +60,13 @@ static uint32_t s_cf_text = 0;
 static uint32_t s_last_stats_ms = 0;
 static uint32_t s_last_health_ms = 0;
 static bool s_health_read = false;
-static bool s_battery_registered = false;
+static BatteryReadingHold s_battery;
+static ValueCallback* s_battery_oid = nullptr;   // set while .1.4.0 is registered
 
 static void readHealth() {
   const uint16_t mv = board.getBattMilliVolts();
-  if (board.isBattReadingValid(mv)) s_battery_mv = (int)mv;   // a failed read keeps the last one
+  s_battery.update(mv, board.isBattReadingValid(mv));
+  s_battery_mv = s_battery.value();
   const float t = board.getMCUTemperature();
   s_mcu_temp_c = isnan(t) ? SNMP_TEMP_UNAVAILABLE : (int)lroundf(t);
 }
@@ -97,7 +100,7 @@ static void registerHandlers(SNMPAgent* a) {
   a->addDynamicReadOnlyStringHandler(MESHCORE_OID_BASE ".1.3.0", []() -> const std::string {
     return std::string(the_mesh.getNodePrefs()->node_name);
   });
-  // .1.4.0 (battery) is registered by publishBattery(), once there is a reading.
+  // .1.4.0 (battery) is added and removed by publishBattery(), following the readings.
   a->addIntegerHandler(MESHCORE_OID_BASE ".1.5.0", &s_mcu_temp_c);
   a->addIntegerHandler(MESHCORE_OID_BASE ".1.6.0", &s_reset_reason);
   a->addDynamicReadOnlyStringHandler(MESHCORE_OID_BASE ".1.7.0", []() -> const std::string {
@@ -165,13 +168,19 @@ static void registerHandlers(SNMPAgent* a) {
   a->addCounter32Handler(MESHCORE_OID_BASE ".10.6.0", &s_cf_text);
 }
 
-// Until a first reading there is nothing to serve: noSuchObject, not a 0 that reads as a
-// flat cell. A board without a battery measurement never gets the OID.
+// The OID exists only while there is a reading: noSuchObject, not a 0 that reads as a flat
+// cell, on a board without a battery measurement or once the battery is gone.
 static void publishBattery() {
-  if (s_battery_registered || !board.isBattReadingValid((uint16_t)s_battery_mv)) return;
-  s_agent->addIntegerHandler(MESHCORE_OID_BASE ".1.4.0", &s_battery_mv);
+  const bool have = s_battery.value() != 0;
+  if (have == (s_battery_oid != nullptr)) return;
+  if (have) {
+    s_battery_oid = s_agent->addIntegerHandler(MESHCORE_OID_BASE ".1.4.0", &s_battery_mv);
+  } else {
+    s_agent->removeHandler(s_battery_oid);   // unlinks only; the object is ours to free
+    delete static_cast<IntegerCallback*>(s_battery_oid);
+    s_battery_oid = nullptr;
+  }
   s_agent->sortHandlers();
-  s_battery_registered = true;
 }
 
 static void loadPrefs() {

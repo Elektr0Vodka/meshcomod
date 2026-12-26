@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include <helpers/CompanionBattery.h>
 #include <helpers/CompanionTelemetry.h>
 
 #include <Arduino.h> // needed for PlatformIO
@@ -2143,11 +2144,6 @@ static void addChipTemperature(CayenneLPP& lpp, int max_size) {
   companion_telemetry::addMcuTemperature(lpp, TELEM_CHANNEL_SELF, mcu_temperature.get(), max_size);
 }
 
-static void addBatteryTelemetry(CayenneLPP& lpp) {
-  const uint16_t mv = board.getBattMilliVolts();
-  if (board.isBattReadingValid(mv)) lpp.addVoltage(TELEM_CHANNEL_SELF, (float)mv / 1000.0f);
-}
-
 uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_timestamp, const uint8_t *data,
                                  uint8_t len, uint8_t *reply) {
   if (data[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
@@ -2177,7 +2173,7 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
 
     if (permissions & TELEM_PERM_BASE) { // only respond if base permission bit is set
       telemetry.reset();
-      addBatteryTelemetry(telemetry);
+      companion_battery::addVoltage(telemetry, TELEM_CHANNEL_SELF, board);
       // query other sensors -- target specific
       sensors.querySensors(permissions, telemetry);
       // base permission, as upstream; after the sensors so a temperature of theirs wins
@@ -3643,7 +3639,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
   } else if (cmd_frame[0] == CMD_SEND_TELEMETRY_REQ && len == 4) {  // 'self' telemetry request
     telemetry.reset();
-    addBatteryTelemetry(telemetry);
+    companion_battery::addVoltage(telemetry, TELEM_CHANNEL_SELF, board);
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);
     addChipTemperature(telemetry, MAX_FRAME_SIZE - 8);   // 8 byte frame header

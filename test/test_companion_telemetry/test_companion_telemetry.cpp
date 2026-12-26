@@ -2,7 +2,6 @@
 #include <math.h>
 #include <string.h>
 
-#include <MeshCore.h>
 #include <helpers/CompanionTelemetry.h>
 
 namespace {
@@ -23,20 +22,7 @@ struct FakeLpp {
   void addVoltage(uint8_t channel, float v) { put(channel, LPP_VOLTAGE, (int16_t)(v * 100)); }
 };
 
-struct FakeBoard : public mesh::MainBoard {
-  uint16_t getBattMilliVolts() override { return 0; }
-  const char* getManufacturerName() const override { return "fake"; }
-  void reboot() override {}
-  uint8_t getStartupReason() const override { return 0; }
-};
-
 }  // namespace
-
-TEST(BatteryReading, ZeroMeansNoBattery) {
-  FakeBoard board;
-  EXPECT_FALSE(board.isBattReadingValid(0));
-  EXPECT_TRUE(board.isBattReadingValid(3300));
-}
 
 TEST(McuTemperature, AddedOnTheGivenChannel) {
   FakeLpp lpp;

@@ -1,4 +1,5 @@
 #include "UITask.h"
+#include <helpers/CompanionBattery.h>
 #include <helpers/TxtDataHelpers.h>
 #include "../../../../examples/companion_radio/MyMesh.h"   // the companion app owns the_mesh
 #include "../../../../examples/companion_radio/CompanionMqtt.h"   // MQTT uplink line (_mqtt envs)
@@ -246,8 +247,7 @@ class HomeScreen : public UIScreen {
     if (millis() > next_sensors_refresh) {
       sensors_lpp.reset();
       sensors_nb = 0;
-      const uint16_t batt_mv = board.getBattMilliVolts();
-      if (board.isBattReadingValid(batt_mv)) sensors_lpp.addVoltage(TELEM_CHANNEL_SELF, (float)batt_mv / 1000.0f);
+      companion_battery::addVoltage(sensors_lpp, TELEM_CHANNEL_SELF, board);
       sensors.querySensors(0xFF, sensors_lpp);
       LPPReader reader (sensors_lpp.getBuffer(), sensors_lpp.getSize());
       uint8_t channel, type;
