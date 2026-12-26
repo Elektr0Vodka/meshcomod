@@ -71,6 +71,15 @@ inline bool isWebPasswordCommand(WebCommand cmd) {
          cmd == WebCommand::InvalidPassword;
 }
 
+// For a line that was cut off: anywhere in it, because a prefix like `xx|` can stand before the command.
+inline bool mentionsWebPassword(const char* text) {
+  static const char name[] = "web.password";
+  for (; *text; ++text) {
+    if (CompanionWebRequest::samePrefix(text, name, sizeof(name) - 1)) return true;
+  }
+  return false;
+}
+
 // The password is read and changed only over USB and Bluetooth, everything else from any local client.
 inline bool webCommandAllowed(WebCommand cmd, CliOrigin origin) {
   return cmd != WebCommand::None && (!isWebPasswordCommand(cmd) || mayChangeWebSecurity(origin));

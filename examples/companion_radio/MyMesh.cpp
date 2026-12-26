@@ -4612,7 +4612,7 @@ void MyMesh::checkCLIRescueCmd() {
   if (len == sizeof(cli_command)-1) {  // command buffer full
     bool stores = SerialCliRouting::isWifiValueLine(cli_command);
 #ifdef WITH_COMPANION_WEB
-    stores = stores || isWebPasswordCommand(parseWebCommand(cli_command).cmd);   // in any spelling
+    stores = stores || mentionsWebPassword(cli_command);
 #endif
     if (!line_complete && stores) {
       cli_command[0] = 0;   // never store a cut SSID or password

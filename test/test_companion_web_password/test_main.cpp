@@ -550,6 +550,17 @@ TEST(WebCommands, OnlyThePasswordCommandsAreKeptOutOfLogs) {
   }
 }
 
+// A line that was cut off must not become a password. The command may follow a prefix that handleCommand() takes off.
+TEST(WebCommands, FindsThePasswordCommandAnywhereInALine) {
+  for (const char* text : {"set web.password 12345678", "xx|set web.password 12345678", "  xx|SET  Web.Password\t1",
+                           "web.password", "aweb.password"}) {
+    EXPECT_TRUE(mentionsWebPassword(text)) << text;
+  }
+  for (const char* text : {"", "web.passwor", "set web.enabled 1", "xx|set wifi.pwd 12345678"}) {
+    EXPECT_FALSE(mentionsWebPassword(text)) << text;
+  }
+}
+
 TEST(WebCommands, OnlyUsbAndBluetoothReachThePassword) {
   const WebCommand all[] = {WebCommand::None,       WebCommand::GetPassword, WebCommand::SetPassword,
                             WebCommand::ResetPassword, WebCommand::GetEnabled, WebCommand::SetEnabled,
