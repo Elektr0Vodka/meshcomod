@@ -94,6 +94,7 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
 #ifdef MULTI_TRANSPORT_COMPANION
+#include <esp_rom_md5.h>
 #include <helpers/esp32/OtaPageLogin.h>
 #endif
 
@@ -424,13 +425,31 @@ static void openUpdatePage(AsyncWebServer& server, char reply[]) {
 // Made at the first `ota start` and kept until a restart: a page that is open already needs it unchanged.
 static char ota_password[OtaPageLogin::PasswordSize];
 
-static bool otaPageLogin(AsyncWebServerRequest* request) {
-  if (request->authenticate(OtaPageLogin::User, ota_password)) return true;
-  request->requestAuthentication();
-  return false;
-}
-#else
-static inline bool otaPageLogin(AsyncWebServerRequest*) { return true; }
+struct RomMd5 {
+  md5_context_t ctx;
+  RomMd5() { esp_rom_md5_init(&ctx); }
+  void update(const char* data, size_t len) { esp_rom_md5_update(&ctx, data, len); }
+  void hex(char (&out)[33]) {
+    uint8_t digest[ESP_ROM_MD5_DIGEST_LEN];
+    esp_rom_md5_final(digest, &ctx);
+    for (int i = 0; i < 16; ++i) snprintf(out + 2 * i, 3, "%02x", digest[i]);
+  }
+};
+
+// First of all handlers, takes every request without the login. The library then does not read its body: that can
+// write to address 0, before a handler could check anything. So a check in the other handlers or a middleware is too
+// late.
+class OtaPageGate : public AsyncWebHandler {
+public:
+  bool canHandle(AsyncWebServerRequest* request) const override {
+    return request->authType() != AsyncAuthType::AUTH_DIGEST ||
+           !OtaPageLogin::digestOk<RomMd5>(request->authChallenge().c_str(), request->methodToString(), ota_password);
+  }
+  void handleRequest(AsyncWebServerRequest* request) override {
+    if (OtaPageLogin::isPagePath(request->url().c_str())) request->requestAuthentication();
+    else request->send(404, "text/plain", "Not found");
+  }
+};
 #endif
 
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
@@ -469,17 +488,20 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   }
 #endif
   AsyncWebServer* server = new AsyncWebServer(80);
+#ifdef MULTI_TRANSPORT_COMPANION
+  server->addHandler(new OtaPageGate());
+#endif
 
   server->on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    if (otaPageLogin(request)) request->send(200, "text/html", home_buf);
+    request->send(200, "text/html", home_buf);
   });
   server->on("/log", HTTP_GET, [](AsyncWebServerRequest *request) {
-    if (otaPageLogin(request)) request->send(SPIFFS, "/packet_log", "text/plain");
+    request->send(SPIFFS, "/packet_log", "text/plain");
   });
 
   AsyncElegantOTA.setID(id_buf);
 #ifdef MULTI_TRANSPORT_COMPANION
-  AsyncElegantOTA.begin(server, OtaPageLogin::User, ota_password);   // checks the login for every part of an upload
+  AsyncElegantOTA.begin(server, OtaPageLogin::User, ota_password);   // checks the login once more
 #else
   AsyncElegantOTA.begin(server);    // Start ElegantOTA
 #endif
