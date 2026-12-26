@@ -14,6 +14,7 @@
 #include <time.h>     // gmtime_r for the "clock" CLI command
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/RepeaterTcpOtaEmit.h>
+#include <helpers/esp32/OtaPageLogin.h>
 #include "WiFiConfig.h"
 #include <helpers/SerialCliRouting.h>
 #include <helpers/WifiCredentialText.h>
@@ -461,7 +462,7 @@ void MyMesh::pushMeshcomodReply(const char* text, bool immediate_current) {
   }
 }
 
-#ifdef WITH_COMPANION_WEB
+#ifdef MULTI_TRANSPORT_COMPANION
 void MyMesh::pushPrivateReply(const char* text) {
   PrivateReply& r = _private_reply;
   r.who = currentClient();
@@ -862,7 +863,7 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin or
     p += 3;
     while (*p == ' ' || *p == '\t') p++;
     if (strncasecmp(p, "start", 5) == 0 && (p[5] == '\0' || p[5] == ' ' || p[5] == '\t')) {
-      char reply[160];
+      char reply[OtaPageLogin::ReplySize];
 #ifdef MULTI_TRANSPORT_COMPANION
       // This opens an access point, which starts the Wi-Fi driver as well.
       const RadioStartPolicy::Reason outcome = RadioStart::checkWifi();
@@ -879,7 +880,13 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin or
 #ifdef WITH_COMPANION_WEB
         if (strncmp(reply, "ERR:", 4) == 0) companion_web.resume(WebPortHold::UpdatePage);
 #endif
+#ifdef MULTI_TRANSPORT_COMPANION
+        // It holds the password of the page: only for who asked, not for the history or the other clients.
+        if (origin != CliOrigin::Screen) pushPrivateReply(reply);
+        else if (s_terminal_sink) s_terminal_sink(reply);
+#else
         pushMeshcomodReply(reply);
+#endif
       } else {
 #ifdef WITH_COMPANION_WEB
         companion_web.resume(WebPortHold::UpdatePage);
@@ -3338,7 +3345,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
   } else if (cmd_frame[0] == CMD_SYNC_NEXT_MESSAGE) {
-#ifdef WITH_COMPANION_WEB
+#ifdef MULTI_TRANSPORT_COMPANION
     if (sendPrivateReply()) return;
 #endif
     char client_id[MAX_CLIENT_ID_LEN + 1];

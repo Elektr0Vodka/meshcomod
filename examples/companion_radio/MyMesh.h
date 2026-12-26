@@ -809,6 +809,8 @@ private:
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply, const CliOrigin* origin);
 #ifdef WITH_COMPANION_WEB
   bool handleWebCommand(const char* command, CliOrigin origin, char* reply, size_t size);
+#endif
+#ifdef MULTI_TRANSPORT_COMPANION
   /** For the client whose command is being handled only: never logged, broadcast or kept in the history. */
   void pushPrivateReply(const char* text);
   bool sendPrivateReply();   // true if this was the answer to its sync
@@ -917,8 +919,9 @@ private:
   int history_num_clients;
 #ifdef WITH_COMPANION_WEB
   CompanionQueuedSyncs<COMPANION_MAX_SESSIONS> _queued_syncs;
-
-  // The reply to a password command in the Meshcomod chat. It waits here for the next sync of the client that asked,
+#endif
+#ifdef MULTI_TRANSPORT_COMPANION
+  // A reply with a password in the Meshcomod chat. It waits here for the next sync of the client that asked,
   // because history_ring goes to every client.
   struct PrivateReply {
     CompanionClientRef who;

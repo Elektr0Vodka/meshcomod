@@ -93,6 +93,9 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#ifdef MULTI_TRANSPORT_COMPANION
+#include <helpers/esp32/OtaPageLogin.h>
+#endif
 
 #include <SPIFFS.h>
 
@@ -417,6 +420,19 @@ static void openUpdatePage(AsyncWebServer& server, char reply[]) {
 }
 #endif
 
+#ifdef MULTI_TRANSPORT_COMPANION
+// Made at the first `ota start` and kept until a restart: a page that is open already needs it unchanged.
+static char ota_password[OtaPageLogin::PasswordSize];
+
+static bool otaPageLogin(AsyncWebServerRequest* request) {
+  if (request->authenticate(OtaPageLogin::User, ota_password)) return true;
+  request->requestAuthentication();
+  return false;
+}
+#else
+static inline bool otaPageLogin(AsyncWebServerRequest*) { return true; }
+#endif
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   inhibit_sleep = true;   // prevent sleep during OTA
 #ifdef WITH_COMPANION_WEB
@@ -434,6 +450,12 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
 
   sprintf(reply, "Started: http://%s/update", WiFi.softAPIP().toString().c_str());
   MESH_DEBUG_PRINTLN("startOTAUpdate: %s", reply);
+#ifdef MULTI_TRANSPORT_COMPANION
+  // After the debug line, which must not show the password. The Wi-Fi driver runs now, so esp_random() is random.
+  if (!ota_password[0]) OtaPageLogin::generate(ota_password, esp_random);
+  OtaPageLogin::append(reply, OtaPageLogin::ReplySize,
+                       WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "", ota_password);
+#endif
 
   static char id_buf[60];
   sprintf(id_buf, "%s (%s)", id, getManufacturerName());
@@ -449,14 +471,18 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   AsyncWebServer* server = new AsyncWebServer(80);
 
   server->on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(200, "text/html", home_buf);
+    if (otaPageLogin(request)) request->send(200, "text/html", home_buf);
   });
   server->on("/log", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(SPIFFS, "/packet_log", "text/plain");
+    if (otaPageLogin(request)) request->send(SPIFFS, "/packet_log", "text/plain");
   });
 
   AsyncElegantOTA.setID(id_buf);
+#ifdef MULTI_TRANSPORT_COMPANION
+  AsyncElegantOTA.begin(server, OtaPageLogin::User, ota_password);   // checks the login for every part of an upload
+#else
   AsyncElegantOTA.begin(server);    // Start ElegantOTA
+#endif
 #ifdef WITH_COMPANION_WEB
   kept = server;
   openUpdatePage(*server, reply);
