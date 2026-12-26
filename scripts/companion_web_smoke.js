@@ -1258,6 +1258,8 @@ async function test(browser) {
   // The two waiting notifications share a drain. One more copy arrives
   // after the queue is empty and must update the open dialog and IndexedDB.
   const live = page.locator("#log .message").filter({hasText:"Signal check"}).first();
+  // The second copy arrives a moment after the message itself.
+  await live.locator(".path").filter({hasText:/ paths$/}).waitFor();
   if (!/^(\d+ hops?|Direct) · \d+ paths$/.test(await live.locator(".path").textContent()))
     throw Error("Path label should show hops and path count: " + await live.locator(".path").textContent());
   await live.locator(".path").click();
