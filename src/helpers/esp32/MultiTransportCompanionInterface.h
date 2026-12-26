@@ -2,10 +2,13 @@
 
 #include "../BaseSerialInterface.h"
 #include "../ArduinoSerialInterface.h"
+#include "../CompanionClientIds.h"
+#include "../CompanionConnectionCounter.h"
 #include "TCPCompanionServer.h"
 #include "WebSocketCompanionServer.h"
 #ifdef BLE_PIN_CODE
 #include "SerialBLEInterface.h"
+#include "RadioStartPolicy.h"
 #endif
 
 #ifndef TCP_COMPANION_DEFAULT_PORT
@@ -30,12 +33,15 @@ public:
   void stopTcpServer();   // stop TCP server and disconnect clients; prevents startTcpServer until enableTcp()
 
 #ifdef BLE_PIN_CODE
-  // Call after begin() and the_mesh is ready (e.g. after startInterface). Enables BLE by default.
-  void beginBle(const char* prefix, char* name, uint32_t pin_code);
+  // Boot-time BLE start; call after begin() once the_mesh is ready. Skipped when the
+  // previous start hung, and with check_memory (boards without PSRAM only) when too little
+  // is free. isBleEnabled() is false then and RadioStart::bleReason() says why.
+  void beginBle(const char* prefix, char* name, uint32_t pin_code, bool check_memory = false);
   // Store the BLE name/pin WITHOUT bringing the stack up. Used at boot when the
   // heap guard defers co-initialising BLE alongside Wi-Fi: the params are kept so
   // a later enableBle() can lazily bring BLE up live (no reboot).
   void prepareBle(const char* prefix, char* name, uint32_t pin_code);
+  // Live start. When refused, BLE stays off and the saved setting stays as it was.
   void enableBle() override;
   void disableBle() override;
   bool isBleEnabled() const override { return _ble_enabled; }
@@ -43,11 +49,6 @@ public:
   bool isUsbClientSeen() const { return _usb.isConnected(); }
   bool hasBleCapability() const override { return true; }
   bool getBlePeerAddress(char* buf, size_t len) const override;
-  // Enough internal RAM left to start NimBLE next to Wi-Fi: 50 KB free and a 20 KB
-  // block. The touch build gates boot on it; MQTT builds also gate the live toggle.
-  static bool bleHeapAvailable() {
-    return ESP.getFreeHeap() >= 50 * 1024 && ESP.getMaxAllocHeap() >= 20 * 1024;
-  }
 #ifdef WITH_MQTT_BRIDGE
   // Extra condition for a live BLE start, set by the MQTT glue (broker slot budget
   // on boards without PSRAM). Null means none.
@@ -76,7 +77,14 @@ public:
   bool isConnected() const override;
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
-  size_t writeFrameToAll(const uint8_t src[], size_t len) override;
+#ifdef BLE_PIN_CODE
+  size_t writeFrameOrRefuse(const uint8_t src[], size_t len) override {
+    return _last_reply_target == REPLY_TARGET_BLE && _ble_begun && _ble_enabled ? _ble.writeFrameOrRefuse(src, len)
+                                                                                : writeFrame(src, len);
+  }
+#endif
+  size_t writeFrameToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Bulk); }
+  size_t writeSmallPushToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Reply); }
   bool companionUnsolicitedPushesBroadcastToAll() const override { return _broadcast; }
   size_t checkRecvFrame(uint8_t dest[]) override;
 
@@ -86,8 +94,27 @@ public:
   int getReplyTarget() const override { return _last_reply_target; }
   void setReplyTarget(int target) override { _last_reply_target = target; }
 
+  uint32_t getConnectionId(int target) const override;
+  bool isWriteBusyFor(int target) const override;
+  bool drainsByItself(int target) const override { return target >= 0; }   // TCP and WebSocket
+  bool isClientIdConnected(const char* id) const override;
+  bool gotLastBroadcast(const char* id, bool all_ok) const override;
+
 private:
-  int _clientIdSlot() const;
+  static int _clientIdSlot(int target);   // -1 if the target does not exist
+  static void defaultClientId(int target, char* dest, size_t max_len);
+  // Id the client set on its current connection, else the default id of the target.
+  void _clientIdFor(int target, char* dest, size_t max_len) const;
+  bool _isConnectedAs(int target, const char* id) const;
+  static const int _client_slots = 2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS;   // usb, ble, tcp0.., ws0..
+  static int _targetOfSlot(int slot);   // inverse of _clientIdSlot()
+  void _onFrameFrom(int target);
+  size_t _writeToAll(const uint8_t src[], size_t len, FrameKind kind);
+#ifdef BLE_PIN_CODE
+  bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
+  void _trackBleConnection();
+  RadioStartPolicy::Reason launchBle(char* name, bool at_boot, bool check_memory);
+#endif
   static const size_t _max_client_id_len = 32;
 
   ArduinoSerialInterface _usb;
@@ -106,7 +133,7 @@ private:
   bool _ota_ws_listen_paused;
 #ifdef BLE_PIN_CODE
   SerialBLEInterface _ble;
-  bool _ble_begun;    // beginBle() was called
+  bool _ble_begun;    // the NimBLE stack is up
 #if defined(BLE_PIN_CODE) && defined(WITH_MQTT_BRIDGE)
   static bool (*s_ble_start_guard)();
 #endif
@@ -115,6 +142,8 @@ private:
   char _ble_prefix[24];
   char _ble_name[48];
   uint32_t _ble_pin_code;
+  CompanionConnectionCounter _ble_conn;   // see _trackBleConnection()
 #endif
-  char _client_ids[2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS][_max_client_id_len];  // usb, [ble], tcp0.., ws0..
+  CompanionClientIds<_client_slots, _max_client_id_len> _client_ids;
+  uint32_t _got_broadcast = 0;   // bit per slot whose client took the last writeFrameToAll()
 };

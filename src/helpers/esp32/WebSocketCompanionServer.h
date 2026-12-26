@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../SocketFrameWrite.h"
 #include <WiFi.h>
 
 #ifndef WS_COMPANION_MAX_CLIENTS
@@ -20,6 +21,8 @@ struct WSClientState {
   mutable WiFiClient client;
   bool in_use;
   uint32_t accept_ms;
+  uint32_t conn_id;    // set on accept, never 0
+  StallTimer stall;    // runs while a frame could not be sent for lack of room
 
   bool handshake_done;
   uint16_t handshake_len;
@@ -53,11 +56,16 @@ public:
   /** Accept new clients and prune disconnects; call from main loop for timely handshakes. */
   void tickHandshake();
 
-  size_t writeToClient(int client_index, const uint8_t src[], size_t len);
-  size_t writeToAllClients(const uint8_t src[], size_t len);
+  /** Never waits: returns 0 if the client has no room now, see FrameKind. Drops the client if only a part of the
+   *  frame could be sent. */
+  size_t writeToClient(int client_index, const uint8_t src[], size_t len, FrameKind kind = FrameKind::Reply);
 
   bool isClientConnected(int client_index) const;
+  // Connected and able to take a bulk frame now. A client without room for StallTimer::LIMIT_MS is dropped by the next poll.
+  bool hasRoom(int client_index) const;
   int connectedCount() const;
+  /** Id of the connection in this slot, new for every accepted client; 0 if not connected or handshake not done. */
+  uint32_t connectionId(int client_index) const;
   void disconnectClient(int client_index);
 
 private:
@@ -66,8 +74,10 @@ private:
   uint16_t _port;
   bool _listening;
   int _poll_start_idx;
+  uint32_t _next_conn_id;   // keeps counting across stop() and begin()
 
   void acceptNewClients();
   void pruneDisconnected();
   bool doHandshake(int idx);
+  bool sendNow(int idx, const uint8_t* buf, size_t len, FrameKind kind);   // all of it or nothing, see SocketFrameWrite.h
 };

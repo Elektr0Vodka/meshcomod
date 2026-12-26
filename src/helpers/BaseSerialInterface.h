@@ -18,8 +18,12 @@ public:
 
   virtual bool isWriteBusy() const = 0;
   virtual size_t writeFrame(const uint8_t src[], size_t len) = 0;
+  // The same for a frame of a long answer: returns 0 instead of dropping an older frame from a full queue.
+  virtual size_t writeFrameOrRefuse(const uint8_t src[], size_t len) { return writeFrame(src, len); }
   // Unsolicited push to all connections (multi-transport: USB + all TCP). Default: same as writeFrame.
   virtual size_t writeFrameToAll(const uint8_t src[], size_t len) { return writeFrame(src, len); }
+  // The same for a small push that must also get through while a client loads a lot of data (confirmations, "message waiting").
+  virtual size_t writeSmallPushToAll(const uint8_t src[], size_t len) { return writeFrameToAll(src, len); }
   virtual size_t checkRecvFrame(uint8_t dest[]) = 0;
 
   // TCP only (multi-transport): enable/disable TCP server; no-op for single transport.
@@ -59,6 +63,19 @@ public:
   // CONTACT/END go to the same client that got START even if checkRecvFrame overwrites target.
   virtual int getReplyTarget() const { return -1; }
   virtual void setReplyTarget(int target) { (void)target; }
+
+  // Id of the connection now on this target, 0 = not connected. A new connection gets a new id,
+  // so a late reply is not sent to the next client in the same slot. Single transport: always 1.
+  virtual uint32_t getConnectionId(int target) const { (void)target; return 1; }
+  /** Like isWriteBusy(), but only for the transport of this target. */
+  virtual bool isWriteBusyFor(int target) const { (void)target; return isWriteBusy(); }
+  /** True if the send queue of this target also empties while the main loop waits (TCP, WebSocket). */
+  virtual bool drainsByItself(int target) const { (void)target; return false; }
+  /** True if a connected client has this id (the one getCurrentClientId() reports for it). */
+  virtual bool isClientIdConnected(const char* id) const { (void)id; return true; }
+  /** Right after writeFrameToAll(): true if the client with this id is connected and got that frame.
+   *  `all_ok`: writeFrameToAll() reported success, all that a single transport needs to know. */
+  virtual bool gotLastBroadcast(const char* id, bool all_ok) const { return all_ok && isClientIdConnected(id); }
 
   /** If false, writeFrameToAll may only reach the reply-target client; callers must not advance all sync cursors after a push. */
   virtual bool companionUnsolicitedPushesBroadcastToAll() const { return true; }
