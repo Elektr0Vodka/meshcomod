@@ -71,7 +71,7 @@ public:
 
   // `password` may be value(). After a failure value() is empty and load() tells what the file holds.
   // `replace_unreadable`: only for a change that somebody asked for over USB or Bluetooth. Without it a file that
-  // cannot be read stays, so that a read error never leads to a new password by itself.
+  // cannot be read or holds no valid record stays, so that a read error never leads to a new password by itself.
   bool save(const char* password, bool announce, bool replace_unreadable = false) {
     bool ok = replace(password, announce, replace_unreadable);
     if (!ok) clear();
@@ -114,10 +114,12 @@ private:
         strcmp(check.value(), password)) return false;
 
     // The old file steps aside and stays until the new one has been read back.
-    uint8_t first;
-    const int current = _files.read(_path, &first, 1);
-    if (current == -2 && !replace_unreadable) return false;
-    const bool replacing = current != -1;
+    BasicCompanionWebPassword old(_path, _temp, _backup, _files);
+    const Load current = old.readFile(_path);
+    // The same files as in load(), so that this refuses whenever load() says Error.
+    if (!replace_unreadable && (current == Load::Error ||
+                                (current == Load::Missing && old.readFile(_backup) == Load::Error))) return false;
+    const bool replacing = current != Load::Missing;
     if (replacing && (!_files.remove(_backup) || !_files.rename(_path, _backup))) return false;
     if (!_files.rename(_temp, _path)) {
       if (replacing) _files.rename(_backup, _path);

@@ -159,6 +159,27 @@ TEST(WebPassword, OnlyADeliberateChangeReplacesAFileThatCannotBeRead) {
   }
 }
 
+// load() says Error for it, so save() must not treat it as a file that may go.
+TEST(WebPassword, OnlyADeliberateChangeReplacesACorruptRecord) {
+  for (const char* where : {PATH, BACKUP}) {
+    for (const auto& bytes : {string("short"), string(66, 'x'), string("\1pass\0word", 10)}) {
+      SCOPED_TRACE(string(where) + ", " + std::to_string(bytes.size()) + " bytes");
+      Disk disk;
+      disk.files[where] = bytes;
+      auto store = openStore(disk);
+      ASSERT_EQ(Load::Error, store.load());
+      EXPECT_FALSE(store.save("ABCDE2345678", true));
+      EXPECT_STREQ("", store.value());
+      EXPECT_EQ(bytes, disk.files[where]);
+      EXPECT_EQ(Load::Error, store.load());
+
+      EXPECT_TRUE(store.save("ABCDE2345678", true, true));
+      EXPECT_EQ(Load::Ready, store.load());
+      EXPECT_STREQ("ABCDE2345678", store.value());
+    }
+  }
+}
+
 // A first start would make a password by itself, so a fault must not leave the disk looking like one.
 TEST(WebPassword, AFaultWhileAnUnreadableFileIsReplacedIsNeverAFirstStart) {
   for (const bool power_cut : {false, true}) {
