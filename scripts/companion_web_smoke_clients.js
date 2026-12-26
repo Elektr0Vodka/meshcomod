@@ -340,6 +340,48 @@ const cases = {
     await status(page, "Disconnected");
   },
 
+  async "an update without news"(page) {
+    await page.clock.install();
+    await login(page);
+    const update = page.locator("#update"), button = update.locator("button");
+    const normal = update.getByText("Updating the radio", {exact:true});
+    const quiet = update.getByText("No news from the radio for 3 minutes", {exact:true});
+    await radio({update:["OTA: downloading 10%"]});
+    await normal.waitFor();
+    await page.clock.fastForward("02:50");
+    assert(await normal.isVisible() && await button.isHidden());
+    // Each line starts the three minutes again.
+    await radio({update:["OTA: downloading 20%"]});
+    await update.getByText("OTA: downloading 20%").waitFor();
+    await page.clock.fastForward("02:50");
+    assert(await normal.isVisible());
+    await page.clock.fastForward("00:15");
+    await quiet.waitFor();
+    assert.equal(await normal.count(), 0);
+    assert(await button.isVisible());
+    // It does not reconnect by itself, and a new line brings the notice back.
+    const queries = () => page.evaluate(() => window.sent.filter(data => data[0] === 22).length);
+    await page.clock.fastForward("10:00");
+    assert.equal(await queries(), 1);
+    assert.equal(await page.textContent("#status"), "Connected");
+    await radio({update:["OTA: downloading 30%"]});
+    await normal.waitFor();
+    assert(await button.isHidden());
+    await page.clock.fastForward("03:05");
+    await quiet.waitFor();
+    // The radio is back, but the old connection never closed.
+    await button.click();
+    await radio({resume:true});
+    await until(async () => await queries() === 2, "a new connection");
+    await connected(page);
+    assert(await update.isHidden());
+    // Nothing of the old connection is left to change the next notice.
+    await radio({update:["OTA: connecting"]});
+    await normal.waitFor();
+    await page.clock.fastForward("02:50");
+    assert(await normal.isVisible() && await button.isHidden());
+  },
+
   async "an update during a request"(page) {
     await shorten(page, 10000, 600);
     await login(page);

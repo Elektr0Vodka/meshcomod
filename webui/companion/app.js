@@ -218,19 +218,31 @@
     update(line) {
       this.updating = line !== undefined;
       this.arm?.();
-      $("update").hidden = !this.updating;
+      clearTimeout(this.quiet);
+      const box = $("update"), [title, last, button] = box.children;
+      box.hidden = !this.updating;
       if (!this.updating) return;
-      $("update").lastElementChild.textContent = line;
+      title.textContent = "Updating the radio";
+      last.textContent = line;
+      button.hidden = true;
+      // The radio may be gone, or still busy. Let the user decide.
+      this.quiet = setTimeout(() => {
+        if (link !== this) return;
+        title.textContent = "No news from the radio for 3 minutes";
+        button.hidden = false;
+      },180000);
       // The last line of ESP32Board.cpp. The restart does not close the socket.
       if (line === "OTA: rebooting" && !this.rebooting) {
-        this.rebooting = setTimeout(() => {
-          // A radio that is gone does not answer the close either, so do not wait for that.
-          const {socket} = this, closed = socket.onclose;
-          socket.onclose = null;
-          socket.close();
-          if (link === this) closed({code:1006});
-        },10000);
+        this.rebooting = setTimeout(() => this.drop(),10000);
       }
+    }
+
+    // A radio that is gone does not answer a close either, so do not wait for that.
+    drop() {
+      const {socket} = this, closed = socket.onclose;
+      socket.onclose = null;
+      socket.close();
+      if (link === this) closed?.({code:1006});
     }
 
     fail(error) {
@@ -670,6 +682,14 @@
     }
   });
   $("retry").onclick = () => connect();
+  $("update").querySelector("button").onclick = () => {
+    if (link) {
+      // Nobody knows if this is a restart, so do not say so.
+      link.updating = false;
+      link.drop();
+    }
+    connect();
+  };
   $("logout").onclick = () => run($("logout"), async () => {
     generation++;
     clearTimeout(reconnect);
