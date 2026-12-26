@@ -725,7 +725,8 @@ void loop() {
     wifi_retry_count = 0;
     wifi_was_ever_usable = false;
   }
-  RadioStart::repeatBootHeapLog();
+  // Not once an app talks on USB: text would mix with its frames.
+  if (!serial_interface.isUsbClientSeen()) RadioStart::repeatBootHeapLog();
   /* False while Wi-Fi is refused (too little memory) or its driver fails. Nothing below
    * may touch the driver or lwIP then; retryWifiSta() asks again at its own pace. */
   if (wifi_radio_en && (wifi_started || RadioStart::retryWifiSta())) {
