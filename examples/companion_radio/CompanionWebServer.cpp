@@ -33,7 +33,6 @@ static const char OK_JSON[] = "{\"ok\":true}";
 static const size_t MAX_BODY = 512;
 static const size_t MAX_REQUEST = 3072;   // all of it, see also CompanionWebRequestLimit
 static const uint32_t CHECK_MS = 1000;
-static const uint32_t NAME_BYTES = 10240;   // by estimate: a task with 4 KB of stack, its queue, sockets and packets
 
 // The library calls its private AsyncWebServerRequest::_onData() from a handler that it installs. To count the bytes
 // before that, receive() takes the place of the handler. An explicit instantiation may name a private member.
@@ -223,7 +222,10 @@ void CompanionWebServer::resume(WebPortHold::Reason reason) {
 
 // A new AsyncServer each time, because it takes its address only when it is made.
 void CompanionWebServer::open(uint32_t address) {
-  if (!RadioStartPolicy::webFits(RadioStart::heapNow(), bleStackUp(), _opened_before, RadioStart::bleLimitsNow())) {
+  const auto fits = [this] {
+    return RadioStartPolicy::webFits(RadioStart::heapNow(), bleStackUp(), _opened_before, RadioStart::bleLimitsNow());
+  };
+  if (!fits() && !(stopLocalName() && fits())) {   // the page matters more than its name
     _closed = Closed::LowMemory;
     return;
   }
@@ -248,14 +250,11 @@ void CompanionWebServer::open(uint32_t address) {
   }
 }
 
-// Started once and never stopped: the library follows Wi-Fi by itself. While it is off, only the IP address works.
+// The library follows Wi-Fi by itself. Without it, the IP address still works.
 void CompanionWebServer::updateLocalName() {
   if (!_name_running) {
     if (_name_tried) return;
-    RadioStartPolicy::Heap heap = RadioStart::heapNow();
-    if (heap.free_bytes < NAME_BYTES) return;
-    heap.free_bytes -= NAME_BYTES;
-    if (!RadioStartPolicy::webFits(heap, bleStackUp(), true, RadioStart::bleLimitsNow())) return;
+    if (!RadioStartPolicy::localNameFits(RadioStart::heapNow(), bleStackUp(), RadioStart::bleLimitsNow())) return;
     _name_tried = true;
     if (mdns_init() != ESP_OK) return;
     if (mdns_hostname_set(CompanionWebLocalName::Base) != ESP_OK) {   // waits until the name is set
@@ -266,8 +265,21 @@ void CompanionWebServer::updateLocalName() {
   }
   char name[CompanionWebLocalName::Size];
   CompanionWebLocalName::find(mdns_hostname_exists, name);
+  // During a rename the library has no name for a moment. So only the second miss counts.
+  const bool missed = !name[0] && !_name_missed;
+  _name_missed = !name[0];
+  if (missed) return;
   std::lock_guard<CompanionWebEnv> guard(_env);
   memcpy(_env.local_name, name, sizeof(name));
+}
+
+bool CompanionWebServer::stopLocalName() {
+  if (!_name_running) return false;
+  mdns_free();
+  _name_running = _name_tried = false;   // it starts again when there is room
+  std::lock_guard<CompanionWebEnv> guard(_env);
+  _env.local_name[0] = 0;
+  return true;
 }
 
 void CompanionWebServer::close() {

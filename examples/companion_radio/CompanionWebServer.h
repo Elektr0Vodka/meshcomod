@@ -93,7 +93,7 @@ private:
   WebPortHold _hold;
   bool _check_now = true;
   bool _opened_before = false;
-  bool _name_tried = false, _name_running = false;
+  bool _name_tried = false, _name_running = false, _name_missed = false;
   uint32_t _last_check = 0;
 
   std::mutex _connections_mutex;   // which places are taken, and _accepting
@@ -109,6 +109,7 @@ private:
   void open(uint32_t address);
   void close();
   void updateLocalName();
+  bool stopLocalName();
   void endSlowAnswers();
   void resetConnections(const bool (&which)[MaxConnections]);   // with _connections_mutex held
 

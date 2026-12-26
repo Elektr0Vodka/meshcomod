@@ -130,6 +130,15 @@ namespace RadioStartPolicy {
     return fits(heap, {own + left.min_free, block});
   }
 
+  // The web server's .local name (mDNS), started while that server runs. It leaves room to open the server again, and
+  // for BLE as above. By estimate: a task with 4 KB of stack, its queue, sockets and packets.
+  static const uint32_t LOCAL_NAME_BYTES = 10240;
+
+  inline bool localNameFits(const Heap& heap, bool ble_up, const Limits& ble) {
+    if (heap.free_bytes < LOCAL_NAME_BYTES || heap.largest_block < LOCAL_NAME_BYTES) return false;
+    return webFits({heap.free_bytes - LOCAL_NAME_BYTES, heap.largest_block - LOCAL_NAME_BYTES}, ble_up, true, ble);
+  }
+
   // Only a start that worked is worth remembering. A refusal keeps what was saved.
   inline bool savedBlePreference(bool saved, Reason outcome) {
     return outcome == Reason::Running ? true : saved;

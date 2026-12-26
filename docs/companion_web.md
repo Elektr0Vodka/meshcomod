@@ -125,8 +125,10 @@ In the phone app you can do the same in the Meshcomod chat (`wifi set ssid`,
 ## 3. Find the address
 
 Try `http://meshcomod.local/`. It works on most computers and phones, on the same
-network as the radio. If two radios have a web client, the second one becomes
-`meshcomod-2.local`. `get web.status` shows the name that a radio has.
+network as the radio. If two radios have a web client, one of them becomes
+`meshcomod-2.local`. Which one can change when a radio joins the network or
+restarts, so with two radios the IP address is safer. `get web.status` shows the
+name that a radio has.
 
 If the name does not open, use the IP address. The OLED home screen shows it. Over
 USB, `get wifi.ip` or `get web.status` also show it. Guest networks and some routers
@@ -334,7 +336,7 @@ or Bluetooth and read the new one with `get web.password`.
 | `closed, not enough memory` | Restart the radio. If it stays, report the `free=` and `block=` numbers from this reply. |
 | `closed for an update` | Wait for the update to end. |
 | `closed, update page open until a restart` | Restart the radio. |
-| an address | Open exactly that address, on the same network. Without `name=` only the IP address works. |
+| an address | Open exactly that address, on the same network. Without `name=` the `.local` name does not work. |
 
 If `ota start` answers "ERR: port 80 is busy, try again in a minute", do that.
 
