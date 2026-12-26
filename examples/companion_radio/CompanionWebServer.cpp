@@ -27,7 +27,7 @@ using CompanionWebRequest::uniqueHeader;
 static const char WS_PATH[] = "/companion";
 static const char OK_JSON[] = "{\"ok\":true}";
 static const size_t MAX_BODY = 512;
-static const size_t MAX_REQUEST = 3072;   // all of it. The library itself collects headers without a limit.
+static const size_t MAX_REQUEST = 3072;   // all of it, see also CompanionWebRequestLimit
 static const uint32_t CHECK_MS = 1000;
 
 // The library calls its private AsyncWebServerRequest::_onData() from a handler that it installs. To count the bytes
@@ -279,6 +279,7 @@ void CompanionWebServer::accept(AsyncClient* client) {
     return;
   }
   place->received = 0;
+  place->limit.begin(millis());
   place->feeding = place->gone = place->refused = false;
   client->setRxTimeout(3);
   // Both in place of the handlers that the request has just installed.
@@ -342,7 +343,9 @@ public:
 void CompanionWebServer::receive(Connection& c, void* data, size_t len) {
   if (c.refused) return;   // answered, and the connection closes when the browser has the answer
   c.received += len;
-  if (c.received > MAX_REQUEST) {
+  // setRxTimeout() starts again with every packet, so it does not end a request that comes in byte by byte.
+  if (c.received > MAX_REQUEST || !c.limit.take(static_cast<const char*>(data), len) ||
+      (!c.request->isSent() && c.limit.late(millis()))) {
     c.client->abort();     // calls release()
     return;
   }

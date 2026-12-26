@@ -13,6 +13,7 @@
 #include "CompanionWebCommands.h"
 #include "CompanionWebLogin.h"
 #include "CompanionWebPassword.h"
+#include "CompanionWebRequestLimit.h"
 #include <helpers/esp32/WebPortHandover.h>
 
 class AsyncClient;
@@ -59,6 +60,7 @@ private:
     AsyncClient* client = nullptr;   // null: free
     AsyncWebServerRequest* request = nullptr;
     size_t received;
+    CompanionWebRequestLimit limit;
     bool feeding, gone, refused;
   };
   enum class Closed : uint8_t { NoWifi, LowMemory, PortBusy };

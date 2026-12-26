@@ -7,6 +7,7 @@
 #include "../../examples/companion_radio/CompanionWebGate.h"
 #include "../../examples/companion_radio/CompanionWebLogin.h"
 #include "../../examples/companion_radio/CompanionWebRequest.h"
+#include "../../examples/companion_radio/CompanionWebRequestLimit.h"
 
 using Auth = CompanionWebAuth;
 using Result = Auth::Result;
@@ -500,6 +501,77 @@ TEST_F(WebLogin, RevokeDoesNotWaitForExpiry) {
   EXPECT_TRUE(gate.revoked(1));
   env.time += 86400000;
   EXPECT_TRUE(gate.revoked(1));        // still, however late the main loop asks
+}
+
+// --- Limits on a request ---
+
+using Limit = CompanionWebRequestLimit;
+
+static std::string requestHead(size_t first_line, int headers, const char* end) {
+  std::string s = std::string(first_line - strlen(end) + 1, 'G') + end;
+  for (int i = 0; i < headers; i++) s += std::string("A: b") + end;
+  return s + end;
+}
+
+// In two pieces, cut at every position.
+static void expectLimit(bool allowed, const std::string& request) {
+  for (size_t cut = 0; cut <= request.size(); cut++) {
+    Limit limit;
+    limit.begin(0);
+    const bool ok = limit.take(request.data(), cut) && limit.take(request.data() + cut, request.size() - cut);
+    ASSERT_EQ(allowed, ok) << "cut at " << cut;
+  }
+}
+
+TEST(CompanionWebRequestLimit, CountsTheFirstLineAndTheHeaders) {
+  for (const char* end : {"\r\n", "\n"}) {
+    expectLimit(true, requestHead(Limit::MaxFirstLine, Limit::MaxHeaders, end));
+    expectLimit(false, requestHead(Limit::MaxFirstLine + 1, 0, end));
+    expectLimit(false, requestHead(20, Limit::MaxHeaders + 1, end));
+  }
+  expectLimit(false, "GET /?" + std::string(200, '&'));   // the line does not have to end
+}
+
+TEST(CompanionWebRequestLimit, CountsByteByByte) {
+  const std::string request = requestHead(20, Limit::MaxHeaders + 1, "\r\n");
+  Limit limit;
+  limit.begin(0);
+  size_t taken = 0;
+  while (taken < request.size() && limit.take(&request[taken], 1)) taken++;
+  EXPECT_EQ(request.size() - strlen("A: b\r\n\r\n"), taken);
+}
+
+TEST(CompanionWebRequestLimit, DoesNotCountTheBody) {
+  std::string body;
+  for (int i = 0; i < 100; i++) body += "a line\n\n";
+  body += std::string(300, 'x');
+  expectLimit(true, requestHead(20, 5, "\r\n") + body);
+  expectLimit(true, "POST / HTTP/1.1\nA: b\n \t\r\n" + body);   // the library trims a line, so this one is empty
+}
+
+TEST(CompanionWebRequestLimit, ALineWithAControlByteIsAHeader) {
+  std::string request = "GET / HTTP/1.1\r\n";
+  for (int i = 0; i <= Limit::MaxHeaders; i++) request += "\x01\r\n";
+  expectLimit(false, request);
+}
+
+// The library throws a second request away, so it costs nothing. The next connection starts at zero.
+TEST(CompanionWebRequestLimit, ASecondRequestOnTheConnectionIsNotCounted) {
+  const std::string request = requestHead(20, 30, "\r\n");
+  expectLimit(true, request + request);
+  Limit limit;
+  limit.begin(0);
+  EXPECT_TRUE(limit.take(request.data(), request.size() - 2));
+  limit.begin(0);
+  EXPECT_TRUE(limit.take(request.data(), request.size()));
+}
+
+TEST(CompanionWebRequestLimit, IsLateAfterTenSeconds) {
+  Limit limit;
+  limit.begin(0xFFFFF000u);
+  EXPECT_FALSE(limit.late(0xFFFFF000u));
+  EXPECT_FALSE(limit.late(0xFFFFF000u + 10000));
+  EXPECT_TRUE(limit.late(0xFFFFF000u + 10001));
 }
 
 int main(int argc, char** argv) {
