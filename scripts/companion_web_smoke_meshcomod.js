@@ -46,8 +46,10 @@ function tap() {
         if ([7, 8, 16, 17].includes(data[0]) && !asked) window.unsolicited.push(data[0]);
         if (data[0] < 128) asked = false;
         const next = window.rewrite?.(data);
-        if (!next) return;
+        if (next === undefined) return;
         event.stopImmediatePropagation();
+        // false drops the frame.
+        if (next === false) return;
         const copy = new MessageEvent("message", {data:next.buffer});
         copy.rewritten = true;
         this.dispatchEvent(copy);
@@ -257,6 +259,26 @@ const cases = {
     assert.doesNotMatch(await page.textContent("#log"), /repeat|SNR|Direct|path/i);
     assert.equal(await page.locator("#log .path, #log .resend").count(), 0);
     assert.deepEqual(await page.evaluate(() => window.unsolicited), []);
+  },
+
+  async "Meshcomod alone is no saved contact"(page) {
+    await page.addInitScript(() => window.rewrite = data => {
+      // No stored contact and no advert, only the chat of the radio itself.
+      if (data[0] === 3 && data[1] !== 0x4d || data[0] === 0x80 || data[0] === 0x8a) return false;
+    });
+    await login(page);
+    await page.click("[data-view=contacts]");
+    await page.locator("#noContacts").getByText("No contacts yet").waitFor();
+    assert.equal(await page.textContent("#resultCount"), "0 saved contacts");
+    // A query finds it, so the empty text goes. A query without a match brings its own.
+    await page.fill("#contactSearch", "mesh");
+    assert(await page.isHidden("#noContacts"));
+    await page.fill("#contactSearch", "zzz");
+    await page.locator("#noContacts").getByText("No matches").waitFor();
+    await page.fill("#contactSearch", "");
+    await page.click("#contact-" + meshcomod + "-chat");
+    await page.locator("#title").getByText("Meshcomod").waitFor();
+    assert(await page.isVisible("#compose"));
   },
 
   async "Meshcomod names no hop"(page) {

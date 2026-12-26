@@ -1613,11 +1613,12 @@
     const saved = all.filter(matches), heard = [...discovered.values()].filter(matches);
     const count = saved.length + heard.length;
     const filtered = filter || query;
-    $("resultCount").textContent = filtered ? countLabel(count, "result") :
-      countLabel(saved.filter(c => !isMeshcomod(c.key)).length, "saved contact");
+    // Meshcomod is listed with the saved contacts but is not one.
+    const stored = saved.filter(c => !isMeshcomod(c.key)).length;
+    $("resultCount").textContent = filtered ? countLabel(count, "result") : countLabel(stored, "saved contact");
     $("heardHeading").hidden = !heard.length;
     $("heardHeading").textContent = "Newly heard · " + heard.length;
-    $("noContacts").hidden = !!count;
+    $("noContacts").hidden = !!(filtered ? count : stored + heard.length);
     $("noContacts").firstElementChild.textContent = query ? "No matches. Try a shorter name or key prefix." :
       filter === "fav" ? "Star a saved contact to see it here." :
       "No contacts yet. Add a public key" + (device.version >= 8 ? " or discover nearby devices." : " or wait for an advert.");
