@@ -1,7 +1,8 @@
 // Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
 "use strict";
 
-// Shared by companion_web_smoke_meshcomod.js and companion_web_smoke_clients.js.
+// Shared by companion_web_smoke_meshcomod.js, companion_web_smoke_clients.js and
+// companion_web_smoke_updates.js.
 // Every case starts from a fresh page. BROWSER_CHANNEL works as in companion_web_smoke.js.
 // The first argument is the address of the mock. A second one runs only the cases with that
 // text in their name.

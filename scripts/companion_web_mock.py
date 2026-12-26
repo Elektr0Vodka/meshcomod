@@ -692,6 +692,8 @@ class Mock:
         self.ready.set()
         self.down_until = 0
         self.ws_running = False
+        self.listening = self.http_open = True  # an update can stop both
+        self.starter = None  # the browser that started the update
         self.sessions = {}
         self.tickets = {}
         self.locked = self.failures = 0
@@ -715,32 +717,66 @@ class Mock:
             self.pushes.cancel()
             self.pushes = None
 
-    def restart(self, seconds=0):
-        """No close frame, no session left, and nothing listens for a while."""
+    def restart(self, seconds=0, silent=False):
+        """No close frame, no session left, and nothing listens for a while.
+
+        silent: a browser only notices when it sends something, as after esp_restart().
+        """
         self.radio.start = time.monotonic()
         self.radio.restarting = self.radio.updating = False
         self.sessions.clear()
         self.tickets.clear()
         for writer in list(self.owners):
-            writer.transport.abort()
+            if not silent:
+                writer.transport.abort()
             self.leave(writer)
         self.down_until = time.monotonic() + seconds
+        self.resume()
+
+    def update(self, order):
+        """An update, as MultiTransportCompanionInterface::prepareForHttpOta() leaves the browsers.
+
+        by: "tcp" for an app on TCP, "other" for another WebSocket client. Otherwise a browser started it: the one
+        with this client id, or the first one. Only that browser gets the lines.
+        notice: false leaves out the line for the other browsers, as older firmware does.
+        http: false also closes the HTTP port.
+        """
+        if not self.radio.updating:
+            by = order.get("by")
+            self.ready.clear()
+            self.radio.updating = True
+            self.listening = False
+            self.http_open = order.get("http", True)
+            self.starter = None if by in ("tcp", "other") else next(
+                (writer for writer in self.owners if by in (None, self.radio.clients[writer])), None)
+            for writer in list(self.owners):
+                if writer is not self.starter and order.get("notice", True):
+                    self.line(writer, "OTA: started by another client")
+                if by == "tcp":
+                    writer.close()
+                    self.leave(writer)
+        for line in order["update"]:
+            self.line(self.starter, line)
+
+    @staticmethod
+    def line(writer, text):
+        if writer:
+            send_frame(writer, bytes([0x8c, 0]) + bytes(4) + text.encode()[:170])
+
+    def resume(self):
+        self.radio.updating = False
+        self.listening = self.http_open = True
+        self.starter = None
         self.ready.set()
 
     def control(self, order):
         """What a test can make happen from outside. Returns the client ids that are connected."""
         if "update" in order:
-            # An update that another client started: only its lines arrive, and no command is answered.
-            self.ready.clear()
-            self.radio.updating = True
-            for line in order["update"]:
-                for writer in self.owners:
-                    send_frame(writer, bytes([0x8c, 0]) + bytes(4) + line.encode()[:170])
+            self.update(order)
         if "resume" in order:
-            self.radio.updating = False  # the update failed
-            self.ready.set()
+            self.resume()  # the update failed
         if "restart" in order:
-            self.restart(order["restart"])
+            self.restart(order["restart"], order.get("silent", False))
         if "rewind" in order:
             # As if the last messages were never confirmed: they are sent again after a reconnect.
             for client, last in self.radio.cursors.items():
@@ -776,6 +812,8 @@ class Mock:
 
         if (method, path) == ("POST", "/mock"):
             return reply(200, **self.control(json.loads(body)))
+        if not self.http_open:
+            return
         host = checked_host(headers, self.args.port)
         if not host:
             return reply(421, error="invalid_request")
@@ -818,7 +856,7 @@ class Mock:
             return reply(200)
         if route not in (("GET", "/api/session"), ("POST", "/api/ws-ticket")):
             return reply(404)
-        if not self.ws_running:
+        if not (self.ws_running and self.listening):
             return reply(503, error="ws_unavailable")
         if sid not in self.sessions:
             return reply(401, error="unauthorized")
@@ -876,8 +914,12 @@ class Mock:
                     return
                 mask = await reader.readexactly(4)
                 data = bytes(b ^ mask[i % 4] for i, b in enumerate(await reader.readexactly(size)))
+                waiting = writer in self.owners
                 await self.ready.wait()
                 if writer not in self.owners:
+                    # What arrived before a silent restart is lost. The next data gets a reset.
+                    if waiting:
+                        await reader.read(1)
                     return
                 if opcode == 8:
                     send_frame(writer, data, 8)
@@ -912,6 +954,8 @@ class Mock:
                 name = name.lower()
                 headers[name] = value.strip() if name not in headers else headers[name] + ", " + value.strip()
             if writer.get_extra_info("sockname")[1] == self.args.ws_port:
+                if not self.listening:
+                    return
                 await self.ws(reader, writer, method, path, headers)
             else:
                 length = int(headers.get("content-length", 0))

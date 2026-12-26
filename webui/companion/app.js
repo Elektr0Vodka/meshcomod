@@ -9,7 +9,10 @@
   const stamp = time => new Date(time * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
   const contacts = new Map(), discovered = new Map(), pending = new Map();
   let slots = [], self, archive, device, firmware, active, link, reconnect, delay = 1, generation = 0;
-  let roomChat = false, restarting = false;
+  let roomChat = false;
+  // worked: this radio accepted a WebSocket before, so a refusal now is not the last word.
+  // waiting: why the radio is away. "restart", or "update" for one that another client started.
+  let worked = false, waiting = "", waitingSince;
   const clientId = createClientId();
 
   function element(tag, text, style = "") {
@@ -205,6 +208,7 @@
           const frame = parse(event.data);
           if (frame.line !== undefined) return this.update(frame.line);
           if (this.updating) this.update();
+          this.watch();
           if (frame.code === 0x8b && frame.prefix === self?.key.slice(0,12)) this.receive?.(frame);
           else if (frame.code >= 128) this.push(frame);
           else if (this.receive) this.receive(frame);
@@ -214,9 +218,35 @@
       };
     }
 
-    // During an update the radio answers nothing. It only sends these lines, until it restarts or goes on.
+    // A restart does not close the socket, and another client's update can stop the radio without a word.
+    // So ask for a sign of life when nothing arrives.
+    watch() {
+      clearTimeout(this.next);
+      this.next = setTimeout(() => this.check(),this.updating ? 15000 : 60000);
+    }
+
+    async check() {
+      if (link !== this || this.socket.readyState !== WebSocket.OPEN) return;
+      // During an update this one waits in the radio, and its answer ends the notice.
+      if (!this.receive) this.request(cmd.clock(),9).catch(() => {});
+      if (!this.updating) return;
+      try {
+        await api("session");
+      } catch (error) {
+        // The radio has restarted: it does not know this session any more.
+        if (error.status === 401 && link === this) return this.drop();
+      }
+      if (this.updating) this.watch();
+    }
+
+    // During an update the radio answers nothing. Only the client that started it gets these lines, until the
+    // radio restarts or goes on. The others get one line at most.
     update(line) {
-      this.updating = line !== undefined;
+      const failed = line?.startsWith("ERR: ");
+      this.updating = line !== undefined && !failed;
+      this.other = line === "OTA: started by another client";
+      this.watch();
+      if (failed) notice("The update failed: " + line.slice(5),true);
       this.arm?.();
       clearTimeout(this.quiet);
       const box = $("update"), [title, last, button] = box.children;
@@ -247,7 +277,7 @@
 
     fail(error) {
       this.abort?.(error);
-      this.socket.close();
+      this.drop();
     }
 
     request(data, ...expected) {
@@ -516,7 +546,8 @@
       renderLists();
       this.ready = true;
       delay = 1;
-      restarting = false;
+      waiting = "";
+      $("update").hidden = !this.updating;
       notice();
       $("status").textContent = "Connected";
       $("status").classList.add("online");
@@ -542,23 +573,27 @@
     main.querySelectorAll("section").forEach(section => section.hidden = true);
     endScan();
     $("secret").value = "";
-    $("retry").hidden = $("update").hidden = true;
+    $("retry").hidden = true;
+    $("update").hidden = waiting !== "update";
   }
 
   function showError(message) {
-    restarting = false;
+    waiting = "";
     offline();
     $("status").textContent = message;
     $("retry").hidden = false;
   }
 
   function signIn(message = "") {
-    restarting = false;
+    waiting = "";
+    worked = false;
     offline();
     main.hidden = true;
     $("login").hidden = false;
     $("loginError").textContent = message;
   }
+
+  const waitingText = () => ({restart:"The radio is restarting", update:"Waiting for the radio"})[waiting];
 
   function retry(code) {
     if (code === 1008) return signIn("Your session ended. Log in again.");
@@ -568,17 +603,17 @@
       reconnect = setTimeout(connect, 15000);
       return;
     }
+    // About a minute without the radio is no longer a restart. An update can take three.
+    if (waiting === "restart" ? delay === 60 : Date.now() - waitingSince > 180000) waiting = "";
     offline();
-    // About a minute without the radio is no longer a restart.
-    if (delay === 60) restarting = false;
-    $("status").textContent = restarting ? "The radio is restarting" : "Disconnected. Retrying in " + delay + " s…";
+    $("status").textContent = waitingText() || "Disconnected. Retrying in " + delay + " s…";
     reconnect = setTimeout(connect, delay * 1000);
-    delay = Math.min(60, delay * 2);
+    delay = Math.min(waiting === "update" ? 15 : 60, delay * 2);
   }
 
   function upgradeFailed(retried) {
     if (!retried) connect(true);
-    else if (restarting) retry();
+    else if (worked) retry();
     else showError("Could not open a WebSocket to the radio.");
   }
 
@@ -615,7 +650,7 @@
     $("login").hidden = $("elsewhere").hidden = true;
     main.hidden = false;
     offline();
-    $("status").textContent = restarting ? "The radio is restarting" : "Connecting…";
+    $("status").textContent = waitingText() || "Connecting…";
     try {
       const session = await api("session");
       if (attempt !== generation) return;
@@ -635,7 +670,7 @@
       const timer = setTimeout(() => socket.close(), 12000);
       let opened = false;
       socket.onopen = () => {
-        opened = true;
+        opened = worked = true;
         clearTimeout(timer);
         current.initialize().catch(error => current.fail(error));
       };
@@ -647,7 +682,10 @@
         if (attempt !== generation) return;
         pending.clear();
         link = null;
-        if (current.updating || current.rebooting) restarting = true;
+        if (current.updating || current.rebooting) {
+          waiting = current.other ? "update" : "restart";
+          waitingSince = Date.now();
+        }
         clearTimeout(current.rebooting);
         if (restart === 51) showError("Reset requested. Check the USB console before reconnecting.");
         else if (restart === "poweroff") showError("Power off requested. Turn the radio on before reconnecting.");
@@ -659,7 +697,7 @@
       if (error.status === 401) {
         if (!resume) return location.reload();
         signIn();
-      } else if (!restarting && (error.status || retried)) showError(error.message);
+      } else if (!worked && (error.status || retried)) showError(error.message);
       else retry();
     }
   }
@@ -693,6 +731,7 @@
   $("logout").onclick = () => run($("logout"), async () => {
     generation++;
     clearTimeout(reconnect);
+    waiting = "";
     offline();
     link?.socket.close();
     link = null;
