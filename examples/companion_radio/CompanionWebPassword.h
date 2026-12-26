@@ -63,10 +63,8 @@ public:
     Load result = readFile(_path);
     if (result == Load::Missing) {
       result = readFile(_backup);
-      if (result == Load::Ready && !_files.rename(_backup, _path)) {
-        clear();
-        return Load::Error;
-      }
+      // The password is good where it is. If it cannot take its place now, a later load tries again.
+      if (result == Load::Ready) _files.rename(_backup, _path);
     }
     return result;
   }
@@ -128,7 +126,9 @@ private:
       if (replacing && _files.remove(_path)) _files.rename(_backup, _path);
       return false;
     }
-    return !replacing || _files.remove(_backup);
+    // The new password counts from here on. A backup that stays behind is removed by the next save.
+    if (replacing) _files.remove(_backup);
+    return true;
   }
 };
 

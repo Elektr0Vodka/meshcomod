@@ -12,7 +12,8 @@
 
 using std::string;
 
-// A file system in memory that fails at one call. Like SPIFFS, it refuses to rename onto an existing file.
+// A file system in memory that fails at one call, or at every call of a kind. Like SPIFFS, it refuses to rename onto
+// an existing file.
 struct Disk {
   std::map<string, string> files;
   std::set<string> unreadable;
@@ -20,6 +21,8 @@ struct Disk {
   int fail_at = 0;         // the call that fails, counted from 1. 0: none
   bool power_cut = false;  // every later call fails too
   int left = 0;            // what a failing write leaves: 0 nothing, 1 all but the last byte, 2 all of it
+  bool no_rename = false;  // no rename works for as long as this is set
+  bool no_remove = false;  // no file that is there can be removed
 
   bool fails() {
     ++calls;
@@ -45,13 +48,13 @@ struct FakeFiles {
     return true;
   }
   bool rename(const char* from, const char* to) const {
-    if (disk->fails() || !disk->files.count(from) || disk->files.count(to)) return false;
+    if (disk->fails() || disk->no_rename || !disk->files.count(from) || disk->files.count(to)) return false;
     disk->files[to] = disk->files[from];
     disk->files.erase(from);
     return true;
   }
   bool remove(const char* path) const {
-    if (disk->fails()) return false;
+    if (disk->fails() || (disk->no_remove && disk->files.count(path))) return false;
     disk->files.erase(path);
     return true;
   }
@@ -136,6 +139,48 @@ TEST(WebPassword, FailedWriteDisablesLoginAndKeepsLastRecord) {
   EXPECT_EQ(Load::Ready, store.load());
   EXPECT_STREQ("generated123", store.value());
   EXPECT_TRUE(store.announce());
+}
+
+TEST(WebPassword, ANewPasswordCountsThoughTheOldOneCannotBeRemoved) {
+  Disk disk;
+  auto store = openStore(disk);
+  ASSERT_TRUE(store.save("old password", false));
+  disk.no_remove = true;
+  EXPECT_TRUE(store.save("new password", false));
+  EXPECT_STREQ("new password", store.value());
+  EXPECT_EQ(1u, disk.files.count(BACKUP));
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ("new password", store.value());
+
+  EXPECT_FALSE(store.save("third password", false));   // the leftover is in the way for as long as it stays
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ("new password", store.value());
+
+  disk.no_remove = false;
+  EXPECT_TRUE(store.save("third password", false));    // the next save removes it
+  EXPECT_EQ(1u, disk.files.size());
+}
+
+TEST(WebPassword, ABackupThatCannotBeRenamedStillLoads) {
+  Disk disk;
+  auto store = openStore(disk);
+  disk.files[BACKUP] = record(2, "ABCDE2345678");
+  disk.no_rename = true;
+  for (int start = 0; start < 2; ++start) {
+    EXPECT_EQ(Load::Ready, store.load());
+    EXPECT_STREQ("ABCDE2345678", store.value());
+    EXPECT_TRUE(store.announce());
+    EXPECT_EQ(0u, disk.files.count(PATH));
+  }
+  EXPECT_FALSE(store.save("new password", false));
+  EXPECT_EQ(Load::Ready, store.load());
+  EXPECT_STREQ("ABCDE2345678", store.value());
+
+  disk.no_rename = false;
+  EXPECT_EQ(Load::Ready, store.load());                // a later load puts it in its place
+  EXPECT_STREQ("ABCDE2345678", store.value());
+  EXPECT_EQ(1u, disk.files.count(PATH));
+  EXPECT_EQ(0u, disk.files.count(BACKUP));
 }
 
 // What is on the disk before the save.
