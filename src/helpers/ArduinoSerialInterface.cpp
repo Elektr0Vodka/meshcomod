@@ -35,11 +35,18 @@ size_t ArduinoSerialInterface::writeFrame(const uint8_t src[], size_t len) {
   hdr[1] = (len & 0xFF);  // LSB
   hdr[2] = (len >> 8);    // MSB
 
+#if USB_PACKET_END
+  _end_pending = _ends_packets;   // checkRecvFrame() ends it once the data has left
+#endif
   _serial->write(hdr, 3);
   return _serial->write(src, len);
 }
 
 size_t ArduinoSerialInterface::checkRecvFrame(uint8_t dest[]) {
+#if USB_PACKET_END
+  // Polled by the main loop, so a busy FIFO only means trying again.
+  if (_end_pending && usbTryEndPacket()) _end_pending = false;
+#endif
   while (_serial->available()) {
     int c = _serial->read();
     if (c < 0) break;
