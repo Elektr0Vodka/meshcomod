@@ -93,6 +93,10 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#ifdef MULTI_TRANSPORT_COMPANION
+#include <esp_rom_md5.h>
+#include <helpers/esp32/OtaPageLogin.h>
+#endif
 
 #include <SPIFFS.h>
 
@@ -417,6 +421,37 @@ static void openUpdatePage(AsyncWebServer& server, char reply[]) {
 }
 #endif
 
+#ifdef MULTI_TRANSPORT_COMPANION
+// Made at the first `ota start` and kept until a restart: a page that is open already needs it unchanged.
+static char ota_password[OtaPageLogin::PasswordSize];
+
+struct RomMd5 {
+  md5_context_t ctx;
+  RomMd5() { esp_rom_md5_init(&ctx); }
+  void update(const char* data, size_t len) { esp_rom_md5_update(&ctx, data, len); }
+  void hex(char (&out)[33]) {
+    uint8_t digest[ESP_ROM_MD5_DIGEST_LEN];
+    esp_rom_md5_final(digest, &ctx);
+    for (int i = 0; i < 16; ++i) snprintf(out + 2 * i, 3, "%02x", digest[i]);
+  }
+};
+
+// First of all handlers, takes every request without the login. The library then does not read its body: that can
+// write to address 0, before a handler could check anything. So a check in the other handlers or a middleware is too
+// late.
+class OtaPageGate : public AsyncWebHandler {
+public:
+  bool canHandle(AsyncWebServerRequest* request) const override {
+    return request->authType() != AsyncAuthType::AUTH_DIGEST ||
+           !OtaPageLogin::digestOk<RomMd5>(request->authChallenge().c_str(), request->methodToString(), ota_password);
+  }
+  void handleRequest(AsyncWebServerRequest* request) override {
+    if (OtaPageLogin::isPagePath(request->url().c_str())) request->requestAuthentication();
+    else request->send(404, "text/plain", "Not found");
+  }
+};
+#endif
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   inhibit_sleep = true;   // prevent sleep during OTA
 #ifdef WITH_COMPANION_WEB
@@ -434,6 +469,12 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
 
   sprintf(reply, "Started: http://%s/update", WiFi.softAPIP().toString().c_str());
   MESH_DEBUG_PRINTLN("startOTAUpdate: %s", reply);
+#ifdef MULTI_TRANSPORT_COMPANION
+  // After the debug line, which must not show the password. The Wi-Fi driver runs now, so esp_random() is random.
+  if (!ota_password[0]) OtaPageLogin::generate(ota_password, esp_random);
+  OtaPageLogin::append(reply, OtaPageLogin::ReplySize,
+                       WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "", ota_password);
+#endif
 
   static char id_buf[60];
   sprintf(id_buf, "%s (%s)", id, getManufacturerName());
@@ -447,6 +488,9 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   }
 #endif
   AsyncWebServer* server = new AsyncWebServer(80);
+#ifdef MULTI_TRANSPORT_COMPANION
+  server->addHandler(new OtaPageGate());
+#endif
 
   server->on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "text/html", home_buf);
@@ -456,7 +500,11 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   });
 
   AsyncElegantOTA.setID(id_buf);
+#ifdef MULTI_TRANSPORT_COMPANION
+  AsyncElegantOTA.begin(server, OtaPageLogin::User, ota_password);   // checks the login once more
+#else
   AsyncElegantOTA.begin(server);    // Start ElegantOTA
+#endif
 #ifdef WITH_COMPANION_WEB
   kept = server;
   openUpdatePage(*server, reply);
