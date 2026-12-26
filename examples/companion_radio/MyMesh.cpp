@@ -342,9 +342,13 @@ CompanionClientRef MyMesh::currentClient() const {
   return { target, _serial->getConnectionId(target) };
 }
 
+bool MyMesh::isClientConnected(const CompanionClientRef& who) const {
+  return who.conn != 0 && _serial->getConnectionId(who.target) == who.conn;
+}
+
 size_t MyMesh::writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len) {
   if (who.target == COMPANION_TARGET_UI || who.target == COMPANION_TARGET_UI_GUEST) return 0;
-  if (_serial->getConnectionId(who.target) != who.conn) return 0;   // left, the slot may have a new client
+  if (!isClientConnected(who)) return 0;   // left, the slot may have a new client
 
   int prev_target = _serial->getReplyTarget();
   _serial->setReplyTarget(who.target);
@@ -2490,9 +2494,6 @@ void MyMesh::onSendTimeout() {}
 MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMeshTables &tables, DataStore& store, AbstractUITask* ui)
     : BaseChatMesh(radio, *new ArduinoMillis(), rng, rtc, *new StaticPoolPacketManager(16), tables),
       _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _ui(ui), _listener(NULL) {
-  _iter_started = false;
-  _contact_send_index = 0;
-  _contact_list_reply_target = -1;
   _cli_rescue = false;
   cli_command[0] = 0;
   offline_queue_len = 0;
@@ -2818,7 +2819,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     _serial->getCurrentClientId(client_id, sizeof(client_id));
     setClientAppName(client_id, app_name);
 
-    _iter_started = false; // stop any left-over ContactsIterator
+    _contact_lists.cancel(_serial->getReplyTarget()); // stop a left-over contact list of this client
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
     out_frame[i++] = ADV_TYPE_CHAT; // what this node Advert identifies as (maybe node's pronouns too?? :-)
@@ -3066,29 +3067,17 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_TABLE_FULL);
     }
   } else if (cmd_frame[0] == CMD_GET_CONTACTS) { // get Contact list
-    if (_iter_started) {
-      writeErrFrame(ERR_CODE_BAD_STATE); // iterator is currently busy
+    uint32_t since = 0;
+    if (len >= 5) memcpy(&since, &cmd_frame[1], 4); // has optional 'since' param
+    if (!_contact_lists.start(currentClient(), startContactsIterator(), since)) {
+      writeErrFrame(ERR_CODE_BAD_STATE); // this client is still getting a list
     } else {
-      if (len >= 5) { // has optional 'since' param
-        memcpy(&_iter_filter_since, &cmd_frame[1], 4);
-      } else {
-        _iter_filter_since = 0;
-      }
-
       uint8_t reply[5];
       reply[0] = RESP_CODE_CONTACTS_START;
       uint32_t count = getNumContacts(); // total, NOT filtered count
       memcpy(&reply[1], &count, 4);
-      // Save reply target so CONTACT/END go to same client (WS/TCP) even if next checkRecvFrame overwrites it
-      _contact_list_reply_target = _serial->getReplyTarget();
-      size_t start_ret = _serial->writeFrame(reply, 5);
-      _contact_send_index = 0;
+      _serial->writeFrame(reply, 5);
       // No debug prints here: companion stream must be binary-only (no ASCII in same transport as protocol frames)
-
-      // start iterator
-      _iter = startContactsIterator();
-      _iter_started = true;
-      _most_recent_lastmod = 0;
     }
   } else if (cmd_frame[0] == CMD_SET_ADVERT_NAME && len >= 2) {
     int nlen = len - 1;
@@ -4788,56 +4777,79 @@ void MyMesh::checkSerialInterface() {
     handled_cmd = true;
     handleCmdFrame(len);
   }
-  if (!handled_cmd && _iter_started              // check if our ContactsIterator is 'running'
-             && !_serial->isWriteBusy() // don't spam the Serial Interface too quickly!
-  ) {
-    // Restore reply target so CONTACT/END go to the client that got START (fixes WS/TCP when USB is polled first)
-    _serial->setReplyTarget(_contact_list_reply_target);
-    ContactInfo contact;
-    bool found = false;
-    while (_iter.hasNext(this, contact)) {
-      if (contact.type != ADV_TYPE_NONE) {
-        found = true;
-        break;
-      }
-    }
+  if (handled_cmd) return;
 
-    if (found) {
-      if (contact.lastmod > _iter_filter_since) { // apply the 'since' filter
-        // Retry so transient full buffers (TCP/WebSocket) don't drop CONTACT frames
-        const int max_retries = 10;
-        size_t sent = 0;
-        for (int r = 0; r < max_retries && sent == 0; r++) {
-          if (r > 0) delay(5);
-          sent = writeContactRespFrame(RESP_CODE_CONTACT, contact);
-        }
-        _contact_send_index++;
-        if (contact.lastmod > _most_recent_lastmod) {
-          _most_recent_lastmod = contact.lastmod; // save for the RESP_CODE_END_OF_CONTACTS frame
-        }
-      }
-    } else { // EOF
-      ContactInfo meshcomod;
-      getMeshcomodContact(meshcomod);
-      // Retry meshcomod CONTACT and END so WiFi/WebSocket get full sequence
-      const int max_retries = 10;
-      size_t sent = 0;
-      for (int r = 0; r < max_retries && sent == 0; r++) {
-        if (r > 0) delay(5);
-        sent = writeContactRespFrame(RESP_CODE_CONTACT, meshcomod);
-      }
-      out_frame[0] = RESP_CODE_END_OF_CONTACTS;
-      memcpy(&out_frame[1], &_most_recent_lastmod,
-             4); // include the most recent lastmod, so app can update their 'since'
-      sent = 0;
-      for (int r = 0; r < max_retries && sent != 5; r++) {
-        if (r > 0) delay(5);
-        sent = _serial->writeFrame(out_frame, 5);
-      }
-      _iter_started = false;
+  // At most one contact per pass, the clients take turns. Don't spam the Serial Interface too quickly!
+  auto* list = _contact_lists.next(
+      [this](const CompanionClientRef& who) { return isClientConnected(who); },
+      [this](const CompanionClientRef& who) { return !_serial->isWriteBusyFor(who.target); });
+  if (list) {
+    // CONTACT/END go to the client that got START
+    int prev_target = _serial->getReplyTarget();
+    _serial->setReplyTarget(list->who.target);
+    sendNextContact(*list);
+    _serial->setReplyTarget(prev_target);
+  }
+  // checkConnections();    // TODO - deprecate the 'Connections' stuff
+}
+
+// Retry so transient full buffers (TCP/WebSocket) don't drop CONTACT frames
+static const int CONTACT_WRITE_ATTEMPTS = 10;
+// After this many failed passes in a row, skip contacts the client does not take. Without a limit, a single
+// transport that cannot see its client leave would hold up the mesh for as long as nobody connects.
+static const uint8_t CONTACT_MAX_FAILED_PASSES = 3;
+
+size_t MyMesh::writeContactWithRetry(const CompanionClientRef& who, const ContactInfo& contact) {
+  size_t sent = 0;
+  for (int r = 0; r < CONTACT_WRITE_ATTEMPTS && sent == 0; r++) {
+    if (r > 0) delay(5);
+    if (!isClientConnected(who)) break;
+    sent = writeContactRespFrame(RESP_CODE_CONTACT, contact);
+  }
+  return sent;
+}
+
+// Expects the reply target to be the client of this list.
+void MyMesh::sendNextContact(CompanionContactList<ContactsIterator>& list) {
+  ContactInfo contact;
+  bool found = false;
+  ContactsIterator before = list.iter;
+  while (list.iter.hasNext(this, contact)) {
+    if (contact.type != ADV_TYPE_NONE) {
+      found = true;
+      break;
     }
-  //} else if (!_serial->isWriteBusy()) {
-  //  checkConnections();    // TODO - deprecate the 'Connections' stuff
+    before = list.iter;
+  }
+
+  if (found) {
+    if (contact.lastmod > list.since) { // apply the 'since' filter
+      if (writeContactWithRetry(list.who, contact) > 0) {
+        list.failed_passes = 0;
+      } else if (list.failed_passes + 1 < CONTACT_MAX_FAILED_PASSES) {
+        list.failed_passes++;
+        list.iter = before;   // same contact again in the next pass
+        return;
+      }
+      if (contact.lastmod > list.most_recent) {
+        list.most_recent = contact.lastmod; // save for the RESP_CODE_END_OF_CONTACTS frame
+      }
+    }
+  } else { // EOF
+    ContactInfo meshcomod;
+    getMeshcomodContact(meshcomod);
+    // Retry meshcomod CONTACT and END so WiFi/WebSocket get full sequence
+    writeContactWithRetry(list.who, meshcomod);
+    out_frame[0] = RESP_CODE_END_OF_CONTACTS;
+    memcpy(&out_frame[1], &list.most_recent,
+           4); // include the most recent lastmod, so app can update their 'since'
+    size_t sent = 0;
+    for (int r = 0; r < CONTACT_WRITE_ATTEMPTS && sent != 5; r++) {
+      if (r > 0) delay(5);
+      if (!isClientConnected(list.who)) break;
+      sent = _serial->writeFrame(out_frame, 5);
+    }
+    list.active = false;
   }
 }
 

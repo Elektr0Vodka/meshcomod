@@ -31,6 +31,7 @@
 
 #include "CompanionFilter.h"
 #include "CompanionFrame.h"
+#include "CompanionContactLists.h"
 #include "CompanionPendingReplies.h"
 #include "FullCapture.h"
 #include "DataStore.h"
@@ -801,10 +802,14 @@ private:
   bool handleRadioCommand(const char* command, char* reply);
   bool printSharedCliReply();
   void checkSerialInterface();
+  void sendNextContact(CompanionContactList<ContactsIterator>& list);
+  size_t writeContactWithRetry(const CompanionClientRef& who, const ContactInfo& contact);
   bool isValidClientRepeatFreq(uint32_t f) const;
 
   /** The client whose command is being handled. */
   CompanionClientRef currentClient() const;
+  /** False once this connection has ended, also if a new client took its place. */
+  bool isClientConnected(const CompanionClientRef& who) const;
   /** Write to this client only. Returns 0 if it has left, or if it is the touch screen. */
   size_t writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len);
 
@@ -837,13 +842,8 @@ private:
   AbstractUITask* _ui;
   Listener* _listener;
 
-  ContactsIterator _iter;
-  uint32_t _iter_filter_since;
-  uint32_t _most_recent_lastmod;
-  uint32_t _contact_send_index;  // temporary diagnostic: index of CONTACT sent
-  int _contact_list_reply_target;  // reply target for this contact list (so CONTACT/END go to same client as START)
+  CompanionContactLists<ContactsIterator, COMPANION_MAX_SESSIONS> _contact_lists;   // lists being sent, one per client
   uint32_t _active_ble_pin;
-  bool _iter_started;
   bool _cli_rescue;
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
 #ifdef WITH_MQTT_BRIDGE
