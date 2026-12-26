@@ -836,10 +836,21 @@ async function passTwo(page) {
     if (value) await page.fill("#command",value);
     await click("#cliRun");
     if (["Change radio","Disable repeat","Reboot"].includes(label)) await click("#approve");
-    await page.waitForFunction(expected => {
-      const lines = document.getElementById("transcript").children;
-      return lines[lines.length-2]?.textContent === expected && /^(OK|Reboot sent)/.test(lines[lines.length-1].textContent);
-    },expected);
+    try {
+      await page.waitForFunction(expected => {
+        const lines = document.getElementById("transcript").children;
+        return lines[lines.length-2]?.textContent === expected && /^(OK|Reboot sent)/.test(lines[lines.length-1].textContent);
+      },expected);
+    } catch (error) {
+      console.error("Quick command failed:", label, await page.evaluate(() => ({
+        transcript: [...document.getElementById("transcript").children].slice(-6).map(line => line.textContent),
+        cliStatus: document.getElementById("cliStatus")?.textContent,
+        remoteResult: document.getElementById("remoteResult")?.textContent,
+        cliRunDisabled: document.getElementById("cliRun")?.disabled,
+        confirmationOpen: !!document.getElementById("confirmation")
+      })));
+      throw error;
+    }
   }
   await page.selectOption("#quick",{label:"Change admin password"});
   assert(await page.locator("#transcript").evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
@@ -1245,7 +1256,10 @@ async function test(browser) {
   await button("Send");
   await see("Failed");
   await fits();
+  // The radio sends a message to this chat a few seconds after the connection. Read it here.
+  await see("I can hear you from the ridge.");
   await button("All chats");
+  await page.waitForFunction(() => Number(document.getElementById("unread").textContent) >= 4);
   assert.equal(await page.isVisible("#clearFilter"), true);
   await click("#clearFilter");
   assert.equal(await page.inputValue("#filter"), "");
@@ -1268,7 +1282,7 @@ async function test(browser) {
   await click("#closePath");
   await page.waitForFunction(() => window.drained.filter(code => code === 10).length >= 2);
   assert.deepEqual(await reload(), [10]);
-  assert.equal(await page.textContent("#unread"), "3");
+  assert.equal(await page.textContent("#unread"), "2");
   await click("#threads strong:text-is('River')");
   await see("Are you at the trailhead?");
   await see("<em>hello</em>");
