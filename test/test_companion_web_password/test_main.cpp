@@ -23,12 +23,21 @@ struct Disk {
   int left = 0;            // what a failing write leaves: 0 nothing, 1 all but the last byte, 2 all of it
   bool no_rename = false;  // no rename works for as long as this is set
   bool no_remove = false;  // no file that is there can be removed
+  int damaged_write = 0;   // a write reports success but stores: 1 less, 2 a wrong byte, 3 another flag
+  int damaged_rename = 0;  // the same happens to the temp file while it is renamed
 
   bool fails() {
     ++calls;
     return fail_at && (calls == fail_at || (power_cut && calls > fail_at));
   }
 };
+
+static std::string damaged(std::string data, int how) {
+  if (how == 1) data.pop_back();
+  if (how == 2) data.back() ^= 1;
+  if (how == 3) data[0] ^= 3;   // flag 1 <-> 2
+  return data;
+}
 
 struct FakeFiles {
   Disk* disk;
@@ -44,12 +53,13 @@ struct FakeFiles {
       if (disk->calls == disk->fail_at) disk->files[path] = string((const char*)data, disk->left == 2 ? size : disk->left ? size - 1 : 0);
       return false;
     }
-    disk->files[path] = string((const char*)data, size);
+    disk->files[path] = damaged(string((const char*)data, size), disk->damaged_write);
     return true;
   }
   bool rename(const char* from, const char* to) const {
     if (disk->fails() || disk->no_rename || !disk->files.count(from) || disk->files.count(to)) return false;
-    disk->files[to] = disk->files[from];
+    const bool temp = string(from).find(".tmp") != string::npos;
+    disk->files[to] = damaged(disk->files[from], temp ? disk->damaged_rename : 0);
     disk->files.erase(from);
     return true;
   }
@@ -239,6 +249,31 @@ TEST(WebPassword, AFailureAtAnyStepKeepsAPasswordThatLoads) {
 
 TEST(WebPassword, APowerCutAtAnyStepKeepsAPasswordThatLoads) {
   for (int left = 0; left < 3; ++left) failEveryStep(true, left);
+}
+
+// The writes and renames report success, only reading back shows what went wrong.
+TEST(WebPassword, ASaveThatStoresSomethingElseDoesNotCount) {
+  for (const auto& start : STARTS) {
+    for (int how = 1; how <= 3; ++how) {
+      for (const bool at_rename : {false, true}) {
+        SCOPED_TRACE(string(start.name) + (at_rename ? ", rename " : ", write ") + std::to_string(how));
+        Disk disk;
+        disk.files = start.files;
+        (at_rename ? disk.damaged_rename : disk.damaged_write) = how;
+        auto store = openStore(disk);
+        EXPECT_FALSE(store.save("new password", false));   // 12 bytes, so a flag 2 reads as a valid record
+        EXPECT_STREQ("", store.value());
+
+        if (start.old.empty()) {
+          EXPECT_EQ(Load::Missing, store.load());
+        } else {
+          EXPECT_EQ(Load::Ready, store.load());
+          EXPECT_EQ(start.old, store.value());
+          EXPECT_FALSE(store.announce());
+        }
+      }
+    }
+  }
 }
 
 TEST(WebPassword, APowerCutWhileTheBackupIsRecoveredKeepsIt) {

@@ -123,7 +123,8 @@ private:
     }
     clear();
     if (readFile(_path) != Load::Ready || _announce != announce || strcmp(_value, check.value())) {
-      if (replacing && _files.remove(_path)) _files.rename(_backup, _path);
+      // Whatever is there now must not load later. A backup is the password so far, also if nothing was replaced.
+      if (_files.remove(_path)) _files.rename(_backup, _path);
       return false;
     }
     // The new password counts from here on. A backup that stays behind is removed by the next save.
