@@ -41,7 +41,8 @@ COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 2
 # Meshcomod's own chat: sent after the stored contacts, but not stored (MyMesh::getMeshcomodContact).
 MESHCOMOD = b"MESHCM" + bytes(26)
 MESHCOMOD_CONTACT = struct.pack("<32sBBB64s32sIiiI", MESHCOMOD, 1, 0, 255, bytes(64), b"Meshcomod", 0, 0, 0, 0)
-# Another one at each start of the radio, which sends it only to the client that asked.
+# With the same text as the radio, but a fixed password. The radio sends it only to the client that asked, this mock
+# keeps it in the history of all.
 OTA_START = "Started: http://192.168.4.1/update\nOn Wi-Fi: http://127.0.0.1/update\nUser: ota\nPassword: abcd2345"
 HELP = ("help\nstatus\nota start\nota check\nota update\nota url <https://...bin>\nota netdiag\n"
         "ota status\nwifi scan\nwifi use <n>\nwifi set ssid <v>\nwifi set pwd <v>\nwifi status\n"
