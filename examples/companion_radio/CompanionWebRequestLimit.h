@@ -13,6 +13,7 @@ public:
   static constexpr int MaxHeaders = 40;           // browsers send about 10 to 20
   static constexpr int MaxFields = 4;             // of a form in the body. The login has one.
   static constexpr uint32_t MaxMillis = 10000;    // from the connection to the answer
+  static constexpr uint32_t MaxLifeMillis = 60000;   // to the end of the answer. The page needs 1 KB/s for that.
 
   void begin(uint32_t now) {
     _started = now;
@@ -47,6 +48,7 @@ public:
   }
 
   bool late(uint32_t now) const { return now - _started > MaxMillis; }
+  bool over(uint32_t now) const { return now - _started > MaxLifeMillis; }
 
 private:
   uint32_t _started;

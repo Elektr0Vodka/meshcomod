@@ -517,6 +517,24 @@ TEST(CompanionWebRequest, OnlyTheLoginFormMayHaveABody) {
     EXPECT_FALSE(isLoginForm(true, "/api/login", type, false)) << type;
 }
 
+TEST(CompanionWebRequest, AcceptsGzip) {
+  using CompanionWebRequest::acceptsGzip;
+  for (const char* yes : {"gzip", "gzip, deflate", "gzip, deflate, br, zstd", "br,GZIP", "br;q=1.0, gzip;q=0.8, *;q=0.1",
+                          "gzip;q=0.001", "gzip ; q=1", "*", "br, *;q=0.5", "*;q=0, gzip"})
+    EXPECT_TRUE(acceptsGzip(yes)) << yes;
+  for (const char* no : {"", ",", " , ", "identity", "br", "deflate, br", "gzip;q=0", "gzip; q=0.000", "gzip;q=0, *",
+                         "xgzip", "gzipx", "*;q=0", "br;gzip"})
+    EXPECT_FALSE(acceptsGzip(no)) << no;
+  EXPECT_FALSE(acceptsGzip(nullptr));
+}
+
+TEST(CompanionWebRequest, MatchesTheTagOfThePage) {
+  using CompanionWebRequest::matchesTag;
+  for (const char* yes : {"\"abc\"", "W/\"abc\"", "\"x\", \"abc\""}) EXPECT_TRUE(matchesTag(yes, "\"abc\"")) << yes;
+  for (const char* no : {"", "abc", "\"abcd\"", "\"xabc\""}) EXPECT_FALSE(matchesTag(no, "\"abc\"")) << no;
+  EXPECT_FALSE(matchesTag(nullptr, "\"abc\""));
+}
+
 // --- Limits on a request ---
 
 using Limit = CompanionWebRequestLimit;
@@ -611,6 +629,13 @@ TEST(CompanionWebRequestLimit, IsLateAfterTenSeconds) {
   EXPECT_FALSE(limit.late(0xFFFFF000u));
   EXPECT_FALSE(limit.late(0xFFFFF000u + 10000));
   EXPECT_TRUE(limit.late(0xFFFFF000u + 10001));
+}
+
+TEST(CompanionWebRequestLimit, IsOverAfterAMinute) {
+  Limit limit;
+  limit.begin(0xFFFFF000u);
+  EXPECT_FALSE(limit.over(0xFFFFF000u + 60000));
+  EXPECT_TRUE(limit.over(0xFFFFF000u + 60001));
 }
 
 int main(int argc, char** argv) {

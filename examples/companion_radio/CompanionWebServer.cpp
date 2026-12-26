@@ -5,7 +5,9 @@
 
 #include "CompanionWebServer.h"
 #include "CompanionWebRequest.h"
+#include "CompanionWebUiAsset.h"   // made by scripts/generate_companion_web.py
 #include "WiFiConfig.h"
+#include <algorithm>
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include <esp_random.h>
@@ -191,6 +193,7 @@ void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool 
     strlcpy(_hostname, hostname ? hostname : "", sizeof(_hostname));
   }
 
+  endSlowAnswers(now);
   if (_hold.any() || !_login.enabled()) return;   // closed already
   if (!sta_address) {
     // A short drop changes nothing. When Wi-Fi is switched off or starts anew, the WebSocket server stops too.
@@ -245,19 +248,39 @@ void CompanionWebServer::close() {
   _accepting = false;   // for a connection that the library is just handing over
   delete _listener;
   _listener = nullptr;
+  bool all[MaxConnections];
+  std::fill_n(all, MaxConnections, true);
+  resetConnections(all);
+}
 
-  // Only the task of the library may use or delete its objects. So reset the connections below it, in lwIP. The
-  // library then hears of an error and cleans up on its own task, in release(). That waits for this mutex, so no
-  // client disappears here. lwIP itself never takes the mutex.
+// A browser that takes the page byte by byte would otherwise keep its place, and the memory of its send buffer.
+void CompanionWebServer::endSlowAnswers(uint32_t now) {
+  std::lock_guard<std::mutex> guard(_connections_mutex);
+  bool over[MaxConnections];
+  bool any = false;
+  for (int i = 0; i < MaxConnections; i++) {
+    over[i] = _connections[i].client != nullptr && _connections[i].limit.over(now);
+    any |= over[i];
+  }
+  if (any) resetConnections(over);
+}
+
+// Only the task of the library may use or delete its objects. So this resets the connections below it, in lwIP. The
+// library then hears of an error and cleans up on its own task, in release(). That waits for the mutex that the caller
+// holds, so no client disappears here. lwIP itself never takes the mutex.
+void CompanionWebServer::resetConnections(const bool (&which)[MaxConnections]) {
   struct Call {
     tcpip_api_call_data call;   // first
     Connection* connections;
+    const bool* which;
   } data;
   data.connections = _connections;
+  data.which = which;
   tcpip_api_call([](tcpip_api_call_data* call) -> err_t {
-    Connection* connections = reinterpret_cast<Call*>(call)->connections;
+    const Call* data = reinterpret_cast<Call*>(call);
     for (int i = 0; i < MaxConnections; i++) {
-      tcp_pcb* pcb = connections[i].client ? connections[i].client->pcb() : nullptr;
+      AsyncClient* client = data->which[i] ? data->connections[i].client : nullptr;
+      tcp_pcb* pcb = client ? client->pcb() : nullptr;
       if (pcb != nullptr) tcp_abort(pcb);
     }
     return ERR_OK;
@@ -274,6 +297,7 @@ void CompanionWebServer::accept(AsyncClient* client) {
       if (!_accepting || c.client != nullptr) continue;
       place = &c;
       c.client = client;
+      c.limit.begin(millis());   // here, because endSlowAnswers() reads it
       break;
     }
   }
@@ -291,7 +315,6 @@ void CompanionWebServer::accept(AsyncClient* client) {
     return;
   }
   place->received = 0;
-  place->limit.begin(millis());
   place->feeding = place->gone = place->refused = false;
   client->setRxTimeout(3);
   // Both in place of the handlers that the request has just installed.
@@ -316,7 +339,13 @@ void CompanionWebServer::release(Connection& c) {
   delete request;   // and the client with it
 }
 
-// Every answer goes through here.
+static void addSafetyHeaders(AsyncWebServerResponse* response) {
+  response->addHeader("X-Content-Type-Options", "nosniff");
+  response->addHeader("X-Frame-Options", "DENY");
+  response->addHeader("Referrer-Policy", "no-referrer");
+}
+
+// Every answer except the page goes through here.
 static void sendText(AsyncWebServerRequest* request, int status, const char* type, const String& text,
                      const String& cookie = "") {
   // The library runs our handlers also after it gave up on a broken request. send() would then keep nothing, and the
@@ -324,15 +353,40 @@ static void sendText(AsyncWebServerRequest* request, int status, const char* typ
   if (request->isSent()) return;
   auto* response = request->beginResponse(status, type, text);
   response->addHeader("Cache-Control", "no-store");
-  response->addHeader("X-Content-Type-Options", "nosniff");
-  response->addHeader("X-Frame-Options", "DENY");
-  response->addHeader("Referrer-Policy", "no-referrer");
+  addSafetyHeaders(response);
   if (cookie.length()) response->addHeader("Set-Cookie", cookie);
   request->send(response);
 }
 
 static void sendJson(AsyncWebServerRequest* request, int status, const String& json, const String& cookie = "") {
   sendText(request, status, "application/json", json, cookie);
+}
+
+// Straight from flash. The library copies it in pieces of at most 2872 bytes, and lwIP keeps at most 5760 bytes that
+// the browser has not confirmed. So a slow download holds about 6 KB, by estimate up to 9 KB with its request.
+static void sendPage(AsyncWebServerRequest* request) {
+  if (request->isSent()) return;   // see sendText()
+  if (!CompanionWebRequest::acceptsGzip(request->header("Accept-Encoding").c_str())) {
+    return sendText(request, 406, "text/plain", "This page needs a browser that accepts gzip.\n");
+  }
+  const bool cached = CompanionWebRequest::matchesTag(request->header("If-None-Match").c_str(), COMPANION_WEB_UI_ETAG);
+  auto* response = cached ? request->beginResponse(304)
+                          : request->beginResponse(200, "text/html; charset=utf-8", COMPANION_WEB_UI_GZ,
+                                                   COMPANION_WEB_UI_GZ_LEN);
+  if (!cached) response->addHeader("Content-Encoding", "gzip");
+  response->addHeader("ETag", COMPANION_WEB_UI_ETAG);
+  response->addHeader("Cache-Control", "no-cache");
+  addSafetyHeaders(response);
+  // The Host is our address or our name here, the middleware has checked it.
+  const String& host = request->header("Host");
+  String policy;
+  policy.reserve(sizeof(COMPANION_WEB_UI_POLICY) + host.length() + 6);
+  policy = COMPANION_WEB_UI_POLICY;
+  policy += host;
+  policy += ':';
+  policy += WS_PORT;
+  response->addHeader("Content-Security-Policy", policy);
+  request->send(response);
 }
 
 // The length is known before the first byte of the body is kept. A chunked body has none, and no page sends one.
@@ -466,9 +520,7 @@ void CompanionWebServer::addRoutes() {
     next();
   });
   _routes->addHandler(new BodyLimit());   // before the others
-  _routes->on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
-    sendText(request, 200, "text/plain", "MeshCore companion. This version has no web page yet.\n");
-  });
+  _routes->on("/", HTTP_GET, sendPage);
   _routes->on(CompanionWebRequest::LoginPath, HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
   _routes->on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
   _routes->on(CompanionWebRequest::SessionPath, HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });

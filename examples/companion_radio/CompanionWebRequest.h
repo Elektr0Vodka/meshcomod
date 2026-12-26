@@ -54,6 +54,28 @@ inline bool isLoginForm(bool post, const char* path, const char* type, bool mult
   return post && !multipart && !strcmp(path, LoginPath) && !strcmp(type, FormType);
 }
 
+// For an Accept-Encoding header: may the answer be gzip? `*` counts, `;q=0` forbids. Null, no header: no.
+inline bool acceptsGzip(const char* accept) {
+  bool any = false;
+  while (accept && *accept) {
+    accept += strspn(accept, " \t,");
+    const size_t name = strcspn(accept, " \t,;");
+    const size_t item = strcspn(accept, ",");
+    const char* q = accept + name;
+    q += strspn(q, " \t;");
+    const bool weight = q < accept + item && samePrefix(q, "q=0", 3);
+    // Zero, also as 0. or 0.000, but not 0.5.
+    const bool refused = weight && strspn(q + 2, "0.") == strcspn(q + 2, " \t,;");
+    if (name == 4 && samePrefix(accept, "gzip", 4)) return !refused;
+    if (name == 1 && *accept == '*') any = !refused;
+    accept += item;
+  }
+  return any;
+}
+
+// For an If-None-Match header. `tag` with its quotes: also found in a list, and as a weak one (W/"...").
+inline bool matchesTag(const char* header, const char* tag) { return header && strstr(header, tag); }
+
 // Returns 0, 401, 403 or 421.
 inline int check(const char* host, const char* ip, const char* hostname, unsigned port, unsigned httpPort,
                  bool post, bool upgrade, const char* origin, const char* protocol) {

@@ -99,6 +99,8 @@ private:
 
   void open(uint32_t address);
   void close();
+  void endSlowAnswers(uint32_t now);
+  void resetConnections(const bool (&which)[MaxConnections]);   // with _connections_mutex held
 
   void accept(AsyncClient* client);
   void release(Connection& c);
