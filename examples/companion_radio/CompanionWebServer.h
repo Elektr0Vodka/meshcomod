@@ -40,8 +40,9 @@ struct CompanionWebEnv {
 class CompanionWebServer {
 public:
   static constexpr uint16_t Port = 80;
-  // lwIP has 16 TCP connections. The TCP and WebSocket servers can use about 12 of them, which leaves one for a
-  // connection that the radio opens itself. No proven maximum: connections that wait in the listen queues come on top.
+  // lwIP has 16 TCP connections, and listeners count too. TCP, WebSocket and this server listen, so 13 are left. Of
+  // those, TCP has 3 clients, and WebSocket has 4 and 2 handshakes. With 3 here, that leaves one for a connection that
+  // the radio opens itself. No proven maximum: connections that wait in the listen queues come on top.
   static constexpr int MaxConnections = 3;
   static constexpr size_t MaxReply = 160;   // the longest reply of handleCommand(), with its end
 

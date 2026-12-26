@@ -647,8 +647,8 @@ TEST(CompanionWebRequestLimit, IsSilentWithoutDataOrConfirmations) {
   EXPECT_TRUE(limit.silent(start + 3001, false));
   limit.heard(start + 3000);
   EXPECT_FALSE(limit.silent(start + 6000, false));
-  EXPECT_FALSE(limit.silent(start + 8000, true));    // longer once the answer is out
-  EXPECT_TRUE(limit.silent(start + 8001, true));
+  EXPECT_FALSE(limit.silent(start + 13000, true));   // longer once the answer is out
+  EXPECT_TRUE(limit.silent(start + 13001, true));
   EXPECT_TRUE(limit.over(start + 60001));            // hearing something does not extend that
   limit.begin(start + 70000);
   EXPECT_FALSE(limit.silent(start + 70000, false));

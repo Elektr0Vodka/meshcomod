@@ -322,10 +322,12 @@ void CompanionWebServer::accept(AsyncClient* client) {
   place->received = 0;
   place->feeding = place->gone = place->refused = false;
   // All in place of the handlers that the request has just installed. Those close a connection as soon as the last
-  // piece of the answer is queued, or when the client confirms nothing for 5 seconds. The place is then free, but lwIP
+  // piece of the answer is queued, or when the client confirms nothing for a while. The place is then free, but lwIP
   // keeps the connection and up to 5760 bytes: for ever, if the client takes nothing and still answers the probes. A
-  // few of those take all TCP connections of the radio. So here the client closes first, as all browsers do after
-  // "Connection: close", and a connection that this side ends is reset, which leaves nothing.
+  // few of those take all TCP connections of the radio. So here the client closes first, and a connection that this
+  // side ends is reset, which leaves nothing. Chrome, Edge, Firefox and curl do close after "Connection: close". Safari
+  // was not tried: a client that does not is reset by poll().
+  client->setAckTimeout(CompanionWebRequestLimit::MaxSilentAfterMillis);
   client->onAck([](void* c, AsyncClient*, size_t len, uint32_t time) {
     companion_web.acknowledged(*static_cast<Connection*>(c), len, time);
   }, place);
@@ -353,18 +355,18 @@ void CompanionWebServer::acknowledged(Connection& c, size_t len, uint32_t time) 
 // About twice a second.
 void CompanionWebServer::poll(Connection& c) {
   const bool sent = c.request->isSent();
-  AsyncWebServerResponse* response = c.request->getResponse();
-  if (sent && response != nullptr && !response->_finished()) {
-    // A client that confirms nothing meanwhile ends in onTimeout().
-    if (c.client->canSend()) response->_ack(c.request, 0, 0);
-  } else if (c.limit.silent(millis(), sent)) {
+  if (c.limit.silent(millis(), sent)) {
     c.client->abort();   // calls release()
+    return;
   }
+  AsyncWebServerResponse* response = c.request->getResponse();
+  if (sent && response != nullptr && !response->_finished() && c.client->canSend()) response->_ack(c.request, 0, 0);
 }
 
 // When the client closes its side, the library closes ours at once and leaves the unconfirmed rest to lwIP, for up to
 // 2 minutes. The client does not want that rest, so reset the connection. Not if all is confirmed: then only our own
-// goodbye is on its way. After a reset lwIP does not have the connection any more, and this finds nothing.
+// goodbye is on its way. A client that closes only its sending side and still reads gets the reset too, and loses the
+// rest of the answer. After a reset lwIP does not have the connection any more, and this finds nothing.
 void CompanionWebServer::resetLeftover(const Connection& c) {
   struct Call {
     tcpip_api_call_data call;   // first

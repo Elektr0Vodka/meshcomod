@@ -16,7 +16,9 @@ public:
   static constexpr uint32_t MaxLifeMillis = 60000;   // to the end of the answer. The page needs 1 KB/s for that.
 
   static constexpr uint32_t MaxSilentMillis = 3000;         // before the answer
-  static constexpr uint32_t MaxSilentAfterMillis = 5000;    // after it, until the client closes the connection
+  // After it, until the client closes the connection. lwIP sends a lost piece again after 3 s at first, and a client on
+  // weak Wi-Fi needs time for more than one try.
+  static constexpr uint32_t MaxSilentAfterMillis = 10000;
 
   void begin(uint32_t now) {
     _started = _heard = now;
