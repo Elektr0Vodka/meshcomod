@@ -17,6 +17,7 @@ from pathlib import Path
 import os
 import struct
 import sys
+import time
 import requests
 from io import open
 
@@ -42,17 +43,34 @@ binary_dir = Path("./src/certs")
 
 quiet = False
 
+def fetch(url, tries=4):
+    """ GET with retries: one short network failure must not break a build """
+    problem = ''
+    for attempt in range(tries):
+        if attempt:
+            status('Certificate download failed (%s), trying again.' % problem)
+            time.sleep(2 ** attempt)
+        try:
+            response = requests.get(url, timeout=20)
+            if response.status_code == 200:
+                return response
+            problem = 'HTTP %d' % response.status_code
+        except requests.RequestException as error:
+            problem = type(error).__name__
+    status('Certificate download failed (%s): %s' % (problem, url))
+    return None
+
 def download_cacert_file(source):
     if source == "mozilla":
-        response = requests.get(mozilla_cacert_url)
+        response = fetch(mozilla_cacert_url)
     elif source == "adafruit":
-        response = requests.get(adafruit_filtered_cacert_url)
+        response = fetch(adafruit_filtered_cacert_url)
     elif source == "adafruit-full":
-        response = requests.get(adafruit_full_cacert_url)
+        response = fetch(adafruit_full_cacert_url)
     else:
         raise InputError('Invalid certificate source')
 
-    if response.status_code == 200:
+    if response is not None:
 
         # Ensure the directory exists, create it if necessary
         os.makedirs(certs_dir, exist_ok=True)
@@ -66,7 +84,8 @@ def download_cacert_file(source):
 
         status('Certificate bundle downloaded to: %s' % output_file)
     else:
-        status('Failed to fetch the certificate bundle.')
+        # Not the file of an earlier build: that can be another env's source.
+        raise SystemExit('No certificate bundle: the download failed.')
 
 def status(msg):
     """ Print status message to stderr """

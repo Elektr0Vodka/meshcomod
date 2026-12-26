@@ -120,6 +120,15 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
     #ifndef WS_PORT
       #define WS_PORT 8765
     #endif
+    #ifdef WITH_COMPANION_WEB
+      #include "CompanionWebGate.h"
+      #include "CompanionWebServer.h"
+      static_assert(WS_BROWSER_MAX_CLIENTS <= CompanionWebAuth::MaxSockets, "every browser place needs a login place");
+      static CompanionWebEnv web_env;                  // its lock guards web_auth
+      static CompanionWebAuth web_auth(esp_random);
+      static CompanionWebGate<CompanionWebEnv> web_gate(web_auth, web_env, WS_PORT, CompanionWebServer::Port);
+      CompanionWebServer companion_web(web_auth, web_env);
+    #endif
   #elif defined(WIFI_SSID)
     #include <helpers/wifi/SerialWifiInterface.h>
     SerialWifiInterface serial_interface;
@@ -187,7 +196,7 @@ static void toHostLabel(const char* name, size_t name_len, char* out, size_t out
 StdRNG fast_rng;
 SimpleMeshTables tables;
 #ifdef COMPANION_MESH_IN_PSRAM
-// MQTT builds on PSRAM boards: the mesh object goes to PSRAM (see MyMesh.h), built
+// MQTT and web builds on PSRAM boards: the mesh object goes to PSRAM (see MyMesh.h), built
 // at the start of setup() because PSRAM is only up after static init.
 #include <esp_heap_caps.h>
 #include <new>
@@ -480,6 +489,12 @@ void setup() {
   board.setInhibitSleep(true);
   serial_interface.begin(Serial, TCP_PORT, WS_PORT);
   Serial.println("[BOOT] serial_interface ok");
+#ifdef WITH_COMPANION_WEB
+  serial_interface.setBrowserGate(&web_gate);
+  serial_interface.setRequireTicket(wifiConfigGetWsTicket());
+  serial_interface.setHttpOtaHooks([] { companion_web.suspend(WebPortHold::Download); },
+                                   [] { companion_web.resume(WebPortHold::Download); });
+#endif
   serial_interface.setBroadcastResponses(true);  // RX log, channel messages, etc. go to all clients (USB + TCP + WS [+ BLE]), not only last sender
   /* Pick BLE vs WiFi at boot. The ESP32-S3 doesn't have enough internal heap
    * (esp_wifi_init needs ~50KB for DMA buffers) to run Bluedroid BLE +
@@ -556,6 +571,9 @@ void setup() {
   snprintf(radio_note, sizeof(radio_note), "ble=%s ms=%lu", RadioStartPolicy::statusText(RadioStart::bleReason()),
            (unsigned long)(millis() - ble_start_ms));
   RadioStart::logBootHeap("after ble", radio_note);
+#endif
+#ifdef WITH_COMPANION_WEB
+  companion_web.begin(FIRMWARE_VERSION);
 #endif
 #ifdef WITH_MQTT_BRIDGE
   // After the BLE decision: on boards without PSRAM, BLE running costs one broker slot.
@@ -907,6 +925,11 @@ void loop() {
     serial_interface.startTcpServer(WiFi.status() == WL_CONNECTED);
     serial_interface.tickWebSocketHandshake();
   }
+#ifdef WITH_COMPANION_WEB
+  companion_web.loop(the_mesh.getNodePrefs()->node_name,
+                     wifi_started && WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() : 0,
+                     serial_interface.isWsStarted(), !serial_interface.isUsbClientSeen());
+#endif
 #ifdef WITH_SNMP
   // Same rule as TCP: never touch lwIP unless Wi-Fi was brought up this session.
   companionSnmpLoop(wifi_started && WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0);

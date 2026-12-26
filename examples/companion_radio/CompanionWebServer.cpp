@@ -1,0 +1,479 @@
+#ifdef WITH_COMPANION_WEB
+
+// Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore),
+// branch observer-firmware-dev, commit 28a57bb2, MIT license.
+
+#include "CompanionWebServer.h"
+#include "CompanionWebRequest.h"
+#include "WiFiConfig.h"
+#include <ArduinoJson.h>
+#include <ESPAsyncWebServer.h>
+#include <esp_random.h>
+#include <helpers/esp32/RadioStart.h>
+#include <lwip/priv/tcpip_priv.h>
+#include <lwip/tcp.h>
+#include <new>
+#ifdef BLE_PIN_CODE
+#include <NimBLEDevice.h>
+#endif
+
+#ifndef WS_PORT
+#define WS_PORT 8765
+#endif
+
+using Token = CompanionWebAuth::Token;
+using CompanionWebRequest::uniqueHeader;
+
+static const char WS_PATH[] = "/companion";
+static const char OK_JSON[] = "{\"ok\":true}";
+static const size_t MAX_BODY = 512;
+static const size_t MAX_REQUEST = 3072;   // all of it, see also CompanionWebRequestLimit
+static const uint32_t CHECK_MS = 1000;
+
+// The library calls its private AsyncWebServerRequest::_onData() from a handler that it installs. To count the bytes
+// before that, receive() takes the place of the handler. An explicit instantiation may name a private member.
+using RequestData = void (AsyncWebServerRequest::*)(void*, size_t);
+RequestData requestData();
+template <RequestData Member>
+struct RevealRequestData {
+  friend RequestData requestData() { return Member; }
+};
+template struct RevealRequestData<&AsyncWebServerRequest::_onData>;
+
+static bool bleStackUp() {
+#ifdef BLE_PIN_CODE
+  return NimBLEDevice::getInitialized();
+#else
+  return false;
+#endif
+}
+
+// esp_random() is only random while a radio is on.
+static bool canGenerate() { return WiFi.getMode() != WIFI_MODE_NULL || bleStackUp(); }
+
+// --- Password and commands, main loop ---
+
+void CompanionWebServer::showPassword() { Serial.printf("Web password: %s\n", _password.value()); }
+
+void CompanionWebServer::begin(const char* version) {
+  _version = version;
+  _login.setEnabled(wifiConfigGetWebEnabled());
+  _provision = _password.load() == CompanionWebPassword::Load::Missing;
+  _login.setPassword(_password.value());
+  if (_provision) provision(true);
+  else if (!_password.value()[0]) Serial.println("Web password cannot be read. Use web.password reset.");
+  else if (_password.announce()) {
+    showPassword();
+    _notice.shown(millis());
+  }
+  addRoutes();
+}
+
+// If an app uses USB, the password shows at the next start.
+void CompanionWebServer::provision(bool usb_free) {
+  if (!canGenerate()) return;   // loop() tries again
+  _provision = false;
+  char generated[13];
+  CompanionWebPassword::generate(generated, esp_random);
+  if (!_password.save(generated, true)) {
+    if (usb_free) Serial.println("Web password could not be saved. Use web.password reset.");
+    return;
+  }
+  _login.setPassword(_password.value());
+  if (!usb_free) return;
+  showPassword();
+  _notice.shown(millis());
+}
+
+// After a failed save. The login always goes by what the file holds, so that a restart changes nothing.
+void CompanionWebServer::useStoredPassword() {
+  _password.load();
+  char current[CompanionWebAuth::MaxPassword + 1];
+  _login.getPassword(current);
+  if (strcmp(current, _password.value())) _login.setPassword(_password.value());
+}
+
+// Until the new password is saved, the old one works. Then all sessions end, also one opened meanwhile.
+bool CompanionWebServer::changePassword(const char* password, bool announce) {
+  _provision = false;
+  _notice.cancel();
+  if (!_password.save(password, announce, true)) {
+    useStoredPassword();
+    return false;
+  }
+  _login.setPassword(_password.value());
+  return true;
+}
+
+bool CompanionWebServer::handleCommand(const WebCommandParsed& c, char* reply, size_t size) {
+  switch (c.cmd) {
+    case WebCommand::GetPassword: {
+      char password[CompanionWebAuth::MaxPassword + 1];
+      _login.getPassword(password);
+      if (password[0]) snprintf(reply, size, "> %s", password);
+      else strlcpy(reply, _provision ? "ERR: none yet, turn Wi-Fi on first" : "ERR: none, use web.password reset", size);
+      return true;
+    }
+    case WebCommand::SetPassword:
+      strlcpy(reply, changePassword(c.arg, false) ? "> web.password updated" : "ERR: could not be saved", size);
+      return true;
+    case WebCommand::ResetPassword: {
+      if (!canGenerate()) {
+        strlcpy(reply, "ERR: turn Wi-Fi or Bluetooth on first", size);
+        return true;
+      }
+      char generated[13];
+      CompanionWebPassword::generate(generated, esp_random);
+      strlcpy(reply, changePassword(generated, true) ? "> web.password updated" : "ERR: could not be saved", size);
+      return true;
+    }
+    case WebCommand::GetEnabled:
+      strlcpy(reply, _login.enabled() ? "> 1" : "> 0", size);
+      return true;
+    case WebCommand::SetEnabled:
+      if (!wifiConfigSetWebEnabled(c.on)) {
+        strlcpy(reply, "ERR: could not be saved", size);
+        return true;
+      }
+      _login.setEnabled(c.on);   // the WebSocket server closes the browsers, see CompanionWebGate::revoked()
+      if (!c.on) close();
+      _check_now = true;
+      strlcpy(reply, "OK", size);
+      return true;
+    case WebCommand::GetStatus:
+      writeStatus(reply, size);
+      return true;
+    default:
+      return false;
+  }
+}
+
+void CompanionWebServer::writeStatus(char* reply, size_t size) {
+  char where[56] = "";
+  if (!_login.enabled()) {
+    // nothing to add
+  } else if (_hold.any()) {
+    snprintf(where, sizeof(where), " (%s)", _hold.text());
+  } else if (_listener != nullptr) {
+    snprintf(where, sizeof(where), " http://%s", IPAddress(_address.load()).toString().c_str());
+  } else {
+    strlcpy(where, _closed == Closed::LowMemory  ? " (closed, not enough memory)"
+                   : _closed == Closed::PortBusy ? " (closed, port 80 is busy)"
+                                                 : " (closed, no Wi-Fi)", sizeof(where));
+  }
+  const RadioStartPolicy::Heap heap = RadioStart::heapNow();
+  snprintf(reply, size, "> web=%s%s browsers=%d free=%u block=%u lowest=%u", _login.enabled() ? "on" : "off", where,
+           _login.browsers(), (unsigned)heap.free_bytes, (unsigned)heap.largest_block, (unsigned)ESP.getMinFreeHeap());
+}
+
+// --- Listener, main loop ---
+
+void CompanionWebServer::loop(const char* node_name, uint32_t sta_address, bool ws_running, bool usb_free) {
+  _ws_running = ws_running;
+  const uint32_t now = millis();
+  if (!_check_now && now - _last_check < CHECK_MS) return;
+  _check_now = false;
+  _last_check = now;
+
+  if (_provision) provision(usb_free);
+  // The first login with a generated password: it needs no showing any more.
+  if (_login.takeLoggedIn()) {
+    _notice.cancel();
+    if (_password.announce() && !_password.save(_password.value(), false)) useStoredPassword();
+  }
+  // Not `now`: provision() may have shown the password after that.
+  if (_notice.due(millis(), usb_free)) showPassword();
+
+  const char* hostname = WiFi.getHostname();
+  {
+    std::lock_guard<CompanionWebEnv> guard(_env);
+    strlcpy(_node, node_name, sizeof(_node));
+    strlcpy(_hostname, hostname ? hostname : "", sizeof(_hostname));
+  }
+
+  if (_hold.any() || !_login.enabled()) return;   // closed already
+  if (!sta_address) {
+    // A short drop changes nothing. When Wi-Fi is switched off or starts anew, the WebSocket server stops too.
+    if (!ws_running) close();
+    if (_listener == nullptr) _closed = Closed::NoWifi;
+    return;
+  }
+  if (_listener != nullptr && _address != sta_address) close();
+  if (_listener == nullptr) open(sta_address);
+}
+
+void CompanionWebServer::suspend(WebPortHold::Reason reason) {
+  _hold.add(reason);
+  close();
+}
+
+void CompanionWebServer::resume(WebPortHold::Reason reason) {
+  _hold.remove(reason);
+  _check_now = true;
+}
+
+// A new AsyncServer each time, because it takes its address only when it is made.
+void CompanionWebServer::open(uint32_t address) {
+  if (!RadioStartPolicy::webFits(RadioStart::heapNow(), bleStackUp(), _opened_before, RadioStart::bleLimitsNow())) {
+    _closed = Closed::LowMemory;
+    return;
+  }
+  AsyncServer* listener = new (std::nothrow) AsyncServer(IPAddress(address), Port);
+  if (listener == nullptr) {
+    _closed = Closed::LowMemory;
+    return;
+  }
+  listener->onClient([](void* self, AsyncClient* client) { static_cast<CompanionWebServer*>(self)->accept(client); }, this);
+  listener->setNoDelay(true);
+  _address = address;
+  {
+    std::lock_guard<std::mutex> guard(_connections_mutex);
+    _accepting = true;
+  }
+  _opened_before = true;   // the task of the library stays
+  listener->begin();
+  _listener = listener;
+  if (listener->status() != LISTEN) {
+    close();
+    _closed = Closed::PortBusy;
+  }
+}
+
+void CompanionWebServer::close() {
+  if (_listener == nullptr) return;
+  std::lock_guard<std::mutex> guard(_connections_mutex);
+  _accepting = false;   // for a connection that the library is just handing over
+  delete _listener;
+  _listener = nullptr;
+
+  // Only the task of the library may use or delete its objects. So reset the connections below it, in lwIP. The
+  // library then hears of an error and cleans up on its own task, in release(). That waits for this mutex, so no
+  // client disappears here. lwIP itself never takes the mutex.
+  struct Call {
+    tcpip_api_call_data call;   // first
+    Connection* connections;
+  } data;
+  data.connections = _connections;
+  tcpip_api_call([](tcpip_api_call_data* call) -> err_t {
+    Connection* connections = reinterpret_cast<Call*>(call)->connections;
+    for (int i = 0; i < MaxConnections; i++) {
+      tcp_pcb* pcb = connections[i].client ? connections[i].client->pcb() : nullptr;
+      if (pcb != nullptr) tcp_abort(pcb);
+    }
+    return ERR_OK;
+  }, &data.call);
+}
+
+// --- Connections, task of the library ---
+
+void CompanionWebServer::accept(AsyncClient* client) {
+  Connection* place = nullptr;
+  {
+    std::lock_guard<std::mutex> guard(_connections_mutex);
+    for (Connection& c : _connections) {
+      if (!_accepting || c.client != nullptr) continue;
+      place = &c;
+      c.client = client;
+      break;
+    }
+  }
+  if (place != nullptr) {
+    place->request = new (std::nothrow) AsyncWebServerRequest(_routes, client);
+    if (place->request == nullptr) {
+      std::lock_guard<std::mutex> guard(_connections_mutex);
+      place->client = nullptr;
+      place = nullptr;
+    }
+  }
+  if (place == nullptr) {
+    client->abort();   // a reset, so the browser knows at once and lwIP keeps nothing
+    delete client;
+    return;
+  }
+  place->received = 0;
+  place->limit.begin(millis());
+  place->feeding = place->gone = place->refused = false;
+  client->setRxTimeout(3);
+  // Both in place of the handlers that the request has just installed.
+  client->onData([](void* c, AsyncClient*, void* data, size_t len) {
+    companion_web.receive(*static_cast<Connection*>(c), data, len);
+  }, place);
+  client->onDisconnect([](void* c, AsyncClient*) {
+    Connection& connection = *static_cast<Connection*>(c);
+    // The parser of the library goes on after an abort(), so the request has to stay until it returns.
+    if (connection.feeding) connection.gone = true;
+    else companion_web.release(connection);
+  }, place);
+}
+
+void CompanionWebServer::release(Connection& c) {
+  AsyncWebServerRequest* request = c.request;
+  {
+    std::lock_guard<std::mutex> guard(_connections_mutex);
+    c.request = nullptr;
+    c.client = nullptr;
+  }
+  delete request;   // and the client with it
+}
+
+// Every answer goes through here.
+static void sendText(AsyncWebServerRequest* request, int status, const char* type, const String& text,
+                     const String& cookie = "") {
+  // The library runs our handlers also after it gave up on a broken request. send() would then keep nothing, and the
+  // response would never be deleted.
+  if (request->isSent()) return;
+  auto* response = request->beginResponse(status, type, text);
+  response->addHeader("Cache-Control", "no-store");
+  response->addHeader("X-Content-Type-Options", "nosniff");
+  response->addHeader("X-Frame-Options", "DENY");
+  response->addHeader("Referrer-Policy", "no-referrer");
+  if (cookie.length()) response->addHeader("Set-Cookie", cookie);
+  request->send(response);
+}
+
+static void sendJson(AsyncWebServerRequest* request, int status, const String& json, const String& cookie = "") {
+  sendText(request, status, "application/json", json, cookie);
+}
+
+// The length is known before the first byte of the body is kept. A chunked body has none, and no page sends one.
+static bool bodyTooLarge(AsyncWebServerRequest* request) {
+  return request->contentLength() > MAX_BODY || request->hasHeader("Transfer-Encoding");
+}
+
+static void sendTooLarge(AsyncWebServerRequest* request) {
+  sendJson(request, 413, "{\"ok\":false,\"error\":\"too_large\"}");
+}
+
+static void sendNotFound(AsyncWebServerRequest* request) {
+  sendJson(request, 404, "{\"ok\":false,\"error\":\"not_found\"}");
+}
+
+// Takes every request with a body away from the other handlers, except a login of the right size. The library picks
+// the handler when the headers end, and parses no body for a handler like this one. That matters: its multipart
+// parser writes to a null pointer on some bodies, before any of our checks.
+class BodyLimit : public AsyncWebHandler {
+public:
+  bool canHandle(AsyncWebServerRequest* request) const override {
+    return bodyTooLarge(request) ||
+           (request->contentLength() > 0 &&
+            !CompanionWebRequest::isLoginForm(request->method() == HTTP_POST, request->url().c_str(),
+                                              request->contentType().c_str(), request->multipart()));
+  }
+  void handleRequest(AsyncWebServerRequest* request) override {
+    if (bodyTooLarge(request)) sendTooLarge(request);
+    else sendNotFound(request);
+  }
+};
+
+void CompanionWebServer::receive(Connection& c, void* data, size_t len) {
+  if (c.refused) return;   // answered, and the connection closes when the browser has the answer
+  if (len == 0) return;    // the library would write before the buffer
+  c.received += len;
+  // setRxTimeout() starts again with every packet, so it does not end a request that comes in byte by byte.
+  if (c.received > MAX_REQUEST || !c.limit.take(static_cast<const char*>(data), len) ||
+      (!c.request->isSent() && c.limit.late(millis()))) {
+    c.client->abort();     // calls release()
+    return;
+  }
+  c.feeding = true;
+  (c.request->*requestData())(data, len);
+  if (!c.gone && bodyTooLarge(c.request)) {
+    c.refused = true;
+    if (!c.request->isSent()) {
+      c.request->pause();  // so that the answer goes out now and not after the whole body
+      sendTooLarge(c.request);
+    }
+  }
+  c.feeding = false;
+  if (c.gone) release(c);
+}
+
+// --- Requests, task of the library ---
+
+void CompanionWebServer::login(AsyncWebServerRequest* request) {
+  const auto* param = request->contentType() == CompanionWebRequest::FormType
+                      ? request->getParam("password", true) : nullptr;
+  Token id;
+  unsigned retry = 0;
+  using Reply = CompanionWebLogin<CompanionWebEnv>::Reply;
+  switch (_login.login(param ? param->value().c_str() : "", param ? param->value().length() : 0, id, retry)) {
+    case Reply::Ok:
+      return sendJson(request, 200, OK_JSON, String("mc_session=") + id + "; Path=/; HttpOnly; SameSite=Strict");
+    case Reply::Unavailable:
+      return sendJson(request, 503, "{\"ok\":false,\"error\":\"password_unavailable\"}");
+    case Reply::Locked:
+      return sendJson(request, 429, String("{\"ok\":false,\"error\":\"locked\",\"retry_s\":") + retry + "}");
+    case Reply::BadPassword:
+      return sendJson(request, 401, "{\"ok\":false,\"error\":\"bad_password\"}");
+  }
+}
+
+void CompanionWebServer::logout(AsyncWebServerRequest* request) {
+  Token id;
+  if (CompanionWebAuth::cookie(request->header("Cookie").c_str(), id)) _login.logout(id);
+  sendJson(request, 200, OK_JSON, "mc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+}
+
+void CompanionWebServer::session(AsyncWebServerRequest* request, bool issue_ticket) {
+  if (!_ws_running) return sendJson(request, 503, "{\"ok\":false,\"error\":\"ws_unavailable\"}");
+  using Result = CompanionWebAuth::Result;
+  Token id, ticket;
+  Result result = Result::Denied;
+  if (CompanionWebAuth::cookie(request->header("Cookie").c_str(), id)) {
+    result = _login.session(id, issue_ticket ? &ticket : nullptr);
+  }
+  if (result == Result::Full) return sendJson(request, 429, "{\"ok\":false,\"error\":\"tickets_full\"}");
+  if (result != Result::Ok) return sendJson(request, 401, "{\"ok\":false,\"error\":\"unauthorized\"}");
+
+  JsonDocument doc;
+  doc["ok"] = true;
+  if (issue_ticket) {
+    doc["ticket"] = ticket;
+    doc["ttl_s"] = CompanionWebAuth::TicketSeconds;
+  } else {
+    char node[sizeof(_node)];
+    {
+      std::lock_guard<CompanionWebEnv> guard(_env);
+      memcpy(node, _node, sizeof(node));
+    }
+    doc["ws_port"] = WS_PORT;
+    doc["ws_path"] = WS_PATH;
+    doc["fw"] = _version;
+    doc["node"] = node;   // copied, as a char array
+  }
+  String json;
+  serializeJson(doc, json);
+  sendJson(request, 200, json);
+}
+
+void CompanionWebServer::addRoutes() {
+  _routes = new AsyncWebServer(Port);   // never begun: it only has the routes, _listener takes the connections
+  _routes->addMiddleware([this](AsyncWebServerRequest* request, ArMiddlewareNext next) {
+    const uint32_t address = _address;
+    char hostname[sizeof(_hostname)];
+    {
+      std::lock_guard<CompanionWebEnv> guard(_env);
+      memcpy(hostname, _hostname, sizeof(hostname));
+    }
+    const auto& headers = request->getHeaders();
+    int status = 421;
+    if (request->client()->getLocalAddress() == address) {
+      status = CompanionWebRequest::check(uniqueHeader(headers, "Host"), IPAddress(address).toString().c_str(),
+                                          hostname, Port, Port, request->method() == HTTP_POST, false,
+                                          uniqueHeader(headers, "Origin"), nullptr);
+    }
+    if (status) return sendJson(request, status, "{\"ok\":false,\"error\":\"invalid_request\"}");
+    next();
+  });
+  _routes->addHandler(new BodyLimit());   // before the others
+  _routes->on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
+    sendText(request, 200, "text/plain", "MeshCore companion. This version has no web page yet.\n");
+  });
+  _routes->on(CompanionWebRequest::LoginPath, HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
+  _routes->on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
+  _routes->on(CompanionWebRequest::SessionPath, HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });
+  _routes->on(CompanionWebRequest::TicketPath, HTTP_POST, [this](AsyncWebServerRequest* r) { session(r, true); });
+  _routes->onNotFound(sendNotFound);
+}
+
+#endif

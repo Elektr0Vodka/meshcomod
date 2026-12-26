@@ -33,6 +33,19 @@
 #define WIFI_START_MIN_BLOCK (20 * 1024)
 #endif
 
+// The web client (WITH_COMPANION_WEB). What its HTTP server takes: 8 KB for the task of the library, which stays
+// after the first start, and the routes and connections. Estimates, not measured on a board.
+#ifndef WEB_SERVER_TASK_BYTES
+#define WEB_SERVER_TASK_BYTES (8 * 1024)
+#endif
+#ifndef WEB_SERVER_BYTES
+#define WEB_SERVER_BYTES (8 * 1024)
+#endif
+// To be left over for Wi-Fi and BLE at work when both are up.
+#ifndef WEB_START_MIN_LEFT
+#define WEB_START_MIN_LEFT (16 * 1024)
+#endif
+
 // Whether Wi-Fi and BLE may start, and what to tell the user when one may not.
 //
 // On an ESP32-S3 without PSRAM both drivers share about 200 KB of heap. Neither fails
@@ -106,6 +119,15 @@ namespace RadioStartPolicy {
     if (in.last_start_hung) return Reason::LastStartHung;
     if (in.check_memory && !fits(in.heap, limits)) return Reason::LowMemory;
     return Reason::Running;
+  }
+
+  // Whether the web server may open its port. If BLE is not up, the user can still switch it on, and with too little
+  // memory that hangs. So then its room is left too, also on boards with PSRAM, which start BLE without a check.
+  inline bool webFits(const Heap& heap, bool ble_up, bool task_running, const Limits& ble) {
+    const uint32_t own = WEB_SERVER_BYTES + (task_running ? 0 : WEB_SERVER_TASK_BYTES);
+    const Limits left = ble_up ? Limits{WEB_START_MIN_LEFT, 0} : ble;
+    const uint32_t block = left.min_block > WEB_SERVER_TASK_BYTES ? left.min_block : WEB_SERVER_TASK_BYTES;
+    return fits(heap, {own + left.min_free, block});
   }
 
   // Only a start that worked is worth remembering. A refusal keeps what was saved.

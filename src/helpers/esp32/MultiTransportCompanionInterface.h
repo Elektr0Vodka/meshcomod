@@ -2,6 +2,9 @@
 
 #include "../BaseSerialInterface.h"
 #include "../ArduinoSerialInterface.h"
+#include "../CompanionClientIds.h"
+#include "../CompanionConnectionCounter.h"
+#include "../CompanionTargets.h"
 #include "TCPCompanionServer.h"
 #include "WebSocketCompanionServer.h"
 #ifdef BLE_PIN_CODE
@@ -12,11 +15,6 @@
 #ifndef TCP_COMPANION_DEFAULT_PORT
 #define TCP_COMPANION_DEFAULT_PORT  5000
 #endif
-
-// Reply target: -1 = USB, -2 = BLE (when BLE_PIN_CODE), 0..N = TCP client index, 100+ = WebSocket client index
-#define REPLY_TARGET_USB   (-1)
-#define REPLY_TARGET_BLE   (-2)
-#define REPLY_TARGET_WS_0  100
 
 // Implements BaseSerialInterface for simultaneous USB + TCP companion connections.
 // One shared protocol handler; responses go to originating client, optionally broadcast to all.
@@ -66,6 +64,19 @@ public:
 
   void setBroadcastResponses(bool enable) { _broadcast = enable; }
 
+#ifdef WITH_COMPANION_WEB
+  /** Null: no browser is let in. */
+  void setBrowserGate(WebSocketBrowserGate* gate) { _ws.setBrowserGate(gate); }
+  void setRequireTicket(bool on) override { _ws.setRequireTicket(on); }
+  /** `prepare` runs at the end of prepareForHttpOta(), `restore` at the end of restoreAfterHttpOta(). */
+  void setHttpOtaHooks(void (*prepare)(), void (*restore)()) {
+    _ota_prepare_hook = prepare;
+    _ota_restore_hook = restore;
+  }
+  bool isBrowserTarget(int target) const override { return Targets::isBrowser(target); }
+  bool isBrowserClientId(const char* id) const override { return Targets::isBrowserId(id); }
+#endif
+
   void enable() override;
   void disable() override;
   bool isEnabled() const override { return _isEnabled; }
@@ -75,7 +86,14 @@ public:
   bool isConnected() const override;
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
-  size_t writeFrameToAll(const uint8_t src[], size_t len) override;
+#ifdef BLE_PIN_CODE
+  size_t writeFrameOrRefuse(const uint8_t src[], size_t len) override {
+    return _last_reply_target == REPLY_TARGET_BLE && _ble_begun && _ble_enabled ? _ble.writeFrameOrRefuse(src, len)
+                                                                                : writeFrame(src, len);
+  }
+#endif
+  size_t writeFrameToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Bulk); }
+  size_t writeSmallPushToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Reply); }
   bool companionUnsolicitedPushesBroadcastToAll() const override { return _broadcast; }
   size_t checkRecvFrame(uint8_t dest[]) override;
 
@@ -85,11 +103,29 @@ public:
   int getReplyTarget() const override { return _last_reply_target; }
   void setReplyTarget(int target) override { _last_reply_target = target; }
 
+  uint32_t getConnectionId(int target) const override;
+  bool isWriteBusyFor(int target) const override;
+  // TCP and WebSocket, but not browsers: the main loop empties their queue.
+  bool drainsByItself(int target) const override { return target >= 0 && !Targets::isBrowser(target); }
+  bool isClientIdConnected(const char* id) const override;
+  bool gotLastBroadcast(const char* id, bool all_ok) const override;
+
 private:
+  using Targets = CompanionTargets<TCP_COMPANION_MAX_CLIENTS, WS_COMPANION_MAX_CLIENTS, WS_BROWSER_MAX_CLIENTS>;
+  // Id the client set on its current connection, else the default id of the target.
+  void _clientIdFor(int target, char* dest, size_t max_len) const;
+  bool _isConnectedAs(int target, const char* id) const;
+  void _onFrameFrom(int target);
+  size_t _writeToAll(const uint8_t src[], size_t len, FrameKind kind);
 #ifdef BLE_PIN_CODE
+  bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
+  void _trackBleConnection();
   RadioStartPolicy::Reason launchBle(char* name, bool at_boot, bool check_memory);
 #endif
-  int _clientIdSlot() const;
+#ifdef WITH_COMPANION_WEB
+  void (*_ota_prepare_hook)() = nullptr;
+  void (*_ota_restore_hook)() = nullptr;
+#endif
   static const size_t _max_client_id_len = 32;
 
   ArduinoSerialInterface _usb;
@@ -117,6 +153,8 @@ private:
   char _ble_prefix[24];
   char _ble_name[48];
   uint32_t _ble_pin_code;
+  CompanionConnectionCounter _ble_conn;   // see _trackBleConnection()
 #endif
-  char _client_ids[2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS][_max_client_id_len];  // usb, [ble], tcp0.., ws0..
+  CompanionClientIds<Targets::SLOTS, _max_client_id_len> _client_ids;
+  uint32_t _got_broadcast = 0;   // bit per slot whose client took the last writeFrameToAll(), never set for browsers
 };

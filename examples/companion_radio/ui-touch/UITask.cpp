@@ -6545,7 +6545,7 @@ static void actionSheetPingCb(lv_event_t* e) {
    * guest; subsequent REQs from this device then decrypt cleanly. The
    * follow-up STATUS REQ also registers _ui_pending_status so the reply
    * routes back via UITask::onPingReply (not eaten by the companion-serial
-   * pending_status branch). */
+   * client match in onContactResponse). */
   int r = the_mesh.sendStatusPingWithGuestLoginForUI(c);
   if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
     copyUtf8ReplacingMissingGlyphs(&g_font_14, s_ui_ping_target_name,

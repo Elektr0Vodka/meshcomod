@@ -30,7 +30,13 @@
 #include <SPIFFS.h>
 #endif
 
+#include "CompanionBrowserPolicy.h"
 #include "CompanionFilter.h"
+#include "CompanionFrame.h"
+#include "CompanionContactLists.h"
+#include "CompanionHistoryCursor.h"
+#include "CompanionPendingReplies.h"
+#include "CompanionProtoTable.h"
 #include "FullCapture.h"
 #include "DataStore.h"
 #include <helpers/CompanionNodePrefs.h>
@@ -79,7 +85,11 @@
 #define HISTORY_RING_SIZE 128
 #endif
 #ifndef MAX_HISTORY_CLIENTS
+#ifdef WITH_COMPANION_WEB
+#define MAX_HISTORY_CLIENTS 16   // up to 9 can be connected, and every browser has its own id
+#else
 #define MAX_HISTORY_CLIENTS 8
+#endif
 #endif
 #ifndef MAX_CLIENT_ID_LEN
 #define MAX_CLIENT_ID_LEN 31
@@ -104,6 +114,12 @@
 // Copied from simple_repeater
 #define CTL_TYPE_NODE_DISCOVER_REQ      0x80
 #define CTL_TYPE_NODE_DISCOVER_RESP     0x90
+
+static const int COMPANION_MAX_SESSIONS = 10;       // USB, BLE, 3 TCP, 4 WebSocket, touch screen
+static const int COMPANION_TARGET_UI = -100;        // touch screen, not a transport
+static const int COMPANION_TARGET_UI_GUEST = -101;  // guest login ahead of a touch screen request, its reply is ignored
+static const int COMPANION_MAX_PENDING = COMPANION_MAX_SESSIONS + 1;   // one more for that guest login
+static const uint32_t PENDING_NODE_MATCH_MAX_AGE_MILLIS = 2 * 60 * 1000UL;
 
 struct AdvertPath {
   uint8_t pubkey_prefix[7];
@@ -297,7 +313,7 @@ protected:
   static const uint8_t MESHCOMOD_PUB_KEY_PREFIX[6];
   void getMeshcomodContact(ContactInfo& dest);
   bool isMeshcomodRecipient(const uint8_t* pub_key_prefix_6) const;
-  bool handleMeshcomodCommand(const char* text, int text_len);
+  bool handleMeshcomodCommand(const char* text, int text_len, CliOrigin origin);
   void pushMeshcomodReply(const char* text, bool immediate_current = false);
   /** `ota url` / `ota update`: download and flash an app image, with the Wi-Fi control-session rules. */
   void runCompanionHttpOta(const char* url);
@@ -353,8 +369,11 @@ protected:
   bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
 
-  void clearPendingReqs() {
-    pending_login = pending_status = pending_telemetry = pending_discovery = pending_req = 0;
+  /** First 4 bytes of the public key, used to match a remote reply to its request. */
+  static uint32_t nodePrefix(const ContactInfo& contact) {
+    uint32_t node;
+    memcpy(&node, contact.id.pub_key, 4);
+    return node;
   }
 
 public:
@@ -367,9 +386,6 @@ public:
    *  Returns the MSG_SEND_* result code. */
   int sendStatusPingForUI(ContactInfo& recipient) {
     uint32_t tag = 0, est = 0;
-    /* Clear any stale serial-side status pending so the legacy match doesn't
-     * eat our reply before the UI hook sees it. */
-    pending_status = 0;
     int r = sendRequest(recipient, REQ_TYPE_GET_STATUS, tag, est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
       memcpy(&_ui_pending_status, recipient.id.pub_key, 4);
@@ -377,6 +393,17 @@ public:
       _ui_pending_tag  = tag;   // request tag, reflected by the repeater
     }
     return r;
+  }
+
+  /** Guest login that goes ahead of a touch UI request. Recorded, so that its
+   *  reply is not taken for the status reply an app waits for. There is one
+   *  entry for all nodes: a guest login to another node replaces it. */
+  void sendGuestLoginForUI(ContactInfo& recipient) {
+    uint32_t est = 0;
+    int r = sendLogin(recipient, "", est);
+    if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
+      _pending.set({COMPANION_TARGET_UI_GUEST, 1}, PendingKind::Login, nodePrefix(recipient), 0, millis());
+    }
   }
 
   /** Same as sendStatusPingForUI, but sends an unauthenticated guest LOGIN
@@ -389,22 +416,20 @@ public:
    *  No-op if the LOGIN packet pool is empty; falls through to send the
    *  STATUS REQ anyway so a repeater that already knows us still replies. */
   int sendStatusPingWithGuestLoginForUI(ContactInfo& recipient) {
-    uint32_t login_est = 0;
-    sendLogin(recipient, "", login_est);
+    sendGuestLoginForUI(recipient);
     return sendStatusPingForUI(recipient);
   }
 
   /** Same chained-login flavour for telemetry — repeaters and sensors also
    *  require ACL membership for REQ_TYPE_GET_TELEMETRY_DATA. */
   int sendTelemetryRequestWithGuestLoginForUI(ContactInfo& recipient) {
-    uint32_t login_est = 0;
-    sendLogin(recipient, "", login_est);
+    sendGuestLoginForUI(recipient);
     return sendTelemetryRequestForUI(recipient);
   }
 
   /** Admin login for the touch UI repeater admin console.
    *  Sends a sendLogin with the given password (empty = guest), records
-   *  pending_login so onContactResponse's existing login branch can route
+   *  it in _pending so onContactResponse's existing login branch can match
    *  the response. The same branch now also fires
    *  AbstractUITask::onAdminLoginResult so the UI can flip from "logging
    *  in…" to "logged in" (or "failed"). */
@@ -412,7 +437,7 @@ public:
     uint32_t est = 0;
     int r = sendLogin(recipient, password ? password : "", est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
-      memcpy(&pending_login, recipient.id.pub_key, 4);
+      _pending.set({COMPANION_TARGET_UI, 1}, PendingKind::Login, nodePrefix(recipient), 0, millis());
     }
     // Diagnostic (room-server login trace): which contact/type we sent the login
     // to and the send result. Pair with the "[ROOM] login resp" line in
@@ -583,7 +608,6 @@ public:
    *  Returns the MSG_SEND_* result code. */
   int sendTelemetryRequestForUI(ContactInfo& recipient) {
     uint32_t tag = 0, est = 0;
-    pending_telemetry = 0;
     int r = sendRequest(recipient, REQ_TYPE_GET_TELEMETRY_DATA, tag, est);
     if (r == MSG_SEND_SENT_FLOOD || r == MSG_SEND_SENT_DIRECT) {
       memcpy(&_ui_pending_status, recipient.id.pub_key, 4);
@@ -758,14 +782,17 @@ private:
   int getFromOfflineQueue(uint8_t frame[]);
   /** Appends frame to ring; returns assigned seq, or 0 if rejected. */
   uint32_t addToHistoryRing(const uint8_t frame[], int len);
-  /** Get next history frame for client. If do_advance is false, does not advance last_delivered_seq (call commitHistoryForClient after successful write). */
-  int getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq = nullptr, bool do_advance = true);
+  /** Get next history frame for client. Call commitHistoryForClient(*out_seq) once it is written: until then it counts as not delivered.
+   *  Entries before it that a sync never sends are skipped for good. */
+  int getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq = nullptr);
   void commitHistoryForClient(const char* client_id, uint32_t seq);
-  /** After a successful V3 live broadcast, bump sync watermarks for clients that understand V3 on the wire (target_ver >= 3 or unknown 0xFF).
+  /** Right after a V3 live broadcast (all_ok: it reached everyone), bump sync watermarks for clients that understand V3 on the wire (target_ver >= 3 or unknown 0xFF).
    *  Legacy apps (CMD_DEVICE_QUERY second byte < 3) are skipped so CMD_SYNC_NEXT_MESSAGE can still deliver adapted 7/8 they never got from live 16/17. */
-  void advanceHistoryClientsAfterV3Broadcast(uint32_t seq);
+  void advanceHistoryClientsAfterV3Broadcast(uint32_t seq, bool all_ok);
   void setClientTargetVer(const char* client_id, uint8_t target_ver);
   uint8_t getClientTargetVer(const char* client_id) const;
+  // Entry to write to, nullptr if every place belongs to a connected client.
+  CompanionProtoState* protoStateFor(const char* client_id);
   void setClientAppName(const char* client_id, const char* app_name);
   bool shouldAdvanceClientAfterV3Broadcast(const char* client_id) const;
   int adaptHistoryFrameForClient(const char* client_id, const uint8_t src[], int src_len, uint8_t dest[]) const;
@@ -778,11 +805,35 @@ private:
   }
 
   void checkCLIRescueCmd();
-  bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
+  /** `origin` is null for a command from the mesh. Not to be told from sender_timestamp, which the sender chooses. */
+  bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply, const CliOrigin* origin);
+#ifdef WITH_COMPANION_WEB
+  bool handleWebCommand(const char* command, CliOrigin origin, char* reply, size_t size);
+  /** For the client whose command is being handled only: never logged, broadcast or kept in the history. */
+  void pushPrivateReply(const char* text);
+  bool sendPrivateReply();   // true if this was the answer to its sync
+#endif
   bool handleRadioCommand(const char* command, char* reply);
   bool printSharedCliReply();
   void checkSerialInterface();
+  void sendNextContact(CompanionContactList<ContactsIterator>& list);
+  size_t writeContactWithRetry(const CompanionContactList<ContactsIterator>& list, const ContactInfo& contact);
   bool isValidClientRepeatFreq(uint32_t f) const;
+
+  /** The client whose command is being handled. */
+  CompanionClientRef currentClient() const;
+  /** True while a command of a browser is being handled. Always false without the web client. */
+  bool isFromBrowser() const {
+#ifdef WITH_COMPANION_WEB
+    return _serial->isBrowserTarget(_serial->getReplyTarget());
+#else
+    return false;
+#endif
+  }
+  /** False once this connection has ended, also if a new client took its place. */
+  bool isClientConnected(const CompanionClientRef& who) const;
+  /** Write to this client only. Returns 0 if it has left, or if it is the touch screen. */
+  size_t writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len);
 
   // helpers, short-cuts
   void saveChannels() { _store->saveChannels(this); }
@@ -790,12 +841,10 @@ private:
 
   DataStore* _store;
   NodePrefs _prefs;
-  uint32_t pending_login;
-  uint32_t pending_status;
-  uint32_t pending_telemetry, pending_discovery;   // pending _TELEMETRY_REQ
-  uint32_t pending_req;   // pending _BINARY_REQ
+  CompanionPendingReplies<COMPANION_MAX_PENDING> _pending;           // remote requests, one per client
+  CompanionPendingReplies<COMPANION_MAX_SESSIONS> _pending_traces;   // apart, so a trace does not cancel a request
   /** UI-side ping tracker: holds first 4 bytes of recipient pub_key when the
-   *  touch UI fired a status request. Independent from `pending_status` so it
+   *  touch UI fired a status request. Independent from `_pending` so it
    *  doesn't collide with the companion-serial workflow. */
   uint32_t _ui_pending_status;
   /** Which UI-side request is in flight against `_ui_pending_status` —
@@ -815,17 +864,14 @@ private:
   AbstractUITask* _ui;
   Listener* _listener;
 
-  ContactsIterator _iter;
-  uint32_t _iter_filter_since;
-  uint32_t _most_recent_lastmod;
-  uint32_t _contact_send_index;  // temporary diagnostic: index of CONTACT sent
-  int _contact_list_reply_target;  // reply target for this contact list (so CONTACT/END go to same client as START)
+  CompanionContactLists<ContactsIterator, COMPANION_MAX_SESSIONS> _contact_lists;   // lists being sent, one per client
   uint32_t _active_ble_pin;
-  bool _iter_started;
   bool _cli_rescue;
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
 #ifdef WITH_MQTT_BRIDGE
   char cli_command[161];   // broker hostnames and tokens run long
+#elif defined(WITH_COMPANION_WEB)
+  char cli_command[128];   // `set web.password ` and 64 bytes
 #else
   char cli_command[80];
 #endif
@@ -863,19 +909,27 @@ private:
     char client_id[MAX_CLIENT_ID_LEN + 1];
     uint32_t last_delivered_seq;
   };
-  struct ClientProtoState {
-    char client_id[MAX_CLIENT_ID_LEN + 1];
-    uint8_t target_ver;
-    bool prefer_live_advance;
-  };
   HistoryEntry history_ring[HISTORY_RING_SIZE];
   int history_count;
   int history_head;
   uint32_t history_next_seq;
   ClientHistoryState history_clients[MAX_HISTORY_CLIENTS];
   int history_num_clients;
-  ClientProtoState proto_clients[MAX_HISTORY_CLIENTS];
-  int proto_num_clients;
+#ifdef WITH_COMPANION_WEB
+  CompanionQueuedSyncs<COMPANION_MAX_SESSIONS> _queued_syncs;
+
+  // The reply to a password command in the Meshcomod chat. It waits here for the next sync of the client that asked,
+  // because history_ring goes to every client.
+  struct PrivateReply {
+    CompanionClientRef who;
+    uint32_t since_ms;
+    int len = 0;   // 0: none
+    uint8_t frame[MAX_FRAME_SIZE];
+  } _private_reply;
+#endif
+  CompanionProtoTable<MAX_HISTORY_CLIENTS> proto_clients;
+  static_assert(sizeof(CompanionProtoState::client_id) == MAX_CLIENT_ID_LEN + 1,
+                "client ids must be cut at the same length in both tables");
 
   struct AckTableEntry {
     unsigned long msg_sent;
@@ -906,10 +960,11 @@ private:
   uint32_t _ui_trace_ping_tag = 0;
 };
 
-#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && defined(WITH_MQTT_BRIDGE)
-  // MQTT builds need internal RAM for Wi-Fi and the TLS broker slots, so the mesh
-  // object (contacts, offline queue, frame buffers) lives in PSRAM instead. It is
-  // constructed at the start of setup(), because PSRAM is only up after static init.
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && (defined(WITH_MQTT_BRIDGE) || defined(WITH_COMPANION_WEB))
+  // MQTT builds need internal RAM for Wi-Fi and the TLS broker slots, web builds for the
+  // browser connections, so the mesh object (contacts, offline queue, frame buffers) lives
+  // in PSRAM instead. It is constructed at the start of setup(), because PSRAM is only up
+  // after static init.
   #define COMPANION_MESH_IN_PSRAM 1
 extern MyMesh* g_companion_mesh;
 #define the_mesh (*g_companion_mesh)

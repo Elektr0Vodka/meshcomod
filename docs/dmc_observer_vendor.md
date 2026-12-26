@@ -29,7 +29,8 @@ plus DMC's patched `lib/PsychicMqttClient`. Left out on purpose: DMC's
 DMC's manifest OTA and the GPS guard.
 
 The vendored `.cpp` files are kept out of `[arduino_base]` and added back only by
-`[mqtt_observer]`, so no other env compiles them. The DMC native test suites
+`[mqtt_observer]`, so no other env compiles them (except `ESP32TcpBindReuse.cpp`,
+which `[port80_reuse]` adds for the web client). The DMC native test suites
 for this code (`test/test_mqtt_*`, `test/test_observer_*`, `test/test_network_*`,
 `test/test_ntp_validation`, `test/test_wifi_*`) are copied unchanged.
 
@@ -48,5 +49,6 @@ at it.
 | `0002-external-network-link.patch` | With `NETWORK_LINK_EXTERNAL_WIFI`, `activeNetworkLink()` returns `externalNetworkLink()`, a passive `ExternalWiFiNetworkLink` added to `NetworkLink.cpp` (it reuses that file's private base class for outage, DNS and diagnostics). It never starts, stops or reconnects Wi-Fi: the companion's own Wi-Fi manager stays the owner. |
 | `0003-slot-cap-and-skipped.patch` | `MQTTBridge::setActiveSlotCap()` lowers the active slot limit at run time (fewer slots while BLE is on, on boards without PSRAM), and `getSkippedPublishes()` exposes the count for SNMP `.3.3.0`. |
 | `0004-mqttprefs-include-and-no-alerts.patch` | `MQTTBridge.h` includes `MQTTPrefsStorage.h` itself (DMC gets it through its larger `CommonCLI.h`). With `OBSERVER_NO_FAULT_ALERTS` the `AlertReporter` class compiles out (it needs the repeater's prefs); the banned-channel helpers the observer CLI uses stay. |
+| `0005-tcp-bind-reuse-guard.patch` | Gives `ESP32TcpBindReuse.cpp` its guard, in place of the one the script adds to the other files: builds with `WITH_COMPANION_WEB` use it too, for port 80. |
 
 The vendored code also uses a few small core APIs that DMC added and this tree now has too: `StrHelper::stripSurroundingQuotes`, `mesh::Radio::getPacketsRecvErrors()` (virtual, the RadioLib wrapper already had it), `mesh::Dispatcher::getErrFlags()`, and `MainBoard::otaFromManifest` / `otaCheck` (defaults answer "not supported").

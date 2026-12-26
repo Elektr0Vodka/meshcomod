@@ -322,6 +322,29 @@ TEST(DeadLinkReboot, CountsAcrossTheMillisWrap) {
   EXPECT_FALSE(deadLinkRebootDue(in));
 }
 
+// The web server must leave BLE its room, or `ble on` hangs later.
+TEST(WebServerStart, LeavesRoomForBleThatIsOff) {
+  const Limits ble{60000, 30000};
+  const uint32_t own = WEB_SERVER_BYTES + WEB_SERVER_TASK_BYTES;
+  EXPECT_TRUE(webFits({own + 60000, 30000}, false, false, ble));
+  EXPECT_FALSE(webFits({own + 59999, 30000}, false, false, ble));
+  EXPECT_FALSE(webFits({own + 60000, 29999}, false, false, ble));
+}
+
+TEST(WebServerStart, NeedsLessOnceBleIsUp) {
+  const Limits ble{60000, 30000};
+  const uint32_t need = WEB_SERVER_BYTES + WEB_SERVER_TASK_BYTES + WEB_START_MIN_LEFT;
+  EXPECT_TRUE(webFits({need, WEB_SERVER_TASK_BYTES}, true, false, ble));
+  EXPECT_FALSE(webFits({need - 1, WEB_SERVER_TASK_BYTES}, true, false, ble));
+  EXPECT_FALSE(webFits({need, WEB_SERVER_TASK_BYTES - 1}, true, false, ble));
+}
+
+TEST(WebServerStart, DoesNotCountTheTaskTwiceWhenItOpensAgain) {
+  const Limits ble{60000, 30000};
+  EXPECT_TRUE(webFits({WEB_SERVER_BYTES + 60000, 30000}, false, true, ble));
+  EXPECT_FALSE(webFits({WEB_SERVER_BYTES + 60000, 30000}, false, false, ble));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

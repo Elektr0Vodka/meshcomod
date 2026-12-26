@@ -24,8 +24,12 @@ namespace SerialCliRouting {
 
   inline bool lineIsStale(uint32_t idle_ms) { return idle_ms >= kStaleLineMs; }
 
-  // True for a line that stores what follows in flash as SSID or password.
+  // True for a line that stores what follows in flash as SSID or password. That includes the password of the web
+  // client, in builds that have it.
   inline bool isWifiValueLine(const char* partial) {
+#ifdef WITH_COMPANION_WEB
+    if (strncmp(partial, "set web.password ", 17) == 0) return true;
+#endif
     return strncmp(partial, "set wifi.ssid ", 14) == 0 || strncmp(partial, "set wifi.pwd ", 13) == 0;
   }
 
@@ -62,7 +66,11 @@ namespace SerialCliRouting {
   inline bool continuesLine(const char* partial, int next, uint32_t idle_ms) {
     if (partial[0] == '\0' || lineIsStale(idle_ms)) return false;
     if (next == '<' && !isLiteralAngle(partial, idle_ms)) return false;
-    static const char* const starts[] = { "set ", "get ", "wifi." };
+    static const char* const starts[] = { "set ", "get ", "wifi.",
+#ifdef WITH_COMPANION_WEB
+                                          "web.",   // web.password reset
+#endif
+                                        };
     const size_t len = strlen(partial);
     for (const char* start : starts) {
       const size_t n = strlen(start);

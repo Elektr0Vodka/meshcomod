@@ -1,5 +1,6 @@
 #include "MyMesh.h"
 #include <helpers/CompanionBattery.h>
+#include <helpers/CompanionOtaLine.h>
 #include <helpers/CompanionTelemetry.h>
 
 #include <Arduino.h> // needed for PlatformIO
@@ -18,6 +19,9 @@
 #include <helpers/WifiCredentialText.h>
 #include "CompanionSNMP.h"
 #include "CompanionMqtt.h"
+#ifdef WITH_COMPANION_WEB
+#include "CompanionWebServer.h"
+#endif
 #ifdef ESP32
 #if defined(WIFI_SSID) || defined(MULTI_TRANSPORT_COMPANION)
 #include <WiFi.h>
@@ -229,6 +233,15 @@ static const char* kMeshcomodHelpMsg =
   "ble on\n"
   "ble off\n"
   "ble status\n"
+#ifdef WITH_COMPANION_WEB
+  "get ws.auth\n"
+  "set ws.auth <open|ticket>\n"
+  "get web.status\n"
+  "set web.enabled <0|1>\n"
+  "get web.password\n"
+  "set web.password <new>\n"
+  "web.password reset\n"
+#endif
   "mac";
 
 // Factory MAC of one interface as "AA:BB:CC:DD:EE:FF", or "n/a" when the board has no such
@@ -313,6 +326,26 @@ void MyMesh::writeDisabledFrame() {
   _serial->writeFrame(buf, 1);
 }
 
+CompanionClientRef MyMesh::currentClient() const {
+  int target = _serial->getReplyTarget();
+  return { target, _serial->getConnectionId(target) };
+}
+
+bool MyMesh::isClientConnected(const CompanionClientRef& who) const {
+  return who.conn != 0 && _serial->getConnectionId(who.target) == who.conn;
+}
+
+size_t MyMesh::writeFrameToClient(const CompanionClientRef& who, const uint8_t* frame, size_t len) {
+  if (who.target == COMPANION_TARGET_UI || who.target == COMPANION_TARGET_UI_GUEST) return 0;
+  if (!isClientConnected(who)) return 0;   // left, the slot may have a new client
+
+  int prev_target = _serial->getReplyTarget();
+  _serial->setReplyTarget(who.target);
+  size_t written = _serial->writeFrame(frame, len);
+  _serial->setReplyTarget(prev_target);
+  return written;
+}
+
 size_t MyMesh::writeContactRespFrame(uint8_t code, const ContactInfo &contact, bool to_all) {
   int i = 0;
   out_frame[i++] = code;
@@ -361,7 +394,7 @@ bool MyMesh::isMeshcomodRecipient(const uint8_t* pub_key_prefix_6) const {
 static void (*s_terminal_sink)(const char*) = nullptr;
 void MyMesh::setTerminalSink(void (*cb)(const char*)) { s_terminal_sink = cb; }
 void MyMesh::runLocalCli(const char* cmd) {
-  if (cmd && *cmd) handleMeshcomodCommand(cmd, (int)strlen(cmd));
+  if (cmd && *cmd) handleMeshcomodCommand(cmd, (int)strlen(cmd), CliOrigin::Screen);
 }
 
 void MyMesh::pushMeshcomodReply(const char* text, bool immediate_current) {
@@ -422,11 +455,57 @@ void MyMesh::pushMeshcomodReply(const char* text, bool immediate_current) {
     addToHistoryRing(out_frame, j);
     if (_serial->isConnected()) {
       uint8_t tickle[1] = { PUSH_CODE_MSG_WAITING };
-      _serial->writeFrameToAll(tickle, 1);
+      _serial->writeSmallPushToAll(tickle, 1);
     }
     pos += take;
   }
 }
+
+#ifdef WITH_COMPANION_WEB
+void MyMesh::pushPrivateReply(const char* text) {
+  PrivateReply& r = _private_reply;
+  r.who = currentClient();
+  r.since_ms = millis();
+  // The same frame as in pushMeshcomodReply().
+  int j = 0;
+  r.frame[j++] = RESP_CODE_CONTACT_MSG_RECV_V3;
+  r.frame[j++] = 0;
+  r.frame[j++] = 0;
+  r.frame[j++] = 0;
+  memcpy(&r.frame[j], MESHCOMOD_PUB_KEY_PREFIX, 6);
+  j += 6;
+  r.frame[j++] = 0xFF;
+  r.frame[j++] = TXT_TYPE_PLAIN;
+  uint32_t ts = getRTCClock()->getCurrentTimeUnique();
+  if (ts <= s_meshcomod_last_reply_ts) ts = s_meshcomod_last_reply_ts + 1;
+  s_meshcomod_last_reply_ts = ts;
+  memcpy(&r.frame[j], &ts, 4);
+  j += 4;
+  const size_t len = strnlen(text, sizeof(r.frame) - j);
+  memcpy(&r.frame[j], text, len);
+  r.len = j + len;
+
+  const uint8_t tickle[1] = { PUSH_CODE_MSG_WAITING };
+  _serial->writeFrame(tickle, sizeof(tickle));
+}
+
+bool MyMesh::sendPrivateReply() {
+  PrivateReply& r = _private_reply;
+  if (r.len == 0) return false;
+  const bool expired = (uint32_t)(millis() - r.since_ms) > 60000 || !isClientConnected(r.who);
+  if (!expired) {
+    if (!sameClient(r.who, currentClient())) return false;
+    char client_id[MAX_CLIENT_ID_LEN + 1];
+    _serial->getCurrentClientId(client_id, sizeof(client_id));
+    uint8_t adapted[MAX_FRAME_SIZE];
+    const size_t len = adaptHistoryFrameForClient(client_id, r.frame, r.len, adapted);
+    if (_serial->writeFrame(adapted, len) != len) return true;   // no room: the client asks again
+  }
+  memset(r.frame, 0, sizeof(r.frame));
+  r.len = 0;
+  return !expired;
+}
+#endif
 
 void MyMesh::runCompanionHttpOta(const char* url) {
 #ifdef ESP32
@@ -509,7 +588,7 @@ static const char* wifiStateText(RadioStartPolicy::Reason reason) {
 }
 #endif
 
-bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
+bool MyMesh::handleMeshcomodCommand(const char* text, int text_len, CliOrigin origin) {
   if (!text || text_len <= 0) {
     pushMeshcomodReply(kMeshcomodHelpMsg);
     return true;
@@ -555,6 +634,20 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     pushMeshcomodReply(kMeshcomodHelpMsg);
     return true;
   }
+
+#ifdef WITH_COMPANION_WEB
+  {
+    char r[CompanionWebServer::MaxReply];
+    if (handleWebCommand(p, origin, r, sizeof(r))) {   // before the "get" and "set" below, which take everything
+      // The screen is no client. It only ever gets a refusal here.
+      if (isWebPasswordCommand(parseWebCommand(p).cmd) && origin != CliOrigin::Screen) pushPrivateReply(r);
+      else pushMeshcomodReply(r);
+      return true;
+    }
+  }
+#else
+  (void)origin;
+#endif
 
   // ---- Native MeshCore CLI commands (on-device terminal) ----
   auto isCmd = [](const char* s, const char* name) -> bool {
@@ -778,9 +871,19 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
         return true;
       }
 #endif
+#ifdef WITH_COMPANION_WEB
+      // The update page takes port 80 and keeps it until a restart.
+      companion_web.suspend(WebPortHold::UpdatePage);
+#endif
       if (board.startOTAUpdate(_prefs.node_name, reply)) {
+#ifdef WITH_COMPANION_WEB
+        if (strncmp(reply, "ERR:", 4) == 0) companion_web.resume(WebPortHold::UpdatePage);
+#endif
         pushMeshcomodReply(reply);
       } else {
+#ifdef WITH_COMPANION_WEB
+        companion_web.resume(WebPortHold::UpdatePage);
+#endif
         pushMeshcomodReply("ERR: OTA not supported in this build");
       }
       return true;
@@ -1208,34 +1311,11 @@ static uint32_t getMessageTimestampFromFrame(const uint8_t* buf, int len) {
 }
 
 // Delivers history to client for sync. Includes channel messages (0x08, 0x11); clients without channel support should skip those frame types.
-int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq, bool do_advance) {
-  if (history_count <= 0) return 0;
+int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq) {
   const char* cid = (client_id && client_id[0]) ? client_id : "";
-
-  // Find or create client state
-  int slot = -1;
-  for (int i = 0; i < history_num_clients; i++) {
-    if (clientIdEqual(history_clients[i].client_id, cid)) {
-      slot = i;
-      break;
-    }
-  }
-  if (slot < 0) {
-    if (history_num_clients >= MAX_HISTORY_CLIENTS) {
-      // Full (every browser running the web client keeps its own cursor): reuse the
-      // cursor that is furthest behind, the client least recently synced, instead of
-      // never syncing a new one again. That client just starts from the oldest kept message.
-      slot = 0;
-      for (int i = 1; i < history_num_clients; i++)
-        if (history_clients[i].last_delivered_seq < history_clients[slot].last_delivered_seq) slot = i;
-    } else {
-      slot = history_num_clients++;
-    }
-    strncpy(history_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
-    history_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    history_clients[slot].last_delivered_seq = history_next_seq > (uint32_t)history_count
-      ? history_next_seq - (uint32_t)history_count : 0;
-  }
+  int slot = companionHistoryCursor(history_clients, history_num_clients, MAX_HISTORY_CLIENTS, cid, history_next_seq,
+                                    (uint32_t)history_count,
+                                    [this](const char* id) { return _serial->isClientIdConnected(id); });
 
   uint32_t last = history_clients[slot].last_delivered_seq;
   int tail = (history_head - history_count + HISTORY_RING_SIZE) % HISTORY_RING_SIZE;
@@ -1252,13 +1332,13 @@ int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], 
         code == RESP_CODE_CHANNEL_MSG_RECV ||
         code == RESP_CODE_CHANNEL_MSG_RECV_V3;
       if (!is_sync_message) {
-        if (do_advance) history_clients[slot].last_delivered_seq = e.seq;
+        // Never sent by a sync, so it must not count as outstanding either (see companionHistoryAdvance).
+        history_clients[slot].last_delivered_seq = e.seq;
         last = e.seq;
         continue;
       }
       memcpy(frame, e.buf, e.len);
       if (out_seq) *out_seq = e.seq;
-      if (do_advance) history_clients[slot].last_delivered_seq = e.seq;
       return e.len;
     }
   }
@@ -1276,72 +1356,44 @@ void MyMesh::commitHistoryForClient(const char* client_id, uint32_t seq) {
   }
 }
 
-void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq) {
-  for (int i = 0; i < history_num_clients; i++) {
-    if (!shouldAdvanceClientAfterV3Broadcast(history_clients[i].client_id))
-      continue;
-    if (seq > history_clients[i].last_delivered_seq)
-      history_clients[i].last_delivered_seq = seq;
-  }
+void MyMesh::advanceHistoryClientsAfterV3Broadcast(uint32_t seq, bool all_ok) {
+  // A client that is away or had no room did not get the broadcast, so it must get the message at its next sync.
+  // Until its CMD_APP_START a new connection counts under its default id. A client that names itself
+  // therefore gets a message broadcast in that short time twice: better than losing one.
+  companionHistoryAdvance(history_clients, history_num_clients, seq, [this, all_ok](const char* id) {
+#ifdef WITH_COMPANION_WEB
+    if (_serial->isBrowserClientId(id)) return false;   // got no live copy, see browserGetsBroadcast()
+#endif
+    return shouldAdvanceClientAfterV3Broadcast(id) && _serial->gotLastBroadcast(id, all_ok);
+  });
+}
+
+CompanionProtoState* MyMesh::protoStateFor(const char* client_id) {
+  return proto_clients.findOrAdd(client_id, [this](const char* id) { return _serial->isClientIdConnected(id); });
 }
 
 void MyMesh::setClientTargetVer(const char* client_id, uint8_t target_ver) {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      proto_clients[i].target_ver = target_ver;
-      return;
-    }
-  }
-  if (proto_num_clients < MAX_HISTORY_CLIENTS) {
-    int slot = proto_num_clients++;
-    strncpy(proto_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
-    proto_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    proto_clients[slot].target_ver = target_ver;
-    proto_clients[slot].prefer_live_advance = false;
-  }
+  CompanionProtoState* state = protoStateFor(client_id);
+  if (state) state->target_ver = target_ver;
 }
 
 uint8_t MyMesh::getClientTargetVer(const char* client_id) const {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      return proto_clients[i].target_ver;
-    }
-  }
+  const CompanionProtoState* state = proto_clients.find(client_id);
   // Unknown clients default to modern format.
-  return 0xFF;
+  return state ? state->target_ver : 0xFF;
 }
 
 void MyMesh::setClientAppName(const char* client_id, const char* app_name) {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  bool prefer_live_advance = appPrefersLiveAdvance(app_name);
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      proto_clients[i].prefer_live_advance = prefer_live_advance;
-      return;
-    }
-  }
-  if (proto_num_clients < MAX_HISTORY_CLIENTS) {
-    int slot = proto_num_clients++;
-    strncpy(proto_clients[slot].client_id, cid, MAX_CLIENT_ID_LEN);
-    proto_clients[slot].client_id[MAX_CLIENT_ID_LEN] = '\0';
-    proto_clients[slot].target_ver = 0xFF;
-    proto_clients[slot].prefer_live_advance = prefer_live_advance;
-  }
+  CompanionProtoState* state = protoStateFor(client_id);
+  if (state) state->prefer_live_advance = appPrefersLiveAdvance(app_name);
 }
 
 bool MyMesh::shouldAdvanceClientAfterV3Broadcast(const char* client_id) const {
-  const char* cid = (client_id && client_id[0]) ? client_id : "";
-  for (int i = 0; i < proto_num_clients; i++) {
-    if (clientIdEqual(proto_clients[i].client_id, cid)) {
-      uint8_t tv = proto_clients[i].target_ver;
-      if (tv < 3 && tv != 0xFF) return false; // legacy sync-adapt clients must keep replay
-      return proto_clients[i].prefer_live_advance;
-    }
-  }
+  const CompanionProtoState* state = proto_clients.find(client_id);
   // Unknown client app: conservative default for stock compatibility.
-  return false;
+  if (!state) return false;
+  if (state->target_ver < 3) return false; // legacy sync-adapt clients must keep replay
+  return state->prefer_live_advance;
 }
 
 int MyMesh::adaptHistoryFrameForClient(const char* client_id, const uint8_t src[], int src_len, uint8_t dest[]) const {
@@ -1374,6 +1426,16 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
   uint8_t send_buf[MAX_FRAME_SIZE];
   int tail = (history_head - history_count + HISTORY_RING_SIZE) % HISTORY_RING_SIZE;
 
+  // These frames come faster than a socket takes them.
+  const int target = _serial->getReplyTarget();
+  const bool can_wait = _serial->drainsByItself(target);
+  CompanionAnswerDeadline deadline(millis());
+  auto write = [&](const uint8_t* buf, int len) {
+    return deadline.send(can_wait, []() { return millis(); },
+                         [&]() { return _serial->isWriteBusyFor(target); }, []() { delay(5); },
+                         [&]() { return _serial->writeFrameOrRefuse(buf, len) == (size_t)len; });
+  };
+
   for (int i = 0; i < history_count; i++) {
     int idx = (tail + i) % HISTORY_RING_SIZE;
     const HistoryEntry& e = history_ring[idx];
@@ -1399,11 +1461,12 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
       ptr = send_buf;
       len = adapted;
     }
-    _serial->writeFrame(ptr, len);
+    // No SyncSinceDone then: the client would move its last sync past the messages it did not get.
+    if (!write(ptr, len)) return;
   }
 
   out_frame[0] = RESP_CODE_SYNC_SINCE_DONE;
-  _serial->writeFrame(out_frame, 1);
+  write(out_frame, 1);
 }
 
 float MyMesh::getAirtimeBudgetFactor() const {
@@ -1794,7 +1857,7 @@ void MyMesh::onContactOverwrite(const uint8_t* pub_key) {
 void MyMesh::onContactsFull() {
   if (_serial && _serial->isConnected()) {   // NULL while contacts load at boot
     out_frame[0] = PUSH_CODE_CONTACTS_FULL;
-    _serial->writeFrameToAll(out_frame, 1);
+    _serial->writeSmallPushToAll(out_frame, 1);
   }
 }
 
@@ -1894,7 +1957,7 @@ ContactInfo*  MyMesh::processAck(const uint8_t *data) {
       memcpy(&out_frame[1], data, 4);
       uint32_t trip_time = _ms->getMillis() - expected_ack_table[i].msg_sent;
       memcpy(&out_frame[5], &trip_time, 4);
-      _serial->writeFrameToAll(out_frame, 9);
+      _serial->writeSmallPushToAll(out_frame, 9);
 
 #ifdef DISPLAY_CLASS
       // Tell the touch UI so the outgoing bubble flips to DELIVERED.
@@ -1939,13 +2002,13 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   uint32_t hist_seq = addToHistoryRing(out_frame, i);
 
   if (_serial->isConnected()) {
-    if (_serial->writeFrameToAll(out_frame, i) == (size_t)i && hist_seq != 0 &&
-        _serial->companionUnsolicitedPushesBroadcastToAll()) {
-      advanceHistoryClientsAfterV3Broadcast(hist_seq);
+    bool all_ok = _serial->writeFrameToAll(out_frame, i) == (size_t)i;
+    if (hist_seq != 0 && _serial->companionUnsolicitedPushesBroadcastToAll()) {
+      advanceHistoryClientsAfterV3Broadcast(hist_seq, all_ok);
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
-    _serial->writeFrameToAll(frame, 1);
+    _serial->writeSmallPushToAll(frame, 1);
   }
 
 #ifdef DISPLAY_CLASS
@@ -2055,7 +2118,7 @@ void MyMesh::onCLICommandRecv(const ContactInfo &from, mesh::Packet *pkt, uint32
                                const char *text, char* reply) {
   markConnectionActive(from); // in case this is from a server, and we have a connection
   if (from.isRemoteCLIAllowed()) {
-    if (!handleCommand(text, sender_timestamp, reply)) {
+    if (!handleCommand(text, sender_timestamp, reply, nullptr)) {
       strcat(reply, "Unknown command");   // reply may have cmd prefix from 'text'
     }
   } else {
@@ -2100,13 +2163,13 @@ void MyMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packe
   i += tlen;
   uint32_t hist_seq = addToHistoryRing(out_frame, i);
   if (_serial->isConnected()) {
-    if (_serial->writeFrameToAll(out_frame, i) == (size_t)i && hist_seq != 0 &&
-        _serial->companionUnsolicitedPushesBroadcastToAll()) {
-      advanceHistoryClientsAfterV3Broadcast(hist_seq);
+    bool all_ok = _serial->writeFrameToAll(out_frame, i) == (size_t)i;
+    if (hist_seq != 0 && _serial->companionUnsolicitedPushesBroadcastToAll()) {
+      advanceHistoryClientsAfterV3Broadcast(hist_seq, all_ok);
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
-    _serial->writeFrameToAll(frame, 1);
+    _serial->writeSmallPushToAll(frame, 1);
   }
 #ifdef DISPLAY_CLASS
   // Get the channel name from the channel index
@@ -2164,13 +2227,13 @@ void MyMesh::onChannelDataRecv(const mesh::GroupChannel &channel, mesh::Packet *
   // queued there would never reach any client.
   uint32_t hist_seq = addToHistoryRing(out_frame, i);
   if (_serial->isConnected()) {
-    if (_serial->writeFrameToAll(out_frame, i) == (size_t)i && hist_seq != 0 &&
-        _serial->companionUnsolicitedPushesBroadcastToAll()) {
-      advanceHistoryClientsAfterV3Broadcast(hist_seq);
+    bool all_ok = _serial->writeFrameToAll(out_frame, i) == (size_t)i;
+    if (hist_seq != 0 && _serial->companionUnsolicitedPushesBroadcastToAll()) {
+      advanceHistoryClientsAfterV3Broadcast(hist_seq, all_ok);
     }
     uint8_t frame[1];
     frame[0] = PUSH_CODE_MSG_WAITING; // send push 'tickle'
-    _serial->writeFrameToAll(frame, 1);
+    _serial->writeSmallPushToAll(frame, 1);
   }
   if (_listener) {
     _listener->onChannelDataRecv(pkt, channel, data_type, data, data_len);
@@ -2237,7 +2300,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
 
   /* Touch-UI ping match: when the touch UI fired a status request via
    * sendStatusPingForUI, deliver the reply payload to it. Done before the
-   * companion-serial pending_status branch so a UI-only ping doesn't write
+   * companion client match below so a UI-only ping doesn't write
    * a STATUS_RESPONSE frame to a serial client that didn't ask for it. */
 #ifdef DISPLAY_CLASS
   // Match by *tag* (the 4-byte timestamp the responder echoes from our
@@ -2264,10 +2327,17 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
   }
 #endif
 
-  if (pending_login && memcmp(&pending_login, contact.id.pub_key, 4) == 0) { // check for login response
-    // yes, is response to pending sendLogin()
-    pending_login = 0;
+  // Which clients wait for this reply? One that has left is dropped by writeFrameToClient().
+  PendingKind kind;
+  CompanionClientRef who[COMPANION_MAX_PENDING];
+  _pending.dropOldNodeMatches(millis(), PENDING_NODE_MATCH_MAX_AGE_MILLIS);
+  int num_who = _pending.takeResponse(nodePrefix(contact), tag, len > 4, kind, who, COMPANION_MAX_PENDING);
+  if (num_who == 1 && who[0].target == COMPANION_TARGET_UI_GUEST) return;   // nobody waits for this result
+  auto reply = [&](size_t frame_len) {
+    for (int n = 0; n < num_who; n++) writeFrameToClient(who[n], out_frame, frame_len);
+  };
 
+  if (kind == PendingKind::Login) {
     int i = 0;
     bool ok = false;
     uint8_t perms = 0;
@@ -2298,7 +2368,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
       memcpy(&out_frame[i], contact.id.pub_key, 6);
       i += 6; // pub_key_prefix
     }
-    _serial->writeFrame(out_frame, i);
+    reply(i);
     // Diagnostic (room-server login trace): the login response we matched +
     // whether we accepted it. resp byte: 0x4F 'O' = legacy "OK"; otherwise a
     // RESP_SERVER_LOGIN_OK / fail code. Pair with "[ROOM] login send".
@@ -2310,43 +2380,30 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     // the companion app sees via PUSH_CODE_LOGIN_SUCCESS/_FAIL.
     if (_ui) _ui->onAdminLoginResult(contact, ok, perms);
 #endif
-  } else if (len > 4 && // check for status response
-             pending_status &&
-             memcmp(&pending_status, contact.id.pub_key, 4) == 0 // legacy matching scheme
-                                                                 // FUTURE: tag == pending_status
-  ) {
-    pending_status = 0;
-
+  } else if (kind == PendingKind::Status) {
     int i = 0;
     out_frame[i++] = PUSH_CODE_STATUS_RESPONSE;
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], contact.id.pub_key, 6);
     i += 6; // pub_key_prefix
-    memcpy(&out_frame[i], &data[4], len - 4);
-    i += (len - 4);
-    _serial->writeFrame(out_frame, i);
-  } else if (len > 4 && tag == pending_telemetry) {  // check for matching response tag
-    pending_telemetry = 0;
-
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, &data[4], len - 4);
+    reply(i);
+  } else if (kind == PendingKind::Telemetry) {
     int i = 0;
     out_frame[i++] = PUSH_CODE_TELEMETRY_RESPONSE;
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], contact.id.pub_key, 6);
     i += 6; // pub_key_prefix
-    memcpy(&out_frame[i], &data[4], len - 4);
-    i += (len - 4);
-    _serial->writeFrame(out_frame, i);
-  } else if (len > 4 && tag == pending_req) {  // check for matching response tag
-    pending_req = 0;
-
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, &data[4], len - 4);
+    reply(i);
+  } else if (kind == PendingKind::Binary) {
     int i = 0;
     out_frame[i++] = PUSH_CODE_BINARY_RESPONSE;
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], &tag, 4);   // app needs to match this to RESP_CODE_SENT.tag
     i += 4;
-    memcpy(&out_frame[i], &data[4], len - 4);
-    i += (len - 4);
-    _serial->writeFrame(out_frame, i);
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, &data[4], len - 4);
+    reply(i);
   } else {
     bool handled;
     if (_listener && len > 4) {
@@ -2358,11 +2415,8 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
       int i = 0;
       out_frame[i++] = PUSH_CODE_BINARY_RESPONSE;
       out_frame[i++] = 0; // reserved
-      int n = len;
-      if (n > MAX_FRAME_SIZE - i) n = MAX_FRAME_SIZE - i;   // a max-size response would overrun out_frame
-      memcpy(&out_frame[i], data, n);
-      i += n;
-      _serial->writeFrame(out_frame, i);
+      i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, data, len);
+      _serial->writeFrameToAll(out_frame, i);
     }
   }
 }
@@ -2372,16 +2426,15 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
     uint32_t tag;
     memcpy(&tag, extra, 4);
 
-    if (tag == pending_discovery) {  // check for matching response tag)
-      pending_discovery = 0;
-
+    CompanionClientRef who;
+    if (_pending.takeByTag(PendingKind::PathDiscovery, tag, who)) {  // check for matching response tag
       size_t n = PathFrames::encodeDiscovery(out_frame, MAX_FRAME_SIZE, PUSH_CODE_PATH_DISCOVERY_RESPONSE,
                                              contact.id.pub_key, out_path, out_path_len, in_path, in_path_len);
       if (n == 0) {
         MESH_DEBUG_PRINTLN("onContactPathRecv, invalid path sizes: %d, %d", in_path_len, out_path_len);
       } else {
         // NOTE: telemetry data in 'extra' is discarded at present
-        _serial->writeFrame(out_frame, n);
+        writeFrameToClient(who, out_frame, n);
       }
       return false;  // DON'T send reciprocal path!
     }
@@ -2391,7 +2444,7 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
 }
 
 void MyMesh::onControlDataRecv(mesh::Packet *packet) {
-  if (packet->payload_len + 4 > sizeof(out_frame)) {
+  if (packet->payload_len + 4 > MAX_FRAME_SIZE) {
     MESH_DEBUG_PRINTLN("onControlDataRecv(), payload_len too long: %d", packet->payload_len);
     return;
   }
@@ -2404,7 +2457,7 @@ void MyMesh::onControlDataRecv(mesh::Packet *packet) {
   i += packet->payload_len;
 
   if (_serial->isConnected()) {
-    _serial->writeFrame(out_frame, i);
+    _serial->writeFrameToAll(out_frame, i);
   } else {
     MESH_DEBUG_PRINTLN("onControlDataRecv(), data received while app offline");
   }
@@ -2413,7 +2466,7 @@ void MyMesh::onControlDataRecv(mesh::Packet *packet) {
 }
 
 void MyMesh::onRawDataRecv(mesh::Packet *packet) {
-  if (packet->payload_len + 4 > sizeof(out_frame)) {
+  if (packet->payload_len + 4 > MAX_FRAME_SIZE) {
     MESH_DEBUG_PRINTLN("onRawDataRecv(), payload_len too long: %d", packet->payload_len);
     return;
   }
@@ -2426,7 +2479,7 @@ void MyMesh::onRawDataRecv(mesh::Packet *packet) {
   i += packet->payload_len;
 
   if (_serial->isConnected()) {
-    _serial->writeFrame(out_frame, i);
+    _serial->writeFrameToAll(out_frame, i);
   } else {
     MESH_DEBUG_PRINTLN("onRawDataRecv(), data received while app offline");
   }
@@ -2461,7 +2514,7 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
     return;
   }
 #endif
-  if (12 + path_len + (path_len >> path_sz) + 1 > sizeof(out_frame)) {
+  if (12 + path_len + (path_len >> path_sz) + 1 > MAX_FRAME_SIZE) {
     MESH_DEBUG_PRINTLN("onTraceRecv(), path_len is too long: %d", (uint32_t)path_len);
     return;
   }
@@ -2481,10 +2534,14 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
   i += path_len >> path_sz;
   out_frame[i++] = (int8_t)(packet->getSNR() * 4); // extra/final SNR (to this node)
 
-  if (_serial->isConnected()) {
-    _serial->writeFrame(out_frame, i);
-  } else {
+  CompanionClientRef who;
+  bool asked = _pending_traces.takeByTag(PendingKind::Trace, tag, who);
+  if (!_serial->isConnected()) {
     MESH_DEBUG_PRINTLN("onTraceRecv(), data received while app offline");
+  } else if (asked) {
+    writeFrameToClient(who, out_frame, i);
+  } else {
+    _serial->writeFrameToAll(out_frame, i);
   }
   if (_listener) {
     _listener->onTraceRecv(packet, tag, auth_code, flags, path_snrs, path_hashes, path_len);
@@ -2505,19 +2562,14 @@ void MyMesh::onSendTimeout() {}
 MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMeshTables &tables, DataStore& store, AbstractUITask* ui)
     : BaseChatMesh(radio, *new ArduinoMillis(), rng, rtc, *new StaticPoolPacketManager(16), tables),
       _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _ui(ui), _listener(NULL) {
-  _iter_started = false;
-  _contact_send_index = 0;
-  _contact_list_reply_target = -1;
   _cli_rescue = false;
   cli_command[0] = 0;
   offline_queue_len = 0;
   history_count = 0;
   history_head = 0;
-  history_next_seq = 0;
+  history_next_seq = COMPANION_FIRST_HISTORY_SEQ;
   history_num_clients = 0;
-  proto_num_clients = 0;
   app_target_ver = 0;
-  clearPendingReqs();
   _ui_pending_status = 0;
   next_ack_idx = 0;
   sign_data = NULL;
@@ -2755,6 +2807,9 @@ void MyMesh::startInterface(BaseSerialInterface &serial) {
 }
 
 void MyMesh::handleCmdFrame(size_t len) {
+  // Here the reply target still is the sender of this frame. A command can change it later on.
+  const CliOrigin origin = cliOriginOf(_serial->getReplyTarget(), isFromBrowser());
+
   // Minimum frame length for commands whose branch below reads fixed payload bytes without
   // checking len. cmd_frame is reused between frames, so a short frame would act on bytes left
   // over from the previous one (or, for channel text, hand a negative length to memcpy).
@@ -2834,7 +2889,10 @@ void MyMesh::handleCmdFrame(size_t len) {
     _serial->getCurrentClientId(client_id, sizeof(client_id));
     setClientAppName(client_id, app_name);
 
-    _iter_started = false; // stop any left-over ContactsIterator
+    _contact_lists.cancel(_serial->getReplyTarget()); // stop a left-over contact list of this client
+#ifdef WITH_COMPANION_WEB
+    _queued_syncs.take(currentClient());   // was sent for the id it had until now
+#endif
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
     out_frame[i++] = ADV_TYPE_CHAT; // what this node Advert identifies as (maybe node's pronouns too?? :-)
@@ -2878,7 +2936,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     text[tlen] = 0; // ensure null
 
     reply_buf[0] = 0;
-    if (!handleCommand(text, 0, reply_buf)) {
+    if (!handleCommand(text, 0, reply_buf, &origin)) {
       strcat(reply_buf, "Unknown command");   // reply_buf may have cmd prefix from 'text'
     }
     out_frame[0] = RESP_CODE_CLI_REPLY;
@@ -2914,8 +2972,13 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (tlen > 0) {
         text[tlen] = 0;
         if (!isMeshcomodDuplicate(msg_timestamp, text)) {
+#ifdef WITH_COMPANION_WEB
+          // No password in the cache. A repeated reset has to be caught, or it makes one more password.
+          const WebCommand web = parseWebCommand(text).cmd;
+          if (web == WebCommand::ResetPassword || !isWebPasswordCommand(web))
+#endif
           rememberMeshcomodCommand(msg_timestamp, text);
-          handleMeshcomodCommand(text, tlen);
+          handleMeshcomodCommand(text, tlen, origin);
         }
       } else {
         pushMeshcomodReply("usage: wifi help");
@@ -3082,29 +3145,17 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_TABLE_FULL);
     }
   } else if (cmd_frame[0] == CMD_GET_CONTACTS) { // get Contact list
-    if (_iter_started) {
-      writeErrFrame(ERR_CODE_BAD_STATE); // iterator is currently busy
+    uint32_t since = 0;
+    if (len >= 5) memcpy(&since, &cmd_frame[1], 4); // has optional 'since' param
+    if (!_contact_lists.start(currentClient(), startContactsIterator(), since)) {
+      writeErrFrame(ERR_CODE_BAD_STATE); // this client is still getting a list
     } else {
-      if (len >= 5) { // has optional 'since' param
-        memcpy(&_iter_filter_since, &cmd_frame[1], 4);
-      } else {
-        _iter_filter_since = 0;
-      }
-
       uint8_t reply[5];
       reply[0] = RESP_CODE_CONTACTS_START;
       uint32_t count = getNumContacts(); // total, NOT filtered count
       memcpy(&reply[1], &count, 4);
-      // Save reply target so CONTACT/END go to same client (WS/TCP) even if next checkRecvFrame overwrites it
-      _contact_list_reply_target = _serial->getReplyTarget();
-      size_t start_ret = _serial->writeFrame(reply, 5);
-      _contact_send_index = 0;
+      _serial->writeFrame(reply, 5);
       // No debug prints here: companion stream must be binary-only (no ASCII in same transport as protocol frames)
-
-      // start iterator
-      _iter = startContactsIterator();
-      _iter_started = true;
-      _most_recent_lastmod = 0;
     }
   } else if (cmd_frame[0] == CMD_SET_ADVERT_NAME && len >= 2) {
     int nlen = len - 1;
@@ -3276,6 +3327,8 @@ void MyMesh::handleCmdFrame(size_t len) {
     } else {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
+  } else if (cmd_frame[0] == CMD_SYNC_SINCE && isFromBrowser()) {
+    writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);   // all matches at once would overflow its queue. The page does not use it.
   } else if (cmd_frame[0] == CMD_SYNC_SINCE) {
     if (len >= 5) {
       uint32_t T;
@@ -3285,13 +3338,24 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
   } else if (cmd_frame[0] == CMD_SYNC_NEXT_MESSAGE) {
+#ifdef WITH_COMPANION_WEB
+    if (sendPrivateReply()) return;
+#endif
     char client_id[MAX_CLIENT_ID_LEN + 1];
     _serial->getCurrentClientId(client_id, sizeof(client_id));
 #if COMPANION_SYNC_DEBUG
     g_sync_dbg.req++;
 #endif
+#ifdef WITH_COMPANION_WEB
+    const bool browser = isFromBrowser();
+    const CompanionClientRef who = currentClient();
+    // Asking for the next message shows that the last one arrived.
+    if (browser) commitHistoryForClient(client_id, _queued_syncs.take(who));
+#else
+    const bool browser = false;
+#endif
     uint32_t sent_seq = 0;
-    int out_len = getNextFromHistoryForClient(client_id, out_frame, &sent_seq, false);
+    int out_len = getNextFromHistoryForClient(client_id, out_frame, &sent_seq);
     const bool had_history_frame = (out_len > 0);
 #if COMPANION_SYNC_DEBUG
     if (had_history_frame) g_sync_dbg.had_frame++;
@@ -3311,7 +3375,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
     size_t to_send = (size_t)out_len;
     // Retry write so transient full buffers (TCP/BLE) don't cause client timeout
-    const int max_retries = 10;
+    const int max_retries = browser ? 1 : 10;   // a browser that does not take it is closed already
     bool sent_ok = false;
     for (int r = 0; r < max_retries; r++) {
       if (_serial->writeFrame(send_ptr, to_send) == to_send) {
@@ -3334,6 +3398,10 @@ void MyMesh::handleCmdFrame(size_t len) {
                              (unsigned long)g_sync_dbg.no_more, (unsigned long)g_sync_dbg.write_ok,
                              (unsigned long)g_sync_dbg.write_fail, (unsigned long)g_sync_dbg.retries);
         }
+#endif
+#ifdef WITH_COMPANION_WEB
+        if (had_history_frame && browser) _queued_syncs.put(who, sent_seq);
+        else
 #endif
         if (had_history_frame) commitHistoryForClient(client_id, sent_seq);
 #ifdef DISPLAY_CLASS
@@ -3463,6 +3531,8 @@ void MyMesh::handleCmdFrame(size_t len) {
     memcpy(&reply[i], &used, 4); i += 4;
     memcpy(&reply[i], &total, 4); i += 4;
     _serial->writeFrame(reply, i);
+  } else if ((cmd_frame[0] == CMD_EXPORT_PRIVATE_KEY || cmd_frame[0] == CMD_IMPORT_PRIVATE_KEY) && isFromBrowser()) {
+    writeDisabledFrame();
   } else if (cmd_frame[0] == CMD_EXPORT_PRIVATE_KEY) {
 #if ENABLE_PRIVATE_KEY_EXPORT
     uint8_t reply[65];
@@ -3535,7 +3605,7 @@ void MyMesh::handleCmdFrame(size_t len) {
           j += ll;
           _serial->writeFrame(out_frame, j);
           writeOKFrame();
-          handleMeshcomodCommand(cp, (int)strlen(cp));
+          handleMeshcomodCommand(cp, (int)strlen(cp), origin);
           return;
         }
       }
@@ -3564,11 +3634,11 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        memcpy(&pending_login, recipient->id.pub_key, 4); // match this to onContactResponse()
+        uint32_t node = nodePrefix(*recipient);
+        _pending.set(currentClient(), PendingKind::Login, node, 0, millis()); // match this to onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
-        memcpy(&out_frame[2], &pending_login, 4);
+        memcpy(&out_frame[2], &node, 4);
         memcpy(&out_frame[6], &est_timeout, 4);
         _serial->writeFrame(out_frame, 10);
       }
@@ -3595,8 +3665,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_req = tag; // match this to onContactResponse()
+        _pending.set(currentClient(), PendingKind::Binary, nodePrefix(*recipient), tag); // match this to onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3615,9 +3684,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        // FUTURE:  pending_status = tag;  // match this in onContactResponse()
-        memcpy(&pending_status, recipient->id.pub_key, 4); // legacy matching scheme
+        _pending.set(currentClient(), PendingKind::Status, nodePrefix(*recipient), tag, millis()); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3645,8 +3712,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_discovery = tag; // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::PathDiscovery, nodePrefix(*recipient), tag); // match this in onContactPathRecv()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3665,8 +3731,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_telemetry = tag; // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::Telemetry, nodePrefix(*recipient), tag); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3688,9 +3753,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], self_id.pub_key, 6);
     i += 6; // pub_key_prefix
-    uint8_t tlen = telemetry.getSize();
-    memcpy(&out_frame[i], telemetry.getBuffer(), tlen);
-    i += tlen;
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, telemetry.getBuffer(), telemetry.getSize());
     _serial->writeFrame(out_frame, i);
   } else if (cmd_frame[0] == CMD_SEND_BINARY_REQ && len >= 2 + PUB_KEY_SIZE) {
     uint8_t *pub_key = &cmd_frame[1];
@@ -3702,8 +3765,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       if (result == MSG_SEND_FAILED) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else {
-        clearPendingReqs();
-        pending_req = tag; // match this in onContactResponse()
+        _pending.set(currentClient(), PendingKind::Binary, nodePrefix(*recipient), tag); // match this in onContactResponse()
         out_frame[0] = RESP_CODE_SENT;
         out_frame[1] = (result == MSG_SEND_SENT_FLOOD) ? 1 : 0;
         memcpy(&out_frame[2], &tag, 4);
@@ -3803,6 +3865,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       auto pkt = createTrace(tag, auth, flags);
       if (pkt) {
         sendDirect(pkt, &cmd_frame[10], path_len);
+        _pending_traces.set(currentClient(), PendingKind::Trace, 0, tag); // match this in onTraceRecv()
 
         uint32_t t = _radio->getEstAirtimeFor(pkt->payload_len + pkt->path_len + 2);
         // a plain hop count here; 64 hops would read as a 2-byte hash size
@@ -4066,7 +4129,7 @@ void MyMesh::enterCLIRescue() {
 // shared with the UI, and settings without a field here answer "unsupported".
 // sender_timestamp == 0 means a local caller (app over USB/BLE/Wi-Fi, or serial); remote CLI
 // requests carry the sender's timestamp.
-bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
+bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply, const CliOrigin* origin) {
   while (*command == ' ') command++; // skip leading spaces
 
   if (strlen(command) > 4 && command[2] == '|') { // optional prefix (for companion radio CLI)
@@ -4075,6 +4138,14 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     *reply = 0;
     command += 3;
   }
+
+#ifdef WITH_COMPANION_WEB
+  // reply_buf has room for this after the prefix.
+  static_assert(sizeof(reply_buf) >= 3 + CompanionWebServer::MaxReply, "reply_buf is too small");
+  if (origin && handleWebCommand(command, *origin, reply, CompanionWebServer::MaxReply)) return true;
+#else
+  (void)origin;
+#endif
 
   if (handleRadioCommand(command, reply)) return true;
 
@@ -4277,6 +4348,33 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   return false;  // not handled
 }
 
+#ifdef WITH_COMPANION_WEB
+// Settings of the web client, for local clients only.
+bool MyMesh::handleWebCommand(const char* command, CliOrigin origin, char* reply, size_t size) {
+  const char* text;
+  if (wsAuthCommand(command, origin, wifiConfigGetWsTicket,
+                    [this](bool ticket) {
+                      if (!wifiConfigSetWsTicket(ticket)) return false;
+                      _serial->setRequireTicket(ticket);
+                      return true;
+                    }, text)) {
+    StrHelper::strncpy(reply, text, size);
+    return true;
+  }
+  const WebCommandParsed c = parseWebCommand(command);
+  if (c.cmd == WebCommand::None) return false;
+  if (!webCommandAllowed(c.cmd, origin)) {
+    StrHelper::strncpy(reply, "ERR: only over USB or Bluetooth", size);
+    return true;
+  }
+  if (c.cmd == WebCommand::Invalid || c.cmd == WebCommand::InvalidPassword) {
+    StrHelper::strncpy(reply, c.arg, size);
+    return true;
+  }
+  return companion_web.handleCommand(c, reply, size);
+}
+#endif
+
 // Upstream's radio command set (CommonRadioPrefs::handleCommand), same syntax and replies, on
 // meshcomod's NodePrefs. Settings that have no field here answer "unsupported" rather than an
 // "OK" that would not survive a reboot.
@@ -4460,7 +4558,8 @@ bool MyMesh::handleRadioCommand(const char* command, char* reply) {
 // sends also work over USB serial. Returns false when the command is not one of them.
 bool MyMesh::printSharedCliReply() {
   reply_buf[0] = 0;
-  if (!handleCommand(cli_command, 0, reply_buf)) return false;
+  const CliOrigin origin = CliOrigin::Usb;
+  if (!handleCommand(cli_command, 0, reply_buf, &origin)) return false;
   Serial.print("  "); Serial.println(reply_buf);
   return true;
 }
@@ -4511,7 +4610,11 @@ void MyMesh::checkCLIRescueCmd() {
     }
   }
   if (len == sizeof(cli_command)-1) {  // command buffer full
-    if (!line_complete && SerialCliRouting::isWifiValueLine(cli_command)) {
+    bool stores = SerialCliRouting::isWifiValueLine(cli_command);
+#ifdef WITH_COMPANION_WEB
+    stores = stores || mentionsWebPassword(cli_command);
+#endif
+    if (!line_complete && stores) {
       cli_command[0] = 0;   // never store a cut SSID or password
       Serial.println("\n  Error: line too long");
       return;
@@ -4841,59 +4944,65 @@ void MyMesh::checkSerialInterface() {
     size_t len = _serial->checkRecvFrame(cmd_frame);
     if (len == 0) break;
     handled_cmd = true;
+    const bool sync_since = cmd_frame[0] == CMD_SYNC_SINCE;
     handleCmdFrame(len);
+    if (sync_since) break;   // it can wait up to 1 second, only once per pass
   }
-  if (!handled_cmd && _iter_started              // check if our ContactsIterator is 'running'
-             && !_serial->isWriteBusy() // don't spam the Serial Interface too quickly!
-  ) {
-    // Restore reply target so CONTACT/END go to the client that got START (fixes WS/TCP when USB is polled first)
-    _serial->setReplyTarget(_contact_list_reply_target);
-    ContactInfo contact;
-    bool found = false;
-    while (_iter.hasNext(this, contact)) {
-      if (contact.type != ADV_TYPE_NONE) {
-        found = true;
-        break;
-      }
-    }
+  if (handled_cmd) return;
 
-    if (found) {
-      if (contact.lastmod > _iter_filter_since) { // apply the 'since' filter
-        // Retry so transient full buffers (TCP/WebSocket) don't drop CONTACT frames
-        const int max_retries = 10;
-        size_t sent = 0;
-        for (int r = 0; r < max_retries && sent == 0; r++) {
-          if (r > 0) delay(5);
-          sent = writeContactRespFrame(RESP_CODE_CONTACT, contact);
-        }
-        _contact_send_index++;
-        if (contact.lastmod > _most_recent_lastmod) {
-          _most_recent_lastmod = contact.lastmod; // save for the RESP_CODE_END_OF_CONTACTS frame
-        }
-      }
-    } else { // EOF
-      ContactInfo meshcomod;
-      getMeshcomodContact(meshcomod);
-      // Retry meshcomod CONTACT and END so WiFi/WebSocket get full sequence
-      const int max_retries = 10;
-      size_t sent = 0;
-      for (int r = 0; r < max_retries && sent == 0; r++) {
-        if (r > 0) delay(5);
-        sent = writeContactRespFrame(RESP_CODE_CONTACT, meshcomod);
-      }
-      out_frame[0] = RESP_CODE_END_OF_CONTACTS;
-      memcpy(&out_frame[1], &_most_recent_lastmod,
-             4); // include the most recent lastmod, so app can update their 'since'
-      sent = 0;
-      for (int r = 0; r < max_retries && sent != 5; r++) {
-        if (r > 0) delay(5);
-        sent = _serial->writeFrame(out_frame, 5);
-      }
-      _iter_started = false;
-    }
-  //} else if (!_serial->isWriteBusy()) {
-  //  checkConnections();    // TODO - deprecate the 'Connections' stuff
+  // At most one contact per pass, the clients take turns. Don't spam the Serial Interface too quickly!
+  auto* list = _contact_lists.next(
+      [this](const CompanionClientRef& who) { return isClientConnected(who); },
+      [this](const CompanionClientRef& who) { return !_serial->isWriteBusyFor(who.target); });
+  if (list) {
+    // CONTACT/END go to the client that got START
+    int prev_target = _serial->getReplyTarget();
+    _serial->setReplyTarget(list->who.target);
+    sendNextContact(*list);
+    _serial->setReplyTarget(prev_target);
   }
+  // checkConnections();    // TODO - deprecate the 'Connections' stuff
+}
+
+// Retry so transient full buffers (TCP/WebSocket) don't drop CONTACT frames
+size_t MyMesh::writeContactWithRetry(const CompanionContactList<ContactsIterator>& list, const ContactInfo& contact) {
+  size_t sent = 0;
+  for (int r = 0; r < list.writeAttempts() && sent == 0; r++) {
+    if (r > 0) delay(5);
+    if (!isClientConnected(list.who)) break;
+    sent = writeContactRespFrame(RESP_CODE_CONTACT, contact);
+  }
+  return sent;
+}
+
+// Expects the reply target to be the client of this list.
+void MyMesh::sendNextContact(CompanionContactList<ContactsIterator>& list) {
+  ContactInfo contact;
+  sendNextOfContactList(list,
+      [&](ContactsIterator& iter, uint32_t& lastmod) {
+        while (iter.hasNext(this, contact)) {
+          if (contact.type == ADV_TYPE_NONE) continue;
+          lastmod = contact.lastmod;
+          return true;
+        }
+        return false;
+      },
+      [&]() { return writeContactWithRetry(list, contact) > 0; },
+      [&]() {
+        getMeshcomodContact(contact);
+        writeContactWithRetry(list, contact);
+      },
+      [&](uint32_t most_recent) {
+        out_frame[0] = RESP_CODE_END_OF_CONTACTS;
+        memcpy(&out_frame[1], &most_recent, 4); // the most recent lastmod, so app can update their 'since'
+        size_t sent = 0;
+        for (int r = 0; r < list.writeAttempts() && sent != 5; r++) {
+          if (r > 0) delay(5);
+          if (!isClientConnected(list.who)) break;
+          sent = _serial->writeFrame(out_frame, 5);
+        }
+        return sent == 5;
+      });
 }
 
 void MyMesh::loop() {
@@ -4990,17 +5099,7 @@ void MyMesh::pushCompanionOtaProgressLine(const char* line) {
     _serial->setReplyTarget(s_companion_ota_pinned_reply_target);
 #endif
   if (!_serial->isConnected()) return;
-  int j = 0;
-  out_frame[j++] = PUSH_CODE_BINARY_RESPONSE;
-  out_frame[j++] = 0;
-  uint32_t tag = 0;
-  memcpy(&out_frame[j], &tag, 4);
-  j += 4;
-  int ll = (int)strlen(line);
-  if (j + ll > MAX_FRAME_SIZE) ll = MAX_FRAME_SIZE - j;
-  memcpy(&out_frame[j], line, (size_t)ll);
-  j += ll;
-  _serial->writeFrame(out_frame, j);
+  _serial->writeFrame(out_frame, companionOtaLineFrame(line, out_frame));
 }
 
 void meshcoreRepeaterTcpOtaEmitLine(const char* line) {
