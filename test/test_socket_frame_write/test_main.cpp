@@ -51,6 +51,25 @@ TEST(SocketFrameWrite, ClientIsDroppedAfterAPartOfAFrame) {
   EXPECT_FALSE(s.send(10, FrameKind::Reply));
   EXPECT_TRUE(s.dropped);
 }
+// What happens when a client sends commands and reads no replies while its list has filled the socket.
+TEST(SocketFrameWrite, ReplyThatOnlyPartlyFitsTheReserveClosesTheClient) {
+  FakeSocket s;
+  s.free_bytes = 2880;
+  int replies = 0;
+  while (s.send(179, FrameKind::Reply)) replies++;   // the largest TCP frame
+  EXPECT_EQ(16, replies);
+  EXPECT_EQ(0u, s.free_bytes);   // took 16 of 179 bytes
+  EXPECT_TRUE(s.dropped);
+}
+TEST(SocketFrameWrite, ReplyAfterAnExactlyFullReserveIsOnlyRefused) {
+  FakeSocket s;
+  s.free_bytes = 2880;
+  int replies = 0;
+  while (s.send(10, FrameKind::Reply)) replies++;
+  EXPECT_EQ(288, replies);
+  EXPECT_FALSE(s.dropped);
+  EXPECT_TRUE(s.stall.running());   // the client is closed when it stays like this
+}
 TEST(SocketFrameWrite, OnlyRealRoomStopsTheStallTimer) {
   FakeSocket s;
   s.fillWithBulk();               // the refused frame starts the timer at 0
