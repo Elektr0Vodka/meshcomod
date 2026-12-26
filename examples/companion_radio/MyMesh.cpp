@@ -2304,8 +2304,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], contact.id.pub_key, 6);
     i += 6; // pub_key_prefix
-    memcpy(&out_frame[i], &data[4], len - 4);
-    i += (len - 4);
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, &data[4], len - 4);
     reply(i);
   } else if (kind == PendingKind::Telemetry) {
     int i = 0;
@@ -2313,8 +2312,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], contact.id.pub_key, 6);
     i += 6; // pub_key_prefix
-    memcpy(&out_frame[i], &data[4], len - 4);
-    i += (len - 4);
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, &data[4], len - 4);
     reply(i);
   } else if (kind == PendingKind::Binary) {
     int i = 0;
@@ -2322,8 +2320,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], &tag, 4);   // app needs to match this to RESP_CODE_SENT.tag
     i += 4;
-    memcpy(&out_frame[i], &data[4], len - 4);
-    i += (len - 4);
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, &data[4], len - 4);
     reply(i);
   } else {
     bool handled;
@@ -2336,10 +2333,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
       int i = 0;
       out_frame[i++] = PUSH_CODE_BINARY_RESPONSE;
       out_frame[i++] = 0; // reserved
-      int n = len;
-      if (n > MAX_FRAME_SIZE - i) n = MAX_FRAME_SIZE - i;   // a max-size response would overrun out_frame
-      memcpy(&out_frame[i], data, n);
-      i += n;
+      i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, data, len);
       _serial->writeFrameToAll(out_frame, i);
     }
   }
@@ -3672,9 +3666,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     out_frame[i++] = 0; // reserved
     memcpy(&out_frame[i], self_id.pub_key, 6);
     i += 6; // pub_key_prefix
-    uint8_t tlen = telemetry.getSize();
-    memcpy(&out_frame[i], telemetry.getBuffer(), tlen);
-    i += tlen;
+    i = appendToFrame(out_frame, i, MAX_FRAME_SIZE, telemetry.getBuffer(), telemetry.getSize());
     _serial->writeFrame(out_frame, i);
   } else if (cmd_frame[0] == CMD_SEND_BINARY_REQ && len >= 2 + PUB_KEY_SIZE) {
     uint8_t *pub_key = &cmd_frame[1];

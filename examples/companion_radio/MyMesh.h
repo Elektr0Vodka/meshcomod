@@ -30,6 +30,7 @@
 #endif
 
 #include "CompanionFilter.h"
+#include "CompanionFrame.h"
 #include "CompanionPendingReplies.h"
 #include "FullCapture.h"
 #include "DataStore.h"
