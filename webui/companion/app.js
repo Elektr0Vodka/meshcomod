@@ -136,7 +136,10 @@
     });
   }
 
-  function notice(message = "", error = false) {
+  // keep: also after a reconnect, until the next action.
+  let kept = false;
+  function notice(message = "", error = false, keep = false) {
+    kept = keep;
     $("notice").textContent = message;
     $("notice").classList.toggle("error", error);
   }
@@ -145,7 +148,7 @@
     if (button.disabled) return;
     const focused = document.activeElement === button;
     button.disabled = true;
-    notice();
+    if (!kept || !main.hidden) notice();
     try {
       await action();
     } catch (error) {
@@ -548,7 +551,7 @@
       delay = 1;
       waiting = "";
       $("update").hidden = !this.updating;
-      notice();
+      if (!kept) notice();
       $("status").textContent = "Connected";
       $("status").classList.add("online");
       document.querySelector("nav").hidden = false;

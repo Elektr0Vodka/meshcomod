@@ -358,6 +358,32 @@ const cases = {
     assert.equal(await page.inputValue("#name"), "Phone name");
   },
 
+  async "a connection that ends while saving"(page) {
+    await freshRadio(page);
+    const message = page.locator("#notice.error").getByText(
+      "The connection ended while saving. Check the settings.", {exact:true});
+    await login(page);
+    // Settings that are read first, and a single value.
+    for (const [panel, field, value, code] of [["#tuning", "#rx", "2", 21], ["#bluetooth", "#pin", "654321", 37]]) {
+      await page.click("[data-view=device]");
+      await page.fill(field, value);
+      // The answer to the write never arrives.
+      await page.evaluate(() => window.rewrite = data => data[0] === 0 ? false : undefined);
+      await page.click(panel + " button.primary");
+      await page.waitForFunction(code => window.sent.at(-1)[0] === code, code);
+      await radio({close:1013});
+      await message.waitFor();
+      await page.evaluate(() => window.rewrite = undefined);
+      await connected(page);
+      assert(await message.isVisible());
+      // The next action clears it.
+      await page.click("[data-view=device]");
+      await page.click("#refresh");
+      await page.getByText("Stats updated.").waitFor();
+      assert.equal(await page.textContent("#notice"), "");
+    }
+  },
+
   async "a message that comes again shows once"(page) {
     await freshRadio(page);
     await login(page);

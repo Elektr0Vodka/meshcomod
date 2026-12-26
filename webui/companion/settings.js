@@ -75,6 +75,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       saving = true;
       const focused = document.activeElement === button;
       button.disabled = true;
+      notice();
       result.className = "";
       result.textContent = "Working…";
       try {
@@ -84,6 +85,9 @@ async function setupSettings({link, device, self, firmware, $, element, readings
         if (isCurrent()) {
           result.className = "error";
           result.textContent = error.message;
+        } else if (submit && id !== "danger") {
+          // The panel starts empty after a reconnect, so this stays in the header.
+          notice(error.unsaved ? error.message : "The connection ended while saving. Check the settings.", true, true);
         }
       } finally {
         saving = false;
@@ -233,9 +237,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     try {
       fresh = await readAgain(sources);
     } catch {
-      const failure = "Could not read the current settings from the radio. Nothing was saved.";
-      if (!isCurrent()) notice(failure, true);
-      throw Error(failure);
+      throw Object.assign(Error("Could not read the current settings from the radio. Nothing was saved."), {unsaved:true});
     }
     const next = {...fresh};
     for (const [id, value] of edits) {
