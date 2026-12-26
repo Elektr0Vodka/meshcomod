@@ -1681,7 +1681,7 @@ reads both.</p>
 <tr>
 <td><code>.1.4.0</code></td>
 <td>INTEGER</td>
-<td>Battery voltage (mV), 0 when the board cannot measure it. Read every 30 s</td>
+<td>Battery voltage (mV). Read every 30 s. Present only while there is a reading: <code>noSuchObject</code> on a board that cannot measure it, and after 3 failed reads in a row (a removed battery); up to then the last value is kept</td>
 </tr>
 <tr>
 <td><code>.1.5.0</code></td>
