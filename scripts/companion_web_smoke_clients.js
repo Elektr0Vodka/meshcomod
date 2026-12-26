@@ -481,6 +481,170 @@ const cases = {
     assert.equal(await page.inputValue("#body"), "");
   },
 
+  async "text typed during a send stays apart"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    await login(page);
+    // Keep one frame of the page back until the case lets it go.
+    const hold = code => page.evaluate(code => {
+      const socket = Object.getPrototypeOf(window.WebSocket.prototype), send = socket.send;
+      window.release = undefined;
+      socket.send = function(data) {
+        if (data[0] !== code) return send.call(this, data);
+        socket.send = send;
+        window.release = () => send.call(this, data);
+      };
+    }, code);
+    const whileSending = async (code, first, more) => {
+      await hold(code);
+      await page.fill("#body", first);
+      await page.press("#body", "Enter");
+      await page.waitForFunction(() => window.release);
+      assert.equal(await page.inputValue("#body"), "");
+      await page.locator("#body").pressSequentially(more);
+    };
+    const release = () => page.evaluate(() => window.release());
+    const sent = code => page.evaluate(code => window.sent.filter(data => data[0] === code)
+      .map(data => new TextDecoder().decode(Uint8Array.from(data))), code);
+
+    await chat(page, "#ridge");
+    await whileSending(31, "Hello", "next");
+    await release();
+    await bubble(page, "Hello").getByText(/Sent/).waitFor();
+    assert.equal(await page.inputValue("#body"), "next");
+    assert((await sent(3))[0].endsWith("Hello"));
+
+    // Refused: nothing is sent, and the text is in front of what was typed.
+    await whileSending(31, "Again", "later");
+    await ask(phone, [channelFrame(2, "Renamed", (await ask(phone, [[31, 2]]))[0][0].slice(34, 50)
+      .map(byte => byte.toString(16).padStart(2, "0")).join(""))]);
+    await release();
+    await page.locator("#notice.error").getByText(/^Another app renamed the channel in slot 2\. Nothing was sent\./).waitFor();
+    assert.equal(await page.inputValue("#body"), "Again later");
+    assert.equal((await sent(3)).length, 1);
+
+    // The radio refuses the message.
+    await chat(page, "River");
+    await page.evaluate(() => window.rewrite = data => data[0] === 6 ? Uint8Array.of(1, 3) : undefined);
+    await whileSending(2, "Direct", "more");
+    await release();
+    await bubble(page, "Direct").getByText(/Failed/).waitFor();
+    await page.waitForFunction(() => document.querySelector("#body").value === "Direct more");
+    // The text stays with its chat.
+    await chat(page, "Renamed");
+    assert.equal(await page.inputValue("#body"), "Again later");
+    await chat(page, "River");
+    assert.equal(await page.inputValue("#body"), "Direct more");
+  },
+
+  async "a channel with a draft or unread messages is not archived without a word"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    const write = (name, byte) => ask(phone, [channelFrame(2, name, byte.repeat(16))]);
+    const changed = "Another app changed the channel in slot 2.";
+    const draft = changed + " Your text is with the old channel, under Archived threads.";
+    const said = text => page.locator("#notice.error").getByText(text, {exact:true}).waitFor();
+    const channels = async name => {
+      await page.click("[data-view=channels]");
+      await page.locator("#groups .entry").filter({hasText:name}).waitFor();
+    };
+    const message = async (body, time) => {
+      await page.evaluate(() => window.got = []);
+      await radio({messages:[{from:2, text:"River: " + body, time}]});
+      await page.waitForFunction(() => window.got.includes(10));
+    };
+    const reconnect = async () => {
+      await radio({close:1013});
+      await status(page, "Disconnected");
+      await connected(page);
+    };
+    await login(page);
+    await chat(page, "#ridge");
+    await page.fill("#body", "Not sent yet");
+    await chat(page, "River");
+    await write("First", "a1");
+    await channels("First");
+    await said(draft);
+
+    await page.click("[data-view=chats]");
+    await message("Unread one", 1800000500);
+    await write("Second", "a2");
+    await channels("Second");
+    await said(changed);
+
+    // Nothing to lose: no notice.
+    await write("Third", "a3");
+    await channels("Third");
+    assert.equal(await page.textContent("#notice"), "");
+
+    await page.click("[data-view=chats]");
+    await chat(page, "Third");
+    await page.fill("#body", "For the third");
+    await chat(page, "River");
+    await write("Fourth", "a4");
+    await reconnect();
+    await said(draft);
+
+    await message("Unread two", 1800000501);
+    await write("Fifth", "a5");
+    await reconnect();
+    await said(changed);
+  },
+
+  async "a slot that changes and changes back during a send"(page) {
+    await freshRadio(page);
+    await login(page);
+    await chat(page, "#ridge");
+    await page.fill("#body", "For the ridge");
+    // The check of the Channels view reads another channel, then the send reads the first one again.
+    await page.evaluate(() => {
+      let reads = 0;
+      window.rewrite = data => {
+        if (data[0] !== 18 || data[1] !== 2 || reads++) return;
+        const other = Uint8Array.from(data);
+        other.fill(0xab, 34, 50);
+        return other;
+      };
+      window.sent.push = function(data) {
+        if (data[0] === 31 && data[1] === 2) {
+          delete this.push;
+          document.querySelector("#compose").requestSubmit();
+        }
+        return Array.prototype.push.call(this, data);
+      };
+      document.querySelector("[data-view=channels]").click();
+    });
+    await page.locator("#notice.error").getByText("Another app changed the channel in slot 2. Nothing was sent. " +
+      "Your text is with the old channel, under Archived threads.", {exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => window.sent.filter(data => data[0] === 3).length), 0);
+  },
+
+  async "a message that waits while the channel changes again"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    await login(page);
+    await page.waitForFunction(() => window.got.includes(10));
+    // Keep the second request for a message back.
+    await page.evaluate(() => {
+      const socket = Object.getPrototypeOf(window.WebSocket.prototype), send = socket.send;
+      let requests = 0;
+      socket.send = function(data) {
+        if (data[0] === 10 && ++requests === 2) window.release = () => send.call(this, data);
+        else send.call(this, data);
+      };
+    });
+    await radio({messages:[{from:2, text:"River: Before", time:1800000600}]});
+    await page.waitForFunction(() => window.release);
+    await ask(phone, [channelFrame(2, "Phone channel", "ab".repeat(16))]);
+    await page.evaluate(() => window.got = []);
+    await radio({messages:[{from:2, text:"River: After", time:1800000601}]});
+    await page.waitForFunction(() => window.got.includes(0x83));
+    await page.evaluate(() => window.release());
+    await chat(page, "Phone channel");
+    await bubble(page, "After").waitFor();
+    assert.equal(await page.locator("#log .message").count(), 1);
+  },
+
   async "another app takes the slot that the page wants to use"(page, open) {
     await freshRadio(page);
     const phone = await open();

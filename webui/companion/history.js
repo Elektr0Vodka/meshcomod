@@ -134,7 +134,8 @@ class MessageHistory {
     const thread = this.chats.get(index);
     if (!thread) return;
     this.chats.delete(index);
-    if (!thread.messages.length && !thread.draft) return;
+    // A text that is being sent comes back if the send fails.
+    if (!thread.messages.length && !thread.draft && !thread.sending) return;
     // Slot numbers and contact prefixes never use this namespace. Drafts
     // stay in memory, just as they do for active chats.
     let id = "archive-" + index + "-" + this.seq;
