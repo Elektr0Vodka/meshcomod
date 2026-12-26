@@ -14,11 +14,12 @@ namespace RadioStart {
   // False with PSRAM: those boards start both radios without a check, as before.
   bool checksMemory();
 
-  // Whether the Wi-Fi driver may start now. Changes nothing.
-  RadioStartPolicy::Reason checkWifi();
+  // Whether the Wi-Fi driver may start now. Changes nothing. `just_released`: the caller
+  // stopped the driver a moment ago and takes the same memory back, so skip the check.
+  RadioStartPolicy::Reason checkWifi(bool just_released = false);
   // Brings the station interface up unless it is up already. On false the driver was
   // refused or failed, and nothing that needs lwIP may run (TCP server, WiFi.begin).
-  bool startWifiSta();
+  bool startWifiSta(bool just_released = false);
   // The same for a caller that keeps asking: waits between refused attempts and gives up
   // on a failing driver until resetWifiRetry() (the user changed a Wi-Fi setting).
   bool retryWifiSta();

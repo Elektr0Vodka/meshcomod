@@ -20,7 +20,6 @@ static Reason s_ble_reason = Reason::Off;
 static Reason s_wifi_last = Reason::Running;   // outcome of the last start attempt
 static uint32_t s_wifi_last_ms = 0;
 static uint8_t s_wifi_driver_failures = 0;
-static bool s_wifi_driver_ready = false;
 
 static const int kBootLines = 4;
 static const uint32_t kBootRepeatMs = 10000;
@@ -41,27 +40,25 @@ static bool staUp() {
   return (WiFi.getMode() & WIFI_MODE_STA) != 0;
 }
 
-Reason checkWifi() {
+Reason checkWifi(bool just_released) {
   RadioStartPolicy::WifiInputs in;
   in.radio_enabled = true;   // the caller decided that Wi-Fi is wanted
   in.has_network = true;
-  // WIFI_OFF only stops the driver, its memory stays claimed.
-  in.driver_ready = s_wifi_driver_ready || WiFi.getMode() != WIFI_MODE_NULL;
+  in.driver_ready = RadioStartPolicy::wifiDriverReady(WiFi.getMode() != WIFI_MODE_NULL, just_released);
   in.check_memory = checksMemory();
   in.heap = heapNow();
   return RadioStartPolicy::decideWifi(in, RadioStartPolicy::kWifiLimits);
 }
 
-bool startWifiSta() {
+bool startWifiSta(bool just_released) {
   if (staUp()) {
     s_wifi_last = Reason::Running;
     return true;
   }
   const Heap heap = heapNow();
-  Reason r = checkWifi();
+  Reason r = checkWifi(just_released);
   if (r == Reason::Running) {
     if (WiFi.mode(WIFI_STA)) {
-      s_wifi_driver_ready = true;
       s_wifi_driver_failures = 0;
     } else {
       r = Reason::StartFailed;

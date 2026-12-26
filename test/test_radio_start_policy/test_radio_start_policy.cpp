@@ -70,10 +70,22 @@ TEST(RadioStart, BoardsWithoutTheMemoryCheckKeepBothRadios) {
   EXPECT_EQ(Reason::Running, decideBle(ble, kLimits));
 }
 
-TEST(RadioStart, DriverThatHoldsItsMemoryMayRestart) {
-  // Wi-Fi off and on again, or a full re-init after a dead link: nothing new to claim.
+TEST(RadioStart, RunningWifiDriverNeedsNoNewMemory) {
   WifiInputs in = wifiWithNetwork({10 * 1024, 4 * 1024});
-  in.driver_ready = true;
+  in.driver_ready = wifiDriverReady(true, false);
+  EXPECT_EQ(Reason::Running, decideWifi(in, kLimits));
+}
+
+TEST(RadioStart, StoppedWifiDriverIsCheckedAgain) {
+  // Wi-Fi off gives the memory back, and BLE may have taken it since.
+  WifiInputs in = wifiWithNetwork({10 * 1024, 4 * 1024});
+  in.driver_ready = wifiDriverReady(false, false);
+  EXPECT_EQ(Reason::LowMemory, decideWifi(in, kLimits));
+}
+
+TEST(RadioStart, ReinitMayTakeBackTheMemoryItJustReleased) {
+  WifiInputs in = wifiWithNetwork({10 * 1024, 4 * 1024});
+  in.driver_ready = wifiDriverReady(false, true);
   EXPECT_EQ(Reason::Running, decideWifi(in, kLimits));
 }
 
@@ -237,6 +249,8 @@ TEST(ReasonText, RefusalsSayWhatHelps) {
     EXPECT_FALSE(std::string(bleHelp(r)).empty());
     EXPECT_FALSE(std::string(wifiHelp(r)).empty());
   }
+  // Wi-Fi off gives its memory back at once, so BLE needs no reboot after it.
+  EXPECT_STREQ("To use BLE instead of Wi-Fi: wifi off, then ble on.", bleHelp(Reason::LowMemory));
   EXPECT_STREQ("", bleHelp(Reason::Running));
   EXPECT_STREQ("", wifiHelp(Reason::Running));
 }

@@ -808,7 +808,7 @@ void loop() {
             delay(100);
             WiFi.mode(WIFI_OFF);
             delay(200);
-            const bool sta_up = RadioStart::startWifiSta();
+            const bool sta_up = RadioStart::startWifiSta(true);   // takes back what WIFI_OFF released
             delay(100);
             /* WIFI_OFF destroys the netif, which invalidates the sockets the TCP and
              * WebSocket listeners are bound to. They were started once in setup(), and

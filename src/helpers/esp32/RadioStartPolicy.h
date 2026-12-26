@@ -65,10 +65,17 @@ namespace RadioStartPolicy {
   struct WifiInputs {
     bool radio_enabled;  // saved setting
     bool has_network;    // saved network, or another reason to start (a scan)
-    bool driver_ready;   // initialised earlier this session: it still holds its memory
+    bool driver_ready;   // wifiDriverReady(): starting takes no new memory
     bool check_memory;   // false on boards with PSRAM
     Heap heap;
   };
+
+  // Switching Wi-Fi off releases the driver's memory (esp_wifi_deinit), so only a driver
+  // that is on counts. `just_released` is for a re-init that stops the driver and starts
+  // it again at once.
+  inline bool wifiDriverReady(bool driver_on, bool just_released) {
+    return driver_on || just_released;
+  }
 
   inline Reason decideWifi(const WifiInputs& in, const Limits& limits) {
     if (!in.radio_enabled) return Reason::Off;
@@ -167,13 +174,13 @@ namespace RadioStartPolicy {
     return "Off";
   }
 
-  // A stopped radio keeps its memory until the next boot, hence the reboots.
+  // Wi-Fi off gives its memory back at once. BLE off keeps it until the next boot.
   inline const char* bleHelp(Reason r) {
     switch (r) {
       case Reason::LowMemory:
-        return "To use BLE instead of Wi-Fi: wifi off, reboot, then ble on.";
+        return "To use BLE instead of Wi-Fi: wifi off, then ble on.";
       case Reason::LastStartHung:
-        return "To try again: ble on, or reboot. If it hangs again: wifi off, reboot, then ble on.";
+        return "To try again: ble on, or reboot. If it hangs again: wifi off, then ble on.";
       case Reason::StartFailed:
         return "To try again: reboot.";
       default:
