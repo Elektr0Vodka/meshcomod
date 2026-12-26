@@ -24,6 +24,7 @@
 #endif
 #ifdef MULTI_TRANSPORT_COMPANION
 #include <helpers/esp32/MultiTransportCompanionInterface.h>
+#include <helpers/esp32/RadioStart.h>
 #endif
 #endif
 
@@ -510,6 +511,24 @@ void MyMesh::runCompanionHttpOta(const char* url) {
 #endif
 }
 
+#ifdef MULTI_TRANSPORT_COMPANION
+// "ble: off, not enough memory" and, for a refused radio, a line with what helps.
+// Static buffer: only the loop task runs commands.
+static const char* radioStateText(const char* radio, RadioStartPolicy::Reason reason, const char* help) {
+  static char text[176];
+  snprintf(text, sizeof(text), "%s: %s%s%s", radio, RadioStartPolicy::statusText(reason),
+           help[0] ? "\n" : "", help);
+  return text;
+}
+static const char* bleStateText() {
+  const RadioStartPolicy::Reason reason = RadioStart::bleReason();
+  return radioStateText("ble", reason, RadioStartPolicy::bleHelp(reason));
+}
+static const char* wifiStateText(RadioStartPolicy::Reason reason) {
+  return radioStateText("wifi", reason, RadioStartPolicy::wifiHelp(reason));
+}
+#endif
+
 bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
   if (!text || text_len <= 0) {
     pushMeshcomodReply(kMeshcomodHelpMsg);
@@ -725,6 +744,8 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
 #ifdef WITH_MQTT_BRIDGE
         // Refused: the broker connections hold the RAM NimBLE needs.
         pushMeshcomodReply("ble: not started, not enough free memory. Use fewer MQTT slots and reboot.");
+#elif defined(MULTI_TRANSPORT_COMPANION)
+        pushMeshcomodReply(bleStateText());
 #else
         pushMeshcomodReply("ble: not started");
 #endif
@@ -752,7 +773,11 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
           pushMeshcomodReply("ble: on");
         }
       } else {
+#ifdef MULTI_TRANSPORT_COMPANION
+        pushMeshcomodReply(bleStateText());
+#else
         pushMeshcomodReply("ble: off");
+#endif
       }
       return true;
     }
@@ -765,6 +790,14 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     while (*p == ' ' || *p == '\t') p++;
     if (strncasecmp(p, "start", 5) == 0 && (p[5] == '\0' || p[5] == ' ' || p[5] == '\t')) {
       char reply[160];
+#ifdef MULTI_TRANSPORT_COMPANION
+      // This opens an access point, which starts the Wi-Fi driver as well.
+      const RadioStartPolicy::Reason outcome = RadioStart::checkWifi();
+      if (RadioStartPolicy::isRefusal(outcome)) {
+        pushMeshcomodReply(wifiStateText(outcome));
+        return true;
+      }
+#endif
       if (board.startOTAUpdate(_prefs.node_name, reply)) {
         pushMeshcomodReply(reply);
       } else {
@@ -843,6 +876,14 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
 #if defined(WIFI_SSID) || defined(MULTI_TRANSPORT_COMPANION)
   if (strncasecmp(p, "on", 2) == 0 && (p[2] == '\0' || p[2] == ' ' || p[2] == '\t')) {
     wifiConfigSetRadioEnabled(true);
+#ifdef MULTI_TRANSPORT_COMPANION
+    // The main loop starts it. Say now if that is going to be refused.
+    const RadioStartPolicy::Reason outcome = RadioStart::checkWifi();
+    if (wifiConfigHasRuntime() && RadioStartPolicy::isRefusal(outcome)) {
+      pushMeshcomodReply(wifiStateText(outcome));
+      return true;
+    }
+#endif
     pushMeshcomodReply("OK wifi radio on");
     return true;
   }
@@ -891,7 +932,14 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
     // Ensure STA is fully up before scan; disconnected STA needs a bit more settle time.
     wifi_mode_t mode = WiFi.getMode();
     if ((mode & WIFI_MODE_STA) == 0) {
+#ifdef MULTI_TRANSPORT_COMPANION
+      if (!RadioStart::startWifiSta()) {
+        pushMeshcomodReply(wifiStateText(RadioStart::wifiReason()));
+        return true;
+      }
+#else
       WiFi.mode(WIFI_STA);
+#endif
       delay(180);
     } else {
       delay(40);
@@ -998,7 +1046,13 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
       size_t used = strlen(reply);
       snprintf(reply + used, sizeof(reply) - used, " reason=%s", why);
     }
+#ifdef MULTI_TRANSPORT_COMPANION
+    char full[sizeof(reply) + 180];
+    snprintf(full, sizeof(full), "%s\n%s", reply, wifiStateText(RadioStart::wifiReason()));
+    pushMeshcomodReply(full);
+#else
     pushMeshcomodReply(reply);
+#endif
     return true;
   }
   if (strncasecmp(p, "clear", 5) == 0 && (p[5] == '\0' || p[5] == ' ' || p[5] == '\t')) {
@@ -1015,7 +1069,14 @@ bool MyMesh::handleMeshcomodCommand(const char* text, int text_len) {
       pushMeshcomodReply("No runtime credentials; set ssid/pwd first");
       return true;
     }
+#ifdef MULTI_TRANSPORT_COMPANION
+    if (!wifiConfigApply()) {
+      pushMeshcomodReply(wifiStateText(RadioStart::wifiReason()));
+      return true;
+    }
+#else
     wifiConfigApply();
+#endif
     pushMeshcomodReply("OK reconnecting");
     return true;
   }
@@ -4486,8 +4547,7 @@ void MyMesh::checkCLIRescueCmd() {
         } else if (!wifiConfigHasRuntime()) {
           Serial.println("  Error: no runtime credentials set");
         } else {
-          wifiConfigApply();
-          Serial.println("  > OK: reconnecting WiFi");
+          Serial.println(wifiConfigApply() ? "  > OK: reconnecting WiFi" : "  Error: WiFi not started, see the [wifi] line");
         }
 #else
         Serial.println("  Error: WiFi config not enabled in this build");
@@ -4579,8 +4639,7 @@ void MyMesh::checkCLIRescueCmd() {
       } else if (!wifiConfigHasRuntime()) {
         Serial.println("  Error: no runtime credentials set");
       } else {
-        wifiConfigApply();
-        Serial.println("  > OK: reconnecting WiFi");
+        Serial.println(wifiConfigApply() ? "  > OK: reconnecting WiFi" : "  Error: WiFi not started, see the [wifi] line");
       }
 #else
         Serial.println("  Error: WiFi config not enabled in this build");
