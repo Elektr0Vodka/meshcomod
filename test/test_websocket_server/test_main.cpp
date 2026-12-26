@@ -157,6 +157,27 @@ TEST_F(ServerTest, RequiringATicketClosesTheOtherClients) {
   otherClient();
 }
 
+// The core looks at errno after a recv() that does not always set it.
+TEST_F(ServerTest, AClientThatLeftDoesNotTakeAnotherOneAlong) {
+  Socket left = otherClient(), stays = otherClient(), web = browser();
+  left->gone = true;
+  stays->in = command("hi");
+  web->in = client(BINARY, "hey");
+  std::set<string> got;
+  for (int i = 0; i < 4; i++) got.insert(pass());
+  EXPECT_TRUE(left->closed);
+  EXPECT_FALSE(stays->closed);
+  EXPECT_FALSE(web->closed);
+  EXPECT_EQ((std::set<string>{"", "hi", "hey"}), got);
+}
+
+TEST_F(ServerTest, AHandshakeSurvivesAClientThatLeft) {
+  Socket left = otherClient();
+  left->gone = true;
+  browser();
+  otherClient();
+}
+
 // --- handshake ---
 
 TEST_F(ServerTest, WaitsFiveSecondsForTheRequest) {
@@ -315,6 +336,18 @@ TEST_F(ServerTest, AFullQueueClosesTheBrowser) {
   s->room = 1000;
   pass();
   EXPECT_EQ(server(CLOSE, closeData(1013, "queue full")), s->out);
+}
+
+TEST_F(ServerTest, AWriteToABrowserThatIsGoneIsSafe) {
+  Socket s = browser();
+  s->in = "x";   // so that the server does not see it yet
+  s->gone = true;
+  for (int i = 0; i < 12; i++) write(WEB0, "a");
+  s->in.clear();
+  pass();
+  EXPECT_TRUE(s->closed);
+  EXPECT_TRUE(gate.bound.empty());
+  browser();
 }
 
 TEST_F(ServerTest, DropsABrowserWithoutProgress) {

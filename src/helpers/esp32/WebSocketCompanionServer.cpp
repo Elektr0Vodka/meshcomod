@@ -4,6 +4,7 @@
 #include "WebSocketSlots.h"
 #endif
 #include <Arduino.h>
+#include <errno.h>
 #include <mbedtls/sha1.h>
 #include <string.h>
 
@@ -66,6 +67,15 @@ static const char WS_UPGRADE_REPLY[] =
   "Upgrade: websocket\r\n"
   "Connection: Upgrade\r\n"
   "Sec-WebSocket-Accept: ";
+
+// connected() of the core decides by errno after a recv() of 0 bytes, but lwIP leaves errno as it is while data
+// waits. An error left there by another socket would then end a healthy connection.
+static bool stillConnected(WiFiClient& client) {
+#ifdef WITH_COMPANION_WEB
+  errno = 0;
+#endif
+  return client.connected();
+}
 
 WebSocketCompanionServer::WebSocketCompanionServer()
   : _server(WiFiServer()), _port(0), _listening(false), _poll_start_idx(0), _next_conn_id(1) {
@@ -175,7 +185,7 @@ void WebSocketCompanionServer::pruneDisconnected() {
     if (!_clients[i].in_use) continue;
     bool stale_handshake = !_clients[i].handshake_done &&
                            (now - _clients[i].accept_ms) > WS_HANDSHAKE_TIMEOUT_MS;
-    if (!_clients[i].client.connected() || stale_handshake) {
+    if (!stillConnected(_clients[i].client) || stale_handshake) {
       _clients[i].client.stop();
       _clients[i].in_use = false;
     } else if (_clients[i].stall.running() && !hasRoom(i) && _clients[i].stall.expired(millis())) {
@@ -269,7 +279,7 @@ size_t WebSocketCompanionServer::pollRecvFrame(uint8_t dest[], int* client_index
       return len;
     }
 #endif
-    if (!_clients[idx].in_use || !_clients[idx].client.connected()) continue;
+    if (!_clients[idx].in_use || !stillConnected(_clients[idx].client)) continue;
     WSClientState* c = &_clients[idx];
 
 #ifndef WITH_COMPANION_WEB
@@ -376,7 +386,7 @@ size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t s
              ? writeToBrowser(_browsers[client_index - WS_COMPANION_MAX_CLIENTS], src, len) : 0;
 #endif
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
-  if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
+  if (!_clients[client_index].in_use || !stillConnected(_clients[client_index].client)) return 0;
   if (!_clients[client_index].handshake_done) return 0;   // a frame here would corrupt the HTTP upgrade
 
   uint8_t pkt[4 + MAX_FRAME_SIZE];
@@ -408,12 +418,12 @@ bool WebSocketCompanionServer::isClientConnected(int client_index) const {
 #ifdef WITH_COMPANION_WEB
   if (isBrowser(client_index)) {
     const WSBrowserState& b = _browsers[client_index - WS_COMPANION_MAX_CLIENTS];
-    return b.in_use && !b.closing && b.client.connected();
+    return b.in_use && !b.closing && stillConnected(b.client);
   }
 #endif
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS) return false;
   const WSClientState* c = &_clients[client_index];
-  return c->in_use && c->client.connected() && c->handshake_done;
+  return c->in_use && stillConnected(c->client) && c->handshake_done;
 }
 
 bool WebSocketCompanionServer::hasRoom(int client_index) const {
@@ -489,7 +499,7 @@ void WebSocketCompanionServer::acceptNewClients() {
     // hasClient() already accepts, so it is only asked with a place free. The rest waits in the listen queue.
     if (h.in_use || !_server.hasClient()) continue;
     h.client = _server.accept();
-    if (!h.client) continue;
+    if (!stillConnected(h.client)) continue;
     h.in_use = true;
     h.accept_ms = millis();
     h.len = 0;
@@ -499,7 +509,7 @@ void WebSocketCompanionServer::acceptNewClients() {
 void WebSocketCompanionServer::tickBrowsers() {
   for (WSHandshake& h : _handshakes) {
     if (!h.in_use) continue;
-    if (!h.client.connected() || (uint32_t)(millis() - h.accept_ms) > WS_HANDSHAKE_TIMEOUT_MS) closeHandshake(h);
+    if (!stillConnected(h.client) || (uint32_t)(millis() - h.accept_ms) > WS_HANDSHAKE_TIMEOUT_MS) closeHandshake(h);
     else readHandshake(h);
   }
   for (WSBrowserState& b : _browsers) {
@@ -601,7 +611,7 @@ void WebSocketCompanionServer::startBrowser(WSHandshake& h, int place, uint32_t 
 }
 
 void WebSocketCompanionServer::tickBrowser(WSBrowserState& b) {
-  if (!b.client.connected()) {
+  if (!stillConnected(b.client)) {
     dropBrowser(b);
     return;
   }
