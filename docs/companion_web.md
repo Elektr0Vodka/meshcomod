@@ -52,9 +52,9 @@ network. Do not use it on a radio whose settings you want to keep.
 
 **A radio that already runs meshcomod, over Wi-Fi**
 
-1. Send `ota start` in the Meshcomod chat. The radio answers with an address and
+1. Send `ota start` in the Meshcomod chat. The radio answers with an address, a user name and a password, and
    opens the access point `MeshCore-OTA`, which has no password.
-2. Connect to that access point and open the address.
+2. Connect to that access point, open the address and log in with that user name and password. Older firmware asks for none.
 3. Upload the `.bin` **without** `-merged` in its name. The radio writes it next to
    the running firmware, restarts with it and keeps its settings.
 
@@ -190,7 +190,8 @@ A factory reset also removes the web password, and the radio makes a new one.
   on this browser" in the settings when you are done.
 * **Bluetooth PIN.** Apps on the network can read the PIN. So "only over USB or
   Bluetooth" does not stop someone who is on your network and also near the radio.
-* **`ota start` opens an update page without a password.** It is on the radio's
+* **`ota start` opens an update page.** Its password is new after each restart, only the app that sent the command
+  gets it, and that app may keep it in its messages. The login goes over plain HTTP. The page is on the radio's
   own open access point and on its Wi-Fi address, and it stays open until you
   restart the radio. Restart it when you are done.
 * Wrong passwords: after 5, there is a wait that doubles up to 5 minutes. Anyone

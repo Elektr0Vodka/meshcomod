@@ -484,6 +484,32 @@ On the USB serial console, `wifi.status` (or `get wifi.status`) also prints SSID
 
 ---
 
+### Update page
+
+#### Upload firmware from a browser
+**Usage:**
+- `ota start`
+
+Only in the Meshcomod chat and on the terminal of the touch screen, in builds with Wi-Fi companion access (`usb_tcp`). Not on the USB console, not for `CMD_RUN_CLI_COMMAND` and not from the mesh.
+
+The radio opens the access point `MeshCore-OTA` and answers, for example:
+
+```
+Started: http://192.168.4.1/update
+On Wi-Fi: http://192.168.1.20/update
+User: ota
+Password: abcd2345
+```
+
+**Notes:**
+- The second line is there only when the radio is connected to Wi-Fi.
+- The password is random. A second `ota start` shows the same one, a restart ends it and closes the page.
+- Only the client that sent the command gets the reply. It is not kept in the message history of the radio. The client has to fetch it within 60 seconds. If it is lost, send `ota start` again.
+- Every app that may send commands can start the page, so also any app on TCP port 5000.
+- The login goes over plain HTTP, and the access point has no password. Someone who listens there can take over the login. Restart the radio when you are done.
+
+---
+
 ### UI
 
 **meshcomod:** of the `ui.*` commands below, only `ui.show_clock` is implemented in this fork. The others reply `Unknown command`.
