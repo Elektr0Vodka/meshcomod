@@ -2,6 +2,8 @@
 
 #include "../BaseSerialInterface.h"
 #include "../ArduinoSerialInterface.h"
+#include "../CompanionClientIds.h"
+#include "../CompanionConnectionCounter.h"
 #include "TCPCompanionServer.h"
 #include "WebSocketCompanionServer.h"
 #ifdef BLE_PIN_CODE
@@ -75,7 +77,14 @@ public:
   bool isConnected() const override;
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
-  size_t writeFrameToAll(const uint8_t src[], size_t len) override;
+#ifdef BLE_PIN_CODE
+  size_t writeFrameOrRefuse(const uint8_t src[], size_t len) override {
+    return _last_reply_target == REPLY_TARGET_BLE && _ble_begun && _ble_enabled ? _ble.writeFrameOrRefuse(src, len)
+                                                                                : writeFrame(src, len);
+  }
+#endif
+  size_t writeFrameToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Bulk); }
+  size_t writeSmallPushToAll(const uint8_t src[], size_t len) override { return _writeToAll(src, len, FrameKind::Reply); }
   bool companionUnsolicitedPushesBroadcastToAll() const override { return _broadcast; }
   size_t checkRecvFrame(uint8_t dest[]) override;
 
@@ -85,11 +94,27 @@ public:
   int getReplyTarget() const override { return _last_reply_target; }
   void setReplyTarget(int target) override { _last_reply_target = target; }
 
+  uint32_t getConnectionId(int target) const override;
+  bool isWriteBusyFor(int target) const override;
+  bool drainsByItself(int target) const override { return target >= 0; }   // TCP and WebSocket
+  bool isClientIdConnected(const char* id) const override;
+  bool gotLastBroadcast(const char* id, bool all_ok) const override;
+
 private:
+  static int _clientIdSlot(int target);   // -1 if the target does not exist
+  static void defaultClientId(int target, char* dest, size_t max_len);
+  // Id the client set on its current connection, else the default id of the target.
+  void _clientIdFor(int target, char* dest, size_t max_len) const;
+  bool _isConnectedAs(int target, const char* id) const;
+  static const int _client_slots = 2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS;   // usb, ble, tcp0.., ws0..
+  static int _targetOfSlot(int slot);   // inverse of _clientIdSlot()
+  void _onFrameFrom(int target);
+  size_t _writeToAll(const uint8_t src[], size_t len, FrameKind kind);
 #ifdef BLE_PIN_CODE
+  bool _bleConnected() const { return _ble_begun && _ble_enabled && _ble.isConnected(); }
+  void _trackBleConnection();
   RadioStartPolicy::Reason launchBle(char* name, bool at_boot, bool check_memory);
 #endif
-  int _clientIdSlot() const;
   static const size_t _max_client_id_len = 32;
 
   ArduinoSerialInterface _usb;
@@ -117,6 +142,8 @@ private:
   char _ble_prefix[24];
   char _ble_name[48];
   uint32_t _ble_pin_code;
+  CompanionConnectionCounter _ble_conn;   // see _trackBleConnection()
 #endif
-  char _client_ids[2 + TCP_COMPANION_MAX_CLIENTS + WS_COMPANION_MAX_CLIENTS][_max_client_id_len];  // usb, [ble], tcp0.., ws0..
+  CompanionClientIds<_client_slots, _max_client_id_len> _client_ids;
+  uint32_t _got_broadcast = 0;   // bit per slot whose client took the last writeFrameToAll()
 };

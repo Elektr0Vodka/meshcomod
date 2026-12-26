@@ -28,4 +28,5 @@ class CH390EthernetInterface : public SerialEthernetInterface {
     int available() override;
     int read() override;
     size_t write(const uint8_t *buf, size_t size) override;
+    void dropClient() override;
 };

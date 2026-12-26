@@ -53,6 +53,14 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
+- **Apps connected at the same time no longer get in each other's way** (#51), on all companion builds:
+  - The reply to a login, status, telemetry, path or trace request goes to the app that asked for it. Before, a second request from another app replaced the first, and replies went to whoever sent the last command.
+  - Two apps can load contacts at the same time. Before, the second app got an error or stopped the list of the first.
+  - Control data, raw data and replies that nobody asked for go to every app.
+  - The first message after a restart is delivered. Each app has its own place in the message history, and it only moves on when that app got the message. After a bad connection an app can get a message twice, so apps should filter duplicates.
+  - A TCP or WebSocket app that stops reading no longer stops the radio for up to 10 seconds. Bulk data waits for it, small replies still go out, and after 12 seconds without room the connection is closed. On Ethernet a client that takes nothing for 12 seconds is closed too.
+  - `CMD_SYNC_SINCE` stops without the end marker when a message does not fit, so an app never skips over a gap. Over Bluetooth and Ethernet this happens with more messages than the send queue holds (12 and 4).
+  - Native tests and builds, not tested on hardware.
 - **USB replies could wait for the next one** (#50): on ESP32-S3 and C3 boards that use the chip's built-in USB port (for example the Heltec Wireless Tracker V1 and V4), an app on USB got some replies only together with the next one. A USB host waits for a packet shorter than 64 bytes, and the Arduino core does not send an empty one after a full packet. On a Wireless Tracker V1 this held back 11 of 16 replies with a payload of 64 bytes, and other sizes whose last packet is full had it too. The companion now ends each reply with an empty USB packet. The data itself is unchanged, and boards with another kind of serial port are not affected. The ESP32-C6 probably has the same problem and is not changed yet. Text on the serial console can still wait this way. Tested on a Wireless Tracker V1: 46 of 46 requests over USB were answered at once, 38 of them with 64 byte replies, with Wi-Fi and Bluetooth on. A native test covers all frame sizes (`test_usb_packet_end`). Not tested on other boards, or with the cable pulled in the middle of a reply.
 - **Companion froze at boot with Wi-Fi and Bluetooth on** (#49): on ESP32-S3 boards without PSRAM (seen on the Heltec Wireless Tracker V1) saved Wi-Fi settings plus Bluetooth used up the memory, and the board hung on the splash screen without USB. Four changes:
   - The Wireless Tracker V1 and V2, Wireless Paper, RAK3112 and T-Beam S3 Supreme `usb_tcp` envs use the default message queue of 16 instead of 256, which frees about 41 KB. No messages are lost by this: apps read them from the history of 128 entries, which stays as it was.
