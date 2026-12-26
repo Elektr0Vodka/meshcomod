@@ -1716,8 +1716,8 @@ settings. There is nothing to install and nothing is loaded from the internet.</
 <ul>
 <li><strong>Board:</strong> Heltec WiFi LoRa 32 V4 with the OLED, env
   <code>heltec_v4_companion_radio_usb_tcp_web</code>.</li>
-<li><strong>Optional:</strong> only this build has it. It is not in the releases, so you build it
-  yourself.</li>
+<li><strong>Optional:</strong> only this build has it. Every other build, such as
+  <code>heltec_v4_companion_radio_usb_tcp</code>, is without it.</li>
 <li><strong>Works next to your other apps:</strong> the phone app (Bluetooth), RTFM-EV (TCP),
   Home Assistant (WebSocket), USB and other clients stay connected while the page
   is open.</li>
@@ -1732,15 +1732,60 @@ against a simulated radio. Nothing has been tested on hardware.</p>
 <hr />
 <h1 id="first-use">First use</h1>
 <h2 id="1-flash-the-web-build">1. Flash the web build</h2>
-<p>Build it (see <a href="../README.md#supported-devices">supported devices</a> for the build
-setup). The build needs the Python package <code>zopfli==0.4.3</code> in the Python that
-PlatformIO uses. If it is missing, the build stops and prints the command to run.</p>
+<p>Download it from a release or build it. Which file you need depends on the radio:
+the one that ends in <code>-merged.bin</code> is the whole flash, written from <code>0x0</code>. The
+other <code>.bin</code> files are the app only.</p>
+<p><strong>From a release</strong></p>
+<p>Open the <a href="https://github.com/Elektr0Vodka/meshcomod/releases">releases</a> and pick a
+<code>companion-</code> release that has files for <code>heltec_v4_companion_radio_usb_tcp_web</code>.
+Older releases have none. Take one of these, with <code>_web</code> in its name:</p>
+<table>
+<thead>
+<tr>
+<th>Your radio</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>New, or with other firmware</td>
+<td><code>heltec_v4_companion_radio_usb_tcp_web-&lt;version&gt;-&lt;hash&gt;-merged.bin</code></td>
+</tr>
+<tr>
+<td>Already runs meshcomod</td>
+<td><code>heltec_v4_companion_radio_usb_tcp_web-&lt;version&gt;-&lt;hash&gt;.bin</code></td>
+</tr>
+</tbody>
+</table>
+<p>You do not need the <code>.partsig</code> file or the other files with this name.</p>
+<p><strong>Or build it</strong></p>
+<p>See <a href="../README.md#supported-devices">supported devices</a> for the build setup. The
+build needs the Python package <code>zopfli==0.4.3</code> in the Python that PlatformIO uses.
+If it is missing, the build stops and prints the command to run.</p>
 <pre><code class="language-bash">export FIRMWARE_VERSION=v1.19.0.1   # your version
 sh build.sh build-firmware heltec_v4_companion_radio_usb_tcp_web
 </code></pre>
-<p>The build makes two files in <code>out/</code>: one that ends in <code>-merged.bin</code> and one
-without that. Which one you need depends on the radio.</p>
-<p><strong>A new V4, over USB</strong></p>
+<p>The files are in <code>out/</code>.</p>
+<p><strong>A new V4, or one with other firmware, over USB</strong></p>
+<p>If the radio has other firmware now, such as standard MeshCore, back up its key
+first. The key is what makes it the same node to your contacts.</p>
+<ul>
+<li>Companion firmware: in the MeshCore app, open Settings, press <code>Export Settings</code>,
+  choose <code>Select All</code> and confirm (see the <a href="../faq/">FAQ</a>, 6.7). Open the file and
+  look for <code>"private_key"</code>, followed by 128 characters. <strong>If it is not there, do
+  not flash.</strong> The <code>"public_key"</code> in the file should be the one that the app shows
+  for this radio. Keep the file private: with that key, anyone can pose as your
+  radio. After flashing, use <code>Import Settings</code> in the app, then check that the app
+  shows the same public key.</li>
+<li>Repeater or room server firmware: send <code>get prv.key</code> on the USB serial console
+  and keep the 128 characters of the answer (see the <a href="../faq/">FAQ</a>, 3.5). If there
+  is no such answer, do not flash. The web client build is a companion and does not
+  take <code>set prv.key</code>. You need it when you put repeater or room server firmware on
+  a radio again: send <code>set prv.key &lt;the 128 characters&gt;</code> over USB serial and
+  reboot. The reply shows the public key, so note the old one (<code>get public.key</code>)
+  and compare.</li>
+</ul>
+<p>Then:</p>
 <ol>
 <li>Connect the radio over USB and open
    <a href="https://flasher.meshcomod.com">flasher.meshcomod.com</a>.</li>
@@ -1750,7 +1795,7 @@ without that. Which one you need depends on the radio.</p>
 <li>Continue with step 2 below.</li>
 </ol>
 <p>This file is written from <code>0x0</code> and erases stored settings such as the Wi-Fi
-network. Do not use it on a radio whose settings you want to keep.</p>
+network. Do not use it on a meshcomod radio whose settings you want to keep.</p>
 <p><strong>A radio that already runs meshcomod, over Wi-Fi</strong></p>
 <ol>
 <li>Send <code>ota start</code> in the Meshcomod chat. The radio answers with an address and
@@ -1762,8 +1807,12 @@ network. Do not use it on a radio whose settings you want to keep.</p>
 <p>Do not write that file over USB at a fixed address instead. After an earlier
 update over Wi-Fi the radio may start from the other place, and then still runs the
 old firmware.</p>
-<p><code>ota check</code> and <code>ota update</code> find no build for this env, because none is
-published. Flashing a released <code>usb_tcp</code> image removes the web client.</p>
+<p><strong>Later updates</strong></p>
+<p>Once the web build is in a stable release, <code>ota check</code> and <code>ota update</code> on a web
+build find it, see <a href="../companion_manifest_ota/">companion manifest OTA</a>. Before
+that there is nothing for them to find. Pre-releases are never offered. A radio
+with the plain <code>usb_tcp</code> build is only offered that build, and flashing it removes
+the web client.</p>
 <h2 id="2-turn-wi-fi-on">2. Turn Wi-Fi on</h2>
 <p>If the radio is not on your Wi-Fi yet, open a serial terminal on USB (115200 baud)
 and send:</p>
