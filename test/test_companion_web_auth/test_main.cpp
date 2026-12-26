@@ -566,6 +566,31 @@ TEST(CompanionWebRequestLimit, ASecondRequestOnTheConnectionIsNotCounted) {
   EXPECT_TRUE(limit.take(request.data(), request.size()));
 }
 
+TEST(CompanionWebRequestLimit, CountsTheFieldsOfAForm) {
+  const std::string head = requestHead(20, 5, "\r\n");
+  expectLimit(true, head + "a&a&a&a");
+  expectLimit(false, head + "a&a&a&a&a");
+  expectLimit(false, head + "&&&&");
+  expectLimit(false, head + std::string(500, '&'));
+  expectLimit(false, head + std::string(4, '\0'));   // the library takes a zero byte as an &
+  // Only the body counts, and each connection for itself.
+  const std::string other_head = "GET /?a&a&a&a&a HTTP/1.1\r\nA: b&b&b&b&b\r\n\r\n";
+  expectLimit(true, other_head + "a&a&a&a");
+  expectLimit(false, other_head + "a&a&a&a&a");
+  Limit limit;
+  for (int i = 0; i < 3; i++) {
+    limit.begin(0);
+    EXPECT_TRUE(limit.take((head + "a&a&a").data(), head.size() + 5));
+  }
+}
+
+// A browser sends an & in a password as %26.
+TEST(CompanionWebRequestLimit, APasswordMayHoldAnyNumberOfAmpersands) {
+  std::string body = "password=";
+  for (int i = 0; i < 64; i++) body += "%26";
+  expectLimit(true, requestHead(20, 17, "\r\n") + body);
+}
+
 TEST(CompanionWebRequestLimit, IsLateAfterTenSeconds) {
   Limit limit;
   limit.begin(0xFFFFF000u);
