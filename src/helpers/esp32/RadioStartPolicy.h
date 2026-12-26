@@ -115,6 +115,27 @@ namespace RadioStartPolicy {
     return since_last_ms >= kWifiRetryMs;
   }
 
+  // Last resort for an unattended node: reboot when Wi-Fi worked this session and has been
+  // unusable this long despite every retry. It does not depend on the driver: when that
+  // keeps failing the retries stop, and a reboot is the only way back. Long enough for an
+  // access point or DHCP server to restart.
+  static const uint32_t kDeadLinkRebootMs = 15UL * 60UL * 1000UL;
+
+  struct DeadLinkInputs {
+    bool radio_enabled;      // saved setting
+    bool has_network;        // saved network: without one there was nothing to recover
+    bool was_usable;         // had an address since boot or the last Wi-Fi setting change.
+                             // Else the node is just out of range, and would keep rebooting.
+    uint32_t down_since_ms;  // 0 while the link is up
+    uint32_t now_ms;
+  };
+
+  inline bool deadLinkRebootDue(const DeadLinkInputs& in) {
+    if (!in.radio_enabled || !in.has_network || !in.was_usable) return false;
+    if (in.down_since_ms == 0) return false;
+    return (uint32_t)(in.now_ms - in.down_since_ms) >= kDeadLinkRebootMs;
+  }
+
   // The user wanted the radio and did not get it.
   inline bool isRefusal(Reason r) {
     return r == Reason::LowMemory || r == Reason::LastStartHung || r == Reason::StartFailed;

@@ -651,15 +651,11 @@ void loop() {
   // After this many consecutive failed recovery attempts, stop retrying the same way and
   // tear the radio all the way down before re-initialising it.
   static const uint8_t  WIFI_RECOVERY_ESCALATE_AFTER = 3;
-  // Last resort for an unattended node: reboot if the link has been unusable this long
-  // despite every retry and escalation. Generous enough that a slow AP reboot or a DHCP
-  // server restart resolves on its own well before we bounce.
-  static const uint32_t WIFI_DEAD_REBOOT_MS = 15UL * 60UL * 1000UL;
   static uint32_t wifi_down_since_ms = 0;   // first moment the link stopped being usable
   static uint8_t  wifi_retry_count = 0;     // consecutive failed recovery attempts
   /* Only reboot for a link that WORKED and then died — that is the wedge this targets.
    * A companion carried out of range of its AP never associates, and rebooting cannot
-   * conjure an access point; without this it would bounce every WIFI_DEAD_REBOOT_MS for
+   * conjure an access point; without this it would bounce every kDeadLinkRebootMs for
    * as long as it is away from home, dropping BLE and USB sessions each time. A node that
    * boots while its AP is still down is covered by the retry and escalation above. */
   static bool     wifi_was_ever_usable = false;
@@ -829,26 +825,6 @@ void loop() {
         }
       }
     }
-    /* Last resort. Everything above has had WIFI_DEAD_REBOOT_MS to bring the link back.
-     * A reboot is the only remaining lever, and for an unattended node an automatic one
-     * beats staying dark until someone is physically present. Gated on runtime credentials
-     * for the same reason the retry above is: with none there is no recovery path to have
-     * failed, so rebooting on a loop would be worse than sitting idle. */
-    if (wifiConfigHasRuntime() && wifi_was_ever_usable && wifi_down_since_ms != 0 &&
-        (uint32_t)(millis() - wifi_down_since_ms) >= WIFI_DEAD_REBOOT_MS) {
-      Serial.printf("[wifi] link unusable for %lus after %u retries, rebooting\n",
-                    (unsigned long)((millis() - wifi_down_since_ms) / 1000),
-                    (unsigned)wifi_retry_count);
-      /* Flush pending contact writes first. Contact updates are rate-capped behind
-       * dirty_contacts_expiry to spare the flash, so a bare restart drops whatever has
-       * not been written yet — the same data loss the CMD_REBOOT handler avoids by
-       * saving before it reboots. A deliberate reboot must not cost the user contacts.
-       * board.reboot() rather than ESP.restart() to match every other reset path here. */
-      the_mesh.uiPersistContacts();
-      Serial.flush();
-      delay(200);
-      board.reboot();
-    }
     /* SNTP: kick off when Wi-Fi associates; once system time syncs, push it
      * into the mesh RTC so timestamps on messages are accurate. */
     static bool sntp_kicked = false;
@@ -887,6 +863,29 @@ void loop() {
       // Link dropped: allow re-sync on next reconnect.
       if (sntp_kicked && !sntp_pushed) sntp_kicked = false;
     }
+  }
+  /* Last resort. Everything above has had kDeadLinkRebootMs to bring the link back, and a
+   * reboot is the only remaining lever. Outside the block above on purpose: that one is
+   * skipped while the driver fails, which is when this is needed most. */
+  RadioStartPolicy::DeadLinkInputs dead_link;
+  dead_link.radio_enabled = wifi_radio_en;
+  dead_link.has_network = wifiConfigHasRuntime();
+  dead_link.was_usable = wifi_was_ever_usable;
+  dead_link.down_since_ms = wifi_down_since_ms;
+  dead_link.now_ms = millis();
+  if (RadioStartPolicy::deadLinkRebootDue(dead_link)) {
+    Serial.printf("[wifi] link unusable for %lus after %u retries, rebooting\n",
+                  (unsigned long)((millis() - wifi_down_since_ms) / 1000),
+                  (unsigned)wifi_retry_count);
+    /* Flush pending contact writes first. Contact updates are rate-capped behind
+     * dirty_contacts_expiry to spare the flash, so a bare restart drops whatever has
+     * not been written yet, the same data loss the CMD_REBOOT handler avoids by
+     * saving before it reboots. A deliberate reboot must not cost the user contacts.
+     * board.reboot() rather than ESP.restart() to match every other reset path here. */
+    the_mesh.uiPersistContacts();
+    Serial.flush();
+    delay(200);
+    board.reboot();
   }
   // Defer TCP and WebSocket until after splash dismisses so the_mesh.loop() never blocks on accept() before ui_task.loop() runs.
   static const uint32_t TCP_DEFER_MS = 5000;   // 5 s: don't start TCP/WS until version screen has dismissed

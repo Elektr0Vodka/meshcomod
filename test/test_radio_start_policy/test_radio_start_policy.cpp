@@ -241,6 +241,61 @@ TEST(ReasonText, RefusalsSayWhatHelps) {
   EXPECT_STREQ("", wifiHelp(Reason::Running));
 }
 
+// ---- reboot after a dead link -------------------------------------------------
+
+namespace {
+DeadLinkInputs deadLink() {
+  DeadLinkInputs in;
+  in.radio_enabled = true;
+  in.has_network = true;
+  in.was_usable = true;
+  in.down_since_ms = 5000;
+  in.now_ms = 5000 + kDeadLinkRebootMs;
+  return in;
+}
+}  // namespace
+
+TEST(DeadLinkReboot, DueAfterFifteenMinutes) {
+  EXPECT_EQ(15u * 60u * 1000u, kDeadLinkRebootMs);
+  DeadLinkInputs in = deadLink();
+  EXPECT_TRUE(deadLinkRebootDue(in));
+  in.now_ms--;
+  EXPECT_FALSE(deadLinkRebootDue(in));
+}
+
+TEST(DeadLinkReboot, StillDueWhenTheDriverHasGivenUp) {
+  // The retries have stopped for good, so the reboot is the only way back.
+  EXPECT_FALSE(wifiRetryDue(Reason::StartFailed, kWifiMaxDriverFailures, kDeadLinkRebootMs));
+  EXPECT_TRUE(deadLinkRebootDue(deadLink()));
+}
+
+TEST(DeadLinkReboot, NeverForAWifiThatDidNotWorkThisSession) {
+  DeadLinkInputs in = deadLink();
+  in.was_usable = false;
+  EXPECT_FALSE(deadLinkRebootDue(in));
+}
+
+TEST(DeadLinkReboot, NeverWithWifiOffWithoutANetworkOrWithTheLinkUp) {
+  DeadLinkInputs off = deadLink();
+  off.radio_enabled = false;
+  EXPECT_FALSE(deadLinkRebootDue(off));
+  DeadLinkInputs none = deadLink();
+  none.has_network = false;
+  EXPECT_FALSE(deadLinkRebootDue(none));
+  DeadLinkInputs up = deadLink();
+  up.down_since_ms = 0;
+  EXPECT_FALSE(deadLinkRebootDue(up));
+}
+
+TEST(DeadLinkReboot, CountsAcrossTheMillisWrap) {
+  DeadLinkInputs in = deadLink();
+  in.down_since_ms = 0xFFFFFFF0u;
+  in.now_ms = in.down_since_ms + kDeadLinkRebootMs;
+  EXPECT_TRUE(deadLinkRebootDue(in));
+  in.now_ms--;
+  EXPECT_FALSE(deadLinkRebootDue(in));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
