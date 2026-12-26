@@ -1710,7 +1710,7 @@
 
 <h1 id="companion-web-client">Companion web client</h1>
 <h2 id="overview">Overview</h2>
-<p>The radio can serve its own web client. Open <code>http://&lt;radio-ip&gt;/</code> in a browser on
+<p>The radio can serve its own web client. Open <code>http://meshcomod.local/</code> or <code>http://&lt;radio-ip&gt;/</code> in a browser on
 the same network, log in, and chat, manage contacts and channels, and change
 settings. There is nothing to install and nothing is loaded from the internet.</p>
 <ul>
@@ -1823,8 +1823,16 @@ wifi.apply
 <p>In the phone app you can do the same in the Meshcomod chat (<code>wifi set ssid</code>,
 <code>wifi set pwd</code>, <code>wifi apply</code>).</p>
 <h2 id="3-find-the-address">3. Find the address</h2>
-<p>The OLED home screen shows the IP address. Over USB, <code>get wifi.ip</code> or
-<code>get web.status</code> also show it.</p>
+<p>Try <code>http://meshcomod.local/</code>. It works on most computers and phones, on the same
+network as the radio. If two radios have a web client, one of them becomes
+<code>meshcomod-2.local</code>. Which one can change when a radio joins the network or
+restarts, so with two radios the IP address is safer. <code>get web.status</code> shows the
+name that a radio has.</p>
+<p>The first time, the name can take about 3 seconds: the computer also asks for an
+IPv6 address, which the radio does not have. If the name does not open, use the IP
+address. The OLED home screen shows it. Over
+USB, <code>get wifi.ip</code> or <code>get web.status</code> also show it. Guest networks and some routers
+block the name, and some Android browsers do not know <code>.local</code> names.</p>
 <h2 id="4-get-the-first-password">4. Get the first password</h2>
 <p>The radio makes a random password on the first start with Wi-Fi or Bluetooth on.
 Until your first login it is printed on USB at each start, twice: once at start
@@ -1836,8 +1844,10 @@ and again about 15 seconds later.</p>
 </code></pre>
 <p>This works over USB, or in the Meshcomod chat over Bluetooth.</p>
 <h2 id="5-open-the-page-and-log-in">5. Open the page and log in</h2>
-<p>Open <code>http://&lt;radio-ip&gt;/</code> and enter the password. Use the IP address. The radio
-also accepts its Wi-Fi host name, but no other name.</p>
+<p>Open <code>http://meshcomod.local/</code> or <code>http://&lt;radio-ip&gt;/</code> and enter the password. The
+radio also accepts its Wi-Fi host name, but no other name. Always use the same
+address: for the browser, the name and the IP address are two radios, each with its
+own login and its own copy of your messages.</p>
 <hr />
 <h1 id="what-the-page-can-do">What the page can do</h1>
 <ul>
@@ -1921,7 +1931,7 @@ work from the mesh.</p>
 </tr>
 <tr>
 <td><code>get web.status</code></td>
-<td>On or off, address or why it is closed, open browsers, free memory.</td>
+<td>On or off, address or why it is closed, the <code>.local</code> name, open browsers, free memory.</td>
 <td>USB, Bluetooth, TCP, WebSocket, page</td>
 <td></td>
 </tr>
@@ -1964,6 +1974,9 @@ work from the mesh.</p>
 <li><strong>HTTP only.</strong> The password, the session and your messages cross the network
   unencrypted. Use a trusted network only. Do not forward the port to the
   internet.</li>
+<li><strong>A name is no proof.</strong> Any device on your network can say that it is
+  <code>meshcomod.local</code> and show a login page. On a network with people you do not trust,
+  do not use the page at all.</li>
 <li><strong>The password protects the page, not the radio.</strong> Apps on TCP port 5000, and
   with <code>ws.auth open</code> (the default) on WebSocket port 8765, need no password.
   They can do everything such an app may do, including reading the Wi-Fi password
@@ -2142,7 +2155,7 @@ or Bluetooth and read the new one with <code>get web.password</code>.</p>
 </tr>
 <tr>
 <td>an address</td>
-<td>Open exactly that address, on the same network.</td>
+<td>Open exactly that address, on the same network. Without <code>name=</code> the <code>.local</code> name does not work.</td>
 </tr>
 </tbody>
 </table>
