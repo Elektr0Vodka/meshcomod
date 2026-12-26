@@ -16,7 +16,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Added
 
-- **WebSocket for the coming web client (`heltec_v4_companion_radio_usb_tcp_web`)** (PR pending): the first part of a web page that the radio serves itself. It cannot be used yet. The page and its login follow in later PRs, and until the login is there every browser is refused with 401. The env is built by the PR check only and is not in the releases yet. **Nothing of this has been tested on hardware.** What this env adds to the `usb_tcp` companion:
+- **WebSocket for the coming web client (`heltec_v4_companion_radio_usb_tcp_web`)** (#53): the first part of a web page that the radio serves itself. It cannot be used yet. The page and its login follow in later PRs, and until the login is there every browser is refused with 401. The env is built by the PR check only and is not in the releases yet. **Nothing of this has been tested on hardware.** What this env adds to the `usb_tcp` companion:
   - Port 8765 has two extra places for browsers, next to the two for other WebSocket apps. A browser never pushes another app out. A third browser is told that there is no place.
   - A browser needs a ticket from the login, and the right address in its request. Other WebSocket apps connect without a ticket, as before.
   - `set ws.auth ticket` closes the WebSocket for everything but browsers with a ticket, `set ws.auth open` (the default) undoes that, and `get ws.auth` shows it. Only USB and Bluetooth can change it. TCP port 5000 stays open in both cases. As long as there is no login, `ticket` shuts out all WebSocket apps.
