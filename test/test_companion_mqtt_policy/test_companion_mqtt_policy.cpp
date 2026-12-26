@@ -29,8 +29,8 @@ TEST(AdoptObserverWifi, NothingToAdoptFromAnEmptyObserverSsid) {
 }
 
 TEST(AdoptObserverWifi, RefusesAnSsidTheCompanionStoreCannotHold) {
-  const std::string max_fit(31, 'a');
-  const std::string too_long(32, 'a');
+  const std::string max_fit(32, 'a');
+  const std::string too_long(33, 'a');
   EXPECT_TRUE(shouldAdoptObserverWifi("", max_fit.c_str(), true));
   EXPECT_FALSE(shouldAdoptObserverWifi("", too_long.c_str(), true));
 }
