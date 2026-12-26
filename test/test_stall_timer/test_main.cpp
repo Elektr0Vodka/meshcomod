@@ -12,6 +12,11 @@ TEST(StallTimer, ExpiresAfterTheLimitWithoutRoom) {
   EXPECT_FALSE(t.expired(1000 + LIMIT - 1));
   EXPECT_TRUE(t.expired(1000 + LIMIT));
 }
+TEST(StallTimer, KeepsAClientThatIsOutOfReachForAMoment) {
+  StallTimer t;
+  t.noRoom(1000);
+  EXPECT_FALSE(t.expired(1000 + 3000 + 6000));   // the first two times TCP sends again
+}
 TEST(StallTimer, MeasuresFromTheFirstRefusal) {
   StallTimer t;
   t.noRoom(1000);

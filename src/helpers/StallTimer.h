@@ -9,7 +9,8 @@ class StallTimer {
   uint32_t _since = 0;   // first time without room
 
 public:
-  static const uint32_t LIMIT_MS = 5000;
+  // A client out of reach for a moment comes back within about 9 s: TCP sends again after 3 s, then after 6 s more.
+  static const uint32_t LIMIT_MS = 12000;
 
   void noRoom(uint32_t now) {
     if (!_running) _since = now;
