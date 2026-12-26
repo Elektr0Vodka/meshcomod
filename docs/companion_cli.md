@@ -450,6 +450,8 @@ Radio parameters are common to all roles and handled by `CommonRadioPrefs`.
 - `get wifi.status`
 - `get wifi.ip`
 
+On the USB serial console, `wifi.status` (or `get wifi.status`) also prints SSID, IP and, when not connected, `reason=...`. See [Wi-Fi does not connect](../README.md#wi-fi-does-not-connect). The reply to `get wifi.status` from an app or a remote node is unchanged (`> connected` or `> disconnected`).
+
 ---
 
 #### Toggle
