@@ -41,7 +41,9 @@ size_t SerialEthernetInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 bool SerialEthernetInterface::isWriteBusy() const {
-  return send_queue_len >= FRAME_QUEUE_SIZE;
+  // Keeps two places free for a live message and its "message waiting" push. A contact list adds as many frames as
+  // the loop sends, so a queue that it filled once would stay full until the end of the list.
+  return send_queue_len >= FRAME_QUEUE_SIZE - 2;
 }
 
 void SerialEthernetInterface::onClientConnected() {

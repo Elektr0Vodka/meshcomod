@@ -105,9 +105,18 @@ TEST(EthernetSendQueue, SlowClientStaysConnected) {
   EXPECT_TRUE(e.connected);
   EXPECT_EQ(framed("hello"), e.sent);
 }
-TEST(EthernetSendQueue, BusyWhileTheQueueIsFull) {
+TEST(EthernetSendQueue, LiveMessageFitsDuringALongList) {
   FakeEthernet e;
-  for (int i = 0; i < FRAME_QUEUE_SIZE; i++) {
+  for (int pass = 0; pass < 100; pass++) {
+    e.room = pass % 2 ? 1000 : 0;
+    e.poll(1);
+    if (!e.isWriteBusy()) e.send("contact");
+    if (pass % 10 == 9) { e.send("message"); e.send("tickle"); }
+  }
+}
+TEST(EthernetSendQueue, BusyWhileOnlyTwoPlacesAreFree) {
+  FakeEthernet e;
+  for (int i = 0; i < FRAME_QUEUE_SIZE - 2; i++) {
     EXPECT_FALSE(e.isWriteBusy());
     e.send("hello");
   }
