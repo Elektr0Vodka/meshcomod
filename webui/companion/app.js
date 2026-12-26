@@ -564,7 +564,6 @@
         pending.clear();
         link = null;
         if (restart === 51) showError("Reset requested. Check the USB console before reconnecting.");
-        else if (restart === "password") location.reload();
         else if (restart === "poweroff") showError("Power off requested. Turn the radio on before reconnecting.");
         else if (opened || event.code === 4001) retry(event.code);
         else upgradeFailed(retried);
@@ -620,7 +619,6 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
-    if (id === "device") link?.loadObserver?.();
   }
   for (const button of main.querySelectorAll("nav button")) {
     button.onclick = () => {

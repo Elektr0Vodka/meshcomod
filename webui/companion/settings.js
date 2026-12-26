@@ -42,7 +42,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       panel.hidden = version < 14;
       continue;
     }
-    panel.hidden = panel.id === "observer";
+    panel.hidden = false;
     const output = panel.querySelector("output");
     output.textContent = "";
     panel.oninput = () => output.textContent = "";
@@ -125,14 +125,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const scope = await read(cmd.scope(), 28);
   const repeat = device.repeat === undefined ? null : await read(cmd.repeatRanges(), 26);
   if (!isCurrent()) return;
-  if (version >= 14) {
-    // A fixed on/off response distinguishes observer builds without reading credentials.
-    const probe = await read(cmd.localCli("get mqtt.packets"),29);
-    if (!isCurrent()) return;
-    const observer = /^> (on|off)$/.test(probe?.body);
-    if (observer) setupObserver({link, $, element, readings, bind, confirmAction, isCurrent});
-    setupLocalConsole({link, $, element, confirmAction, isCurrent, observer});
-  }
+  if (version >= 14) setupLocalConsole({link, $, element, confirmAction, isCurrent});
   $("key").value = self.key;
   $("key").onclick = () => $("key").select();
   $("sensors").replaceChildren();
@@ -402,400 +395,52 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("sections").firstChild?.setAttribute("aria-current", "location");
 }
 
-// ObserverCLI returns plain CSV for presets, "> value" for other reads and
-// "OK" (sometimes with a warning) for writes. Never read a password or token.
-function setupObserver({link, $, element, readings, bind, confirmAction, isCurrent}) {
-  const panel = $("observer"), info = $("observerInfo"), refresh = $("refreshObserver");
-  const dialog = $("observerEditor"), fields = $("observerFields"), result = dialog.querySelector("output");
-  const save = $("saveObserver"), cancel = $("cancelObserver");
-  const presets = [];
-  const states = new Map([["ok","Connected"],["disc","Disconnected"],["fail","Connection failed"],
-    ["wait","Needs configuration"],["invalid slot","Unavailable on this board"]]);
-  let editing;
-  panel.hidden = false;
-  info.hidden = true;
-  $("observerNetwork").textContent = "";
-
-  async function cli(line) {
-    return (await link.request(Companion.cmd.localCli(line),29)).body;
-  }
-  async function get(key) {
-    const reply = await cli("get " + key);
-    if (!reply.startsWith("> ")) throw Error("Could not read " + key + ".");
-    return reply.slice(2);
-  }
-  async function loadPresets() {
-    const names = [];
-    for (;;) {
-      const page = await cli("get mqtt.presets" + (names.length ? " " + names.length : ""));
-      const parts = /^([\w.,-]+)(?:\.\.\. next:(\d+))?$/.exec(page);
-      if (!parts) throw Error("Could not read broker presets.");
-      names.push(...parts[1].split(","));
-      if (!parts[2]) break;
-      if (+parts[2] !== names.length || names.length > 256) throw Error("Incomplete preset list.");
-    }
-    // Put the virtual choices within reach even on a long list.
-    for (const name of names) {
-      if (name === "none" || name === "custom") presets.unshift(name);
-      else presets.push(name);
-    }
-  }
-
-  function statistics(stats) {
-    const rows = [];
-    for (const [key,label] of [["q","Queue"],["drops","Dropped / skipped"],["Outbox","Outbox (bytes)"],
-      ["Free","Free heap (bytes)"],["Max","Largest block (bytes)"],["filt","Filtered packets"],
-      ["badsig","Bad signatures"],["down","Disconnected"]]) {
-      const value = stats.match(new RegExp("\\b" + key + "[=:]([\\d/]+)"));
-      if (value) rows.push([label,value[1]]);
-    }
-    return rows.length ? rows : [["Bridge",stats]];
-  }
-
-  async function overview() {
-    let network;
-    try {
-      network = await get("link.status");
-    } catch {
-      network = await get("wifi.status");
-    }
-    const status = await get("mqtt.status"), stats = await get("mqtt.stats");
-    const iata = await get("mqtt.iata"), packets = await get("mqtt.packets");
-    const rows = [];
-    // mqtt.status can truncate mid-slot and skips disabled brokers.
-    for (let i = 1; i <= 6; i++) {
-      const key = "mqtt" + i + ".", name = await get(key + "preset") || "none";
-      const diag = name === "none" ? "" : (await get(key + "diag")).replace(/^mqtt\d: /,"");
-      const state = diag.split(",")[0];
-      const label = states.get(state) || state;
-      const counts = stats.match(new RegExp(" s" + i + "=(\\d+)/(\\d+)"));
-      const row = element("div","","bar"), detail = element("div","","grow");
-      detail.append(element("strong",name === "none" ? "Disabled" : name));
-      if (state) detail.append(element("small", label + (counts ? " · " + counts[1] + " sent · " +
-        counts[2] + " errors" : ""),state === "ok" ? "up" : ""));
-      const button = element("button",name === "none" ? "Enable" : "Edit");
-      button.setAttribute("aria-label",button.textContent + " broker " + i);
-      button.onclick = () => edit(i,label + diag.slice(state.length));
-      row.append(element("span",i),detail,button);
-      rows.push(row);
-    }
-    if (!isCurrent()) return;
-    $("observerNetwork").textContent = network;
-    $("observerSummary").textContent = (iata || "No region") + " · Packets " + packets + " · " +
-      status.replace(/^msgs: (on|off).*/,"Status $1");
-    $("brokers").replaceChildren(...rows);
-    readings($("observerStats"),statistics(stats));
-    info.hidden = false;
-  }
-
-  // Defer these reads until Settings is opened. No extra commands during login.
-  link.loadObserver = () => {
-    link.loadObserver = null;
-    refresh.click();
-  };
-  bind("refreshObserver", overview);
-  $("editPublishing").onclick = () => edit(0);
-
-  const region = {maxLength:3, pattern:"[a-zA-Z0-9]{3}", autocapitalize:"characters"};
-  const secret = {type:"password",autocomplete:"new-password",placeholder:"Leave blank to keep"};
-  const publishing = [
-    ["origin","Observer name",{maxLength:31},"Leave blank to use the node name."],
-    ["iata","IATA region code",region,"Use three letters or digits, such as SEA."],
-    ["packets","Publish packets"], ["raw","Add raw frames"], ["rx","Received packets"],
-    ["advert.verify","Drop bad advert signatures"],
-    ["tx","Transmitted packets",["off","on","advert"]],
-    ["status","Publish node status"],
-    ["interval","Status interval (minutes)",{type:"number",min:1,max:60,required:true}]
-  ];
-  const broker = [
-    ["preset","Broker preset",presets,"Choose Disabled to turn off this slot."],
-    ["server","Server host or URL",{maxLength:63,required:true,autocapitalize:"off"},
-      "Use mqtts:// or wss:// for TLS. A URL port overrides the port below."],
-    ["port","Port",{type:"number",min:1,max:65535}],
-    ["username","Username",{maxLength:31,autocapitalize:"off"}],
-    ["password","Password",{...secret,maxLength:63}],
-    ["token","Access token",{...secret,maxLength:47}],
-    ["iata","IATA region code",region,"Leave blank to use the node’s region."],
-    ["topic","Topic template",{maxLength:95,placeholder:"meshcore/{iata}/{device}/{type}",autocapitalize:"off"}],
-    ["audience","JWT audience",{maxLength:63},"Leave blank for username and password."]
-  ];
-
-  function configure(inputs) {
-    const name = inputs.preset.value, custom = name === "custom";
-    // mqtt.presets exposes only names. These built-ins require slot credentials
-    // in MQTTPresets.h, while the others supply their own authentication.
-    for (const [key,visible] of Object.entries({
-      server:custom, port:custom, topic:custom, audience:custom,
-      username:custom || name === "inwmesh",
-      password:custom || ["inwmesh","mesh-chaun14"].includes(name),
-      token:name === "meshrank", iata:name !== "none" && name !== "meshrank"
-    })) {
-      const input = inputs[key];
-      input.parentElement.hidden = input.disabled = !visible;
-      if (input.type === "password") input.value = "";
-    }
-  }
-
-  async function edit(slot,diag = "") {
-    if (refresh.disabled || dialog.open) return;
-    const prefix = "mqtt" + (slot || "") + ".";
-    const inputs = {}, values = {};
-    const session = editing = {prefix,inputs,values,slot};
-    $("observerTitle").textContent = slot ? "Broker " + slot : "Publishing";
-    $("brokerDiag").textContent = diag;
-    fields.replaceChildren();
-    fields.disabled = save.disabled = true;
-    cancel.disabled = false;
-    result.className = "";
-    result.textContent = "Reading settings…";
-    dialog.showModal();
-    try {
-      if (slot && !presets.length) await loadPresets();
-      const controls = [];
-      for (const [key,title,options,hint] of slot ? broker : publishing) {
-        const label = element("label",title), select = Array.isArray(options);
-        const input = inputs[key] = element(select ? "select" : "input","");
-        input.name = key;
-        if (select) {
-          for (const option of options) input.add(new Option(option === "none" ? "Disabled" :
-            option === "advert" ? "Own adverts only" : option,option));
-        } else if (options) Object.assign(input,options);
-        else {
-          input.type = "checkbox";
-          label.className = "check";
-        }
-        let value = input.type === "password" ? "" : await get(prefix + key);
-        if (editing !== session || !dialog.open || !isCurrent()) return;
-        if (key === "status") value = value.match(/^msgs: (on|off)/)?.[1];
-        if (key === "interval") value = value.split(" ")[0];
-        if (key === "preset" && !value) value = "none";
-        if (key === "port" && value === "0") value = "";
-        if (/^(iata|audience|topic)$/.test(key) && /^\((not set|default:)/.test(value)) value = "";
-        if (key === "server" && /[@?#]/.test(value)) {
-          // Never display embedded credentials, even if the slot is disabled.
-          value = "";
-          input.placeholder = "Enter a replacement URL";
-        }
-        values[key] = value;
-        if (!options) {
-          if (!["on","off"].includes(value)) throw Error("Unexpected publishing setting.");
-          input.checked = value === "on";
-          label.prepend(input);
-        } else {
-          if (select && !options.includes(value)) input.add(new Option(value,value));
-          input.value = value;
-          label.append(input);
-        }
-        if (hint) label.append(element("small",hint));
-        controls.push(label);
-      }
-      if (slot) {
-        inputs.preset.onchange = () => configure(inputs);
-        configure(inputs);
-      }
-      fields.replaceChildren(...controls);
-      fields.disabled = save.disabled = false;
-      result.textContent = "";
-      fields.querySelector("input,select").focus();
-    } catch (error) {
-      if (editing === session && isCurrent()) {
-        result.className = "error";
-        result.textContent = error.message;
-      }
-    }
-  }
-
-  dialog.oninput = () => result.textContent = "";
-  dialog.oncancel = event => {
-    if (cancel.disabled) event.preventDefault();
-  };
-  dialog.onclose = () => {
-    if (dialog.open) return;
-    editing = null;
-    fields.replaceChildren();
-  };
-  bind("observerForm", async () => {
-    const {prefix,inputs,values,slot} = editing;
-    const changes = new Map();
-    for (const [key,input] of Object.entries(inputs)) {
-      if (input.disabled) continue;
-      let value = input.type === "checkbox" ? (input.checked ? "on" : "off") : input.value;
-      if (key === "iata") value = value.toUpperCase();
-      if (key === "server" && (/[\s@?#]/.test(value) || value.includes("://") && !/^(mqtts?|wss?):\/\/.+/.test(value))) {
-        throw Error("Enter a host or MQTT or WebSocket URL without spaces, credentials or queries.");
-      }
-      if (key === "port" && !value && (values.port || !inputs.server.value.includes("://"))) throw Error("Enter a port.");
-      if (value === values[key]) continue;
-      if (input.maxLength > 0 && Companion.byteLength(value) > input.maxLength) {
-        throw Error(key + " exceeds " + input.maxLength + " UTF-8 bytes.");
-      }
-      changes.set(key,value);
-    }
-    if (!changes.size) return "No changes.";
-    const writes = [];
-    if (slot) {
-      // Each setter reconnects immediately. Prepare new credentials before
-      // activating a preset. Only a live custom preset accepts a topic.
-      const move = changes.has("server") || changes.has("port");
-      const passwordAuth = !inputs.password.disabled && (!inputs.audience.value || inputs.audience.disabled);
-      if (passwordAuth && !changes.has("password") && (move || changes.has("preset"))) {
-        if (!await confirmAction("The new broker may receive this slot’s saved password. Continue?", "Use saved password") ||
-            !isCurrent() || !dialog.open) return;
-      }
-      // Pause a live slot if an intermediate write could send credentials to
-      // the wrong destination or use the wrong port during a server change.
-      if ((values.preset === "custom" && move && (changes.has("password") || changes.has("server") && changes.has("port"))) ||
-          (changes.has("preset") && changes.has("password") && ["custom","inwmesh","mesh-chaun14"].includes(values.preset))) {
-        writes.push(["preset","none"]);
-        changes.set("preset",inputs.preset.value);
-      }
-    }
-    for (const [key,value] of changes) if (key !== "preset" && key !== "topic") writes.push([key,value]);
-    for (const key of ["preset","topic"]) if (changes.has(key)) writes.push([key,changes.get(key)]);
-    fields.disabled = cancel.disabled = true;
-    for (const input of fields.querySelectorAll("input[type=password]")) input.value = "";
-    result.focus();
-    dialog.scrollTop = dialog.scrollHeight;
-    try {
-      let warning = "";
-      for (const [i,[key,value]] of writes.entries()) {
-        result.textContent = "Saving " + (i+1) + " of " + writes.length +
-          (slot || ["iata","interval"].includes(key) ? " · Restarting bridge…" : "…");
-        const reply = await cli("set " + prefix + key + " " + value);
-        if (!/^OK\b/.test(reply)) {
-          const duplicate = key === "preset" && reply.match(/already assigned to slot (\d)/);
-          // Show the radio's reason, except for secrets whose errors could echo the value.
-          const reason = /not persisted/.test(reply) ? ". The radio’s storage is full" :
-            inputs[key].type !== "password" && /^Err/.test(reply) ? ": " + reply.replace(/^Err(or)?\s*[-:]?\s*/,"") : "";
-          throw Error((duplicate ? "Preset already in slot " + duplicate[1] : "Could not save " + key + reason) +
-            (i ? ". Earlier changes were saved." : "."));
-        }
-        if (key === "preset" && reply.includes("(")) warning = reply.slice(reply.indexOf("("));
-        if (inputs[key].type !== "password") values[key] = value;
-      }
-      result.textContent = "Refreshing…";
-      await overview();
-      if (isCurrent()) {
-        dialog.close();
-        panel.querySelector("output").textContent = "Saved." + (warning ? " " + warning : "");
-        if (slot) $("brokers").children[slot-1].querySelector("button").focus({preventScroll:true});
-      }
-    } finally {
-      if (isCurrent()) fields.disabled = cancel.disabled = false;
-    }
-  });
-}
-
-// MyMesh::handleCommand dispatches CommonRadioPrefs, CommonGpsPrefs, board
-// hooks and NodeDiagCLI. USB rescue commands have a separate entry point.
-function localCommands(observer) {
+// Only what MyMesh::handleCommand and the board answer. The Meshcomod chat and the USB
+// rescue console have commands of their own.
+function localCommands() {
   const table = [
-    ["ver","Firmware version"], ["board","Board and hardware"], ["memory","Free memory"],
-    ["stats-radio-diag","Radio diagnostics"], ["get freq","Frequency in MHz"],
-    ["get wifi.status","Wi-Fi connection"], ["get wifi.ip","Wi-Fi address"],
-    ["set wifi.pwd ","Change Wi-Fi password"], ["set pin ","Change Bluetooth PIN"],
-    ["get web.password","Show web password privately"], ["set web.password ","8–64 UTF-8 bytes · logs you out"],
-    ["web.password reset","Generate a password · requires USB to retrieve"],
-    ["gps","GPS status"], ["gps fix","Current fix"], ["gps once","Acquire one fix"],
-    ["gps once -s","Acquire one fix and sync time"], ["gps on","Enable GPS"], ["gps off","Disable GPS"],
-    ["gps period","Read or set the interval in seconds"], ["gps firstfix","Read or set the timeout in seconds"],
-    ["gps sync","Sync the clock"], ["gps fix_stats","Fix statistics"], ["gps diag","GPS diagnostics"],
-    ["gps guard","Clock protection"], ["gps guard on","Enable clock protection"],
-    ["gps guard off","Disable clock protection"], ["gps guard accept","Accept GPS time"],
-    ["gps fence","Read or set the radius in meters"], ["gps ref","Reference location"],
-    ["set fan.lo ","Fan off temperature in °C"], ["set fan.hi ","Fan on temperature in °C"],
+    ["ver","Firmware version"], ["board","Board and hardware"], ["get freq","Frequency in MHz"],
+    ["get mac","Wi-Fi and Bluetooth address"], ["get wifi.status","Wi-Fi connection"],
+    ["get wifi.ip","Wi-Fi address"], ["set wifi.pwd ","Change Wi-Fi password"],
+    ["set wifi.clear","Erase Wi-Fi settings"], ["set pin ","Change Bluetooth PIN"],
     ["reboot","Restart the radio"], ["poweroff","Power off"], ["shutdown","Power off"]
   ];
+  // Not the radioKeys of the repeater console: that node runs other firmware.
   const keys = [
-    ["name","Node name"], ...radioKeys, ["adc.multiplier","Battery calibration"],
-    ["ble.name","Bluetooth name"], ["buzzer","Buzzer","on off"], ["wifi.ssid","Wi-Fi network"],
-    ["tz.offset","UTC offset in hours"], ["radio.fem.rxgain","Front-end RX gain","on off"],
-    ["radio.fem.txgain","Front-end TX gain","on off"], ["fan","Cooling fan","auto on off"],
-    ["ui.show_clock","Show the clock","0 1"], ["ui.auto_off_delay","Screen timeout in seconds"],
-    ["ui.backlight_delay","Backlight timeout in seconds"], ["ui.backlight_on_keys","Light on keypress","0 1"],
-    ["ui.backlight_on_msgs","Light on messages","0 1"], ["ui.auto_off_blank","Blank the screen","0 1"],
-    ["ui.auto_off_keep_msgs","Keep messages visible","0 1"], ["ui.max_partial","Partial refresh limit"],
-    ["ui.nd_name","Show node names","0 1"], ["ui.gps_action","GPS button action","once toggle"]
+    ["name","Node name"], ["radio","MHz,kHz,SF,CR"], ["tx","TX power in dBm"], ["af","Airtime factor"],
+    ["dutycycle","Duty cycle percent"], ["cad","Listen before transmit","on off"],
+    ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
+    ["multi.acks","Extra acknowledgments"], ["path.hash.mode","Path hash mode","0 1 2"],
+    ["wifi.ssid","Wi-Fi network"], ["wifi.enabled","Wi-Fi at startup","0 1"],
+    ["tz.offset","UTC offset in hours"]
   ];
-  if (!observer) {
-    table.push(["set wifi.clear","Erase Wi-Fi settings"]);
-    keys.push(["wifi.enabled","Wi-Fi at startup","0 1"]);
-    return addSettings(table,keys);
-  }
-
-  // CompanionObserver delegates to ObserverCLI. Secret reads stay out of suggestions.
-  table.push(["get mqtt.presets","List broker presets"], ["get mqtt.stats","MQTT statistics"],
-    ["get mqtt.stacks","Task stack usage"], ["get mqtt.config.valid","Check observer settings"],
-    ["get mqtt.ntp.diag","Test time servers"], ["get crash","Last crash report"],
-    ["clear crash","Erase the crash report"], ["ping","Ping the gateway"],
-    ["get link.status","Network status"], ["get link.diag","Network diagnostics"],
-    ["get link.dns","DNS servers"], ["get link.ping","Ping results"],
-    ["ota check","Check for updates"], ["ota branch","Release channel"], ["ota update","Install update and restart"],
-    ["tls.bundletest ","Test a TLS host"], ["set snmp.community ","Change SNMP community"],
-    ["set alert.psk ","Saved alert channel key"]);
-  keys.push(["wifi.powersave","Wi-Fi power saving","none min max"], ["wifi.txpower","Wi-Fi TX power"],
-    ["timezone","Time zone"], ["timezone.offset","Observer UTC offset in hours"],
-    ["snmp","SNMP agent","on off"], ["radio.watchdog","Watchdog timeout in minutes"],
-    ["display.flip","Flip the display","on off"], ["display.timeout","Display timeout in seconds"],
-    ["mqtt.origin","Observer name"], ["mqtt.iata","Airport code"], ["mqtt.status","Broker status","on off"],
-    ["mqtt.packets","Publish packets","on off"], ["mqtt.raw","Publish raw packets","on off"],
-    ["mqtt.tx","Publish transmissions","on off advert"], ["mqtt.rx","Publish receptions","on off"],
-    ["mqtt.advert.verify","Verify adverts","on off"], ["mqtt.breaker.interval","Retry interval in minutes"],
-    ["mqtt.interval","Status interval in minutes"], ["mqtt.neighbors","Collect neighbors","auto on off"],
-    ["mqtt.neighbors.interval","Collection interval in hours"], ["mqtt.ntp","Time server"],
-    ["mqtt.analyzer.us","US analyzer","on off"], ["mqtt.analyzer.eu","EU analyzer","on off"],
-    ["mqtt.owner","Owner public key"], ["mqtt.email","Owner email"],
-    ["webconfig.autostart","Saved webconfig preference","on off"],
-    ["alert","Saved alert preference","on off"], ["alert.hashtag","Saved alert channel"],
-    ["alert.region","Saved alert region"], ["alert.wifi","Wi-Fi alert delay in minutes"],
-    ["alert.mqtt","Broker alert delay in minutes"], ["alert.interval","Minimum alert interval in minutes"]);
-  for (let i = 1; i <= 6; i++) {
-    const slot = "mqtt" + i;
-    table.push(["get " + slot + ".diag","Broker diagnostics"], [slot + " recover","Reconnect broker"],
-      ["set " + slot + ".password ","Change broker password"], ["set " + slot + ".token ","Change broker token"]);
-    for (const key of ["preset","server","port","username","topic","iata","audience","neighbors","filter"]) {
-      keys.push([slot + "." + key,"Broker " + i + " " + key]);
-    }
-  }
   return addSettings(table,keys);
 }
 
 // The firmware recognizes a caller-supplied two-byte tag before dispatch.
 function localCommand(line) {
   const command = line.replace(/^(?:[\x01-\x7f]{2}|[\u0080-\u07ff])\|/,"");
-  const disconnect = /^(set web\.password |web\.password reset$)/.test(command) ? "password" :
-    /^(poweroff|shutdown)$/.test(command) ? "poweroff" : command === "reboot" ? "reboot" : null;
+  const disconnect = /^(poweroff|shutdown)$/.test(command) ? "poweroff" : command === "reboot" ? "reboot" : null;
   return {command, disconnect, tag:line.slice(0,line.length - command.length)};
 }
 
-function setupLocalConsole({link, $, element, confirmAction, isCurrent, observer}) {
+function setupLocalConsole({link, $, element, confirmAction, isCurrent}) {
   const session = {lines:[], history:[]};
   const actions = [
     ["Read name","get name"], ["Read radio","get radio"],
-    observer ? ["Network status","get link.status"] : ["Wi-Fi status","get wifi.status"],
+    ["Wi-Fi status","get wifi.status"],
     ["Set TX power","set tx ","Power (dBm)","Use a value supported by this radio."],
-    ["Change web password","set web.password ","New password","8–64 UTF-8 bytes. Changing the password logs you out."],
     ["Reboot","reboot"]
   ];
-  if (observer) actions.push(["Broker status","get mqtt.status"]);
   const cli = setupConsole({
     form:$("localConsoleForm"), prefix:"local", limit:175, element, confirmAction, actions, active:isCurrent,
-    isPrivate:line => /set pin |alert\.hashtag/i.test(line),
-    question(line,secret,input) {
+    isPrivate:line => /set pin /i.test(line),
+    question(line,secret) {
       const {command,disconnect} = localCommand(line);
-      if (/^set web\.password( |$)/.test(command)) {
-        const size = Companion.byteLength(command.slice(17));
-        if (size < 8 || size > 64) throw Error("Use 8–64 UTF-8 bytes for the web password.");
-        if (input !== input.trim()) throw Error("Remove spaces at the start or end of the password.");
-      }
-      if (disconnect === "password") return command === "web.password reset" ?
-        "Reset the web password and disconnect all sessions? You’ll need USB access to read the new password." :
-        "Change the web password and disconnect all sessions? Log in again with the new password.";
       if (disconnect === "poweroff") return "Power off this radio and disconnect all sessions?";
       if (disconnect === "reboot") return "Reboot this radio and disconnect all sessions?";
       if (secret) return command.startsWith("get ") ? "Show the private reply on this screen?" : "Send this private command to your radio?";
-      const clearsSetting = /^set (ble\.name|mqtt\.origin|mqtt\d\.(iata|audience|filter)|alert\.region)$/.test(command);
-      if (clearsSetting || /^(set (radio |wifi\.|mqtt\d\.preset |mqtt\.analyzer\.)|clear |erase|reset|format|rm |ota update|log erase|mqtt\d recover)/.test(command)) {
+      if (/^set (radio |wifi\.)/.test(command)) {
         return "Run “" + command + "” on this radio?";
       }
     },
@@ -831,10 +476,10 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, observer
     }
   });
   cli.select(session,{
-    title:() => "Local radio · " + $("node").textContent, table:localCommands(observer), firmware:"board and firmware",
+    title:() => "Local radio · " + $("node").textContent, table:localCommands(), firmware:"board and firmware",
     about:"ver / board            Firmware and hardware",
-    examples:["gps                    GPS status",
-      observer ? "get link.status        Active network and IP" : "get wifi.status        Wi-Fi connection"]
+    examples:["get radio              Radio settings",
+      "get wifi.status        Wi-Fi connection"]
   });
   cli.show();
 }

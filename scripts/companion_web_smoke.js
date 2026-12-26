@@ -91,7 +91,7 @@ async function reducedDevice(browser) {
   await page.click("[data-view=device]");
   assert(await page.locator("#discover").evaluate(el => el.hidden));
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
-  for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger","observer","localConsole"]) {
+  for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger","localConsole"]) {
     assert(await page.isHidden("#" + id), id);
   }
   await page.selectOption("#base","0");
@@ -324,51 +324,6 @@ async function directories(page, shot, viewport) {
   await click("#threads strong:text-is('Public')");
 }
 
-async function nonObserver(browser) {
-  const page = await browser.newPage();
-  await page.addInitScript(() => {
-    window.WebSocket = class extends WebSocket {
-      send(data) {
-        // A non-observer returns "Unknown command" for the capability probe.
-        if (data[0] === 66 && new TextDecoder().decode(data.slice(1)) === "get mqtt.packets") {
-          return super.send(Uint8Array.of(66, ...new TextEncoder().encode("unknown")));
-        }
-        super.send(data);
-      }
-    };
-  });
-  await login(page);
-  await page.click("[data-view=device]");
-  assert(await page.isHidden("#observer"));
-  assert.doesNotMatch(await page.textContent("#sections"),/Observer/);
-  assert.doesNotMatch(await page.textContent("#jump"),/Observer/);
-  await page.fill("#localCommand","get mqtt");
-  assert(await page.isHidden("#localSuggestions"));
-  assert.doesNotMatch(await page.textContent("#localQuick"),/Broker/);
-  assert.match(await page.textContent("#localQuick"),/Wi-Fi status/);
-  await page.fill("#localCommand","set wifi.c");
-  await page.press("#localCommand","Tab");
-  assert.equal(await page.inputValue("#localCommand"),"set wifi.clear");
-  await page.press("#localCommand","Enter");
-  await page.locator("#question").filter({hasText:"set wifi.clear"}).waitFor();
-  await page.keyboard.press("Escape");
-  await page.fill("#localCommand","é|shutdown");
-  await page.press("#localCommand","Enter");
-  await page.locator("#question").filter({hasText:"Power off"}).waitFor();
-  await page.keyboard.press("Escape");
-  await page.selectOption("#localQuick",{label:"Change web password"});
-  assert.equal(await page.getAttribute("#localCommand","type"),"password");
-  await page.fill("#localCommand","short");
-  await page.press("#localCommand","Enter");
-  await page.locator("#localTranscript .error").filter({hasText:"8–64 UTF-8 bytes"}).waitFor();
-  // Reusing the mock password still revokes the socket and requires a fresh login.
-  await page.fill("#localCommand","meshcore");
-  await page.press("#localCommand","Enter");
-  await page.click("#approve");
-  await page.waitForSelector("#login");
-  await page.close();
-}
-
 async function localConsole(page, shot, viewport) {
   const input = page.locator("#localCommand");
   const log = page.locator("#localTranscript");
@@ -447,94 +402,6 @@ async function localConsole(page, shot, viewport) {
     [...initial,"get name","get radio","get mqtt.status","get link.status","get wifi.pwd","set tx invalid","clear crash"]);
   await viewport(320,700);
   assert(await page.locator("#localConsole .term").evaluate(el => el.scrollWidth === el.clientWidth));
-}
-
-async function observerPanel(page, shot, viewport) {
-  const panel = page.locator("#observer"), editor = page.locator("#observerEditor");
-  const field = name => editor.locator('[name="' + name + '"]');
-  const edit = async label => {
-    await panel.getByRole("button",{name:label,exact:true}).click();
-    await editor.locator("#saveObserver:enabled").waitFor();
-  };
-  const save = async () => {
-    await page.click("#saveObserver");
-    await editor.waitFor({state:"hidden"});
-  };
-  const fits = async locator => assert(await locator.evaluate(el => el.scrollWidth === el.clientWidth));
-  const before = await page.evaluate(() => window.localFrames.length);
-  await viewport(1440,900);
-  await page.click("#sections button:text-is('Observer')");
-  await panel.getByText("analyzer-us",{exact:true}).waitFor();
-  assert.equal(await panel.locator("#brokers button").count(),6);
-  assert.match(await panel.innerText(),/Connected · 412 sent/);
-  assert.match(await panel.innerText(),/Disconnected · 37 sent/);
-  assert.match(await panel.innerText(),/Needs configuration/);
-  assert.match(await panel.innerText(),/ethernet: connected/);
-  assert.match(await page.innerText("#observerStats"),/Queue\s+2\/32/);
-  await shot("observer-desktop");
-  await edit("Edit broker 1");
-  assert.equal(await field("preset").inputValue(),"analyzer-us");
-  // meshsonar is on the second page of the mock's preset list.
-  await field("preset").selectOption("meshsonar");
-  await shot("observer-preset");
-  await save();
-  await panel.getByText("meshsonar").waitFor();
-  await edit("Edit broker 1");
-  await field("preset").selectOption("none");
-  await save();
-  await edit("Enable broker 1");
-  assert.equal(await field("preset").inputValue(),"none");
-  await field("preset").selectOption("analyzer-us");
-  await save();
-
-  await viewport(390,844);
-  await page.selectOption("#jump","observer");
-  await fits(panel);
-  await shot("observer-390");
-  await edit("Edit publishing");
-  assert(await field("packets").isChecked());
-  await field("packets").uncheck();
-  await field("iata").fill("pdx");
-  await shot("observer-publishing-390");
-  await save();
-  await panel.getByText(/PDX · Packets off/).waitFor();
-  await edit("Edit broker 2");
-  await fits(editor);
-  assert.equal(await field("server").inputValue(),"mqtts://broker.example");
-  assert.equal(await field("port").inputValue(),"8883");
-  assert.equal(await field("username").inputValue(),"observer");
-  assert.equal(await field("password").getAttribute("type"),"password");
-  assert.equal(await field("password").inputValue(),"");
-  await shot("observer-custom-390");
-  const transcript = await page.textContent("#localTranscript");
-  await field("password").fill("private-broker-example");
-  await field("topic").fill("test/{iata}/{device}/{type}");
-  await page.click("#saveObserver");
-  await editor.getByText(/Restarting bridge/).waitFor();
-  assert(await page.isDisabled("#saveObserver"));
-  assert.equal(await field("password").inputValue(),"");
-  await shot("observer-saving-390");
-  await editor.waitFor({state:"hidden"});
-  await edit("Edit broker 2");
-  assert.equal(await field("password").inputValue(),"");
-  assert.equal(await field("topic").inputValue(),"test/{iata}/{device}/{type}");
-  await page.click("#saveObserver");
-  await editor.getByText("No changes.").waitFor();
-  await page.click("#cancelObserver");
-  assert.equal(await page.textContent("#localTranscript"),transcript);
-  assert.doesNotMatch(await page.content(),/mock-broker-secret|private-broker-example/);
-  const frames = await page.evaluate(start => window.localFrames.slice(start),before);
-  assert(frames.some(line => /^get mqtt\.presets \d+$/.test(line)));
-  assert(!frames.some(line => /^get mqtt\d\.(password|token)/.test(line)));
-  assert.deepEqual(frames.filter(line => line.startsWith("set ")),[
-    "set mqtt1.preset meshsonar","set mqtt1.preset none","set mqtt1.preset analyzer-us",
-    "set mqtt.iata PDX","set mqtt.packets off","set mqtt2.password [private]","set mqtt2.topic test/{iata}/{device}/{type}"
-  ]);
-  await page.selectOption("#jump","localConsole");
-  await page.click("#localCliCopy");
-  assert.doesNotMatch(await page.evaluate(() => window.copied),/mock-broker-secret|private-broker-example/);
-  await page.press("#localCommand","ArrowUp");
-  assert.equal(await page.inputValue("#localCommand"),"clear crash");
 }
 
 async function passTwo(page) {
@@ -1145,7 +1012,6 @@ async function passTwo(page) {
   await sensor.waitFor({state:"detached"});
   await click("header .theme");
   await localConsole(page, shot, viewport);
-  await observerPanel(page, shot, viewport);
   await click("[data-view=chats]");
   await viewport(390,844);
 }
@@ -1537,7 +1403,6 @@ async function test(browser) {
   await reducedDevice(browser);
   await failedUpgrade(browser, 1);
   await failedUpgrade(browser, 2);
-  await nonObserver(browser);
   assert.deepEqual(errors, []);
   console.log("Companion browser smoke test passed");
 }
