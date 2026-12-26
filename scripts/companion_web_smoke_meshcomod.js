@@ -540,6 +540,37 @@ const cases = {
     }
   },
 
+  async "a third browser waits for a place"(page, open) {
+    const others = [await open(), await open()];
+    await Promise.all(others.map(login));
+    await shorten(page, 15000, 400);
+    await page.addInitScript(tap);
+    await page.goto(url);
+    await page.fill("#password", "meshcore");
+    await page.press("#password", "Enter");
+    await page.getByText("All browser places on this radio are in use. Trying again every 15 s.", {exact:true}).waitFor();
+    assert.equal((await radio()).length, 2);
+    assert.equal(await others[0].textContent("#status"), "Connected");
+    await others[0].click("#logout");
+    await connected(page);
+    assert.equal(await others[1].textContent("#status"), "Connected");
+  },
+
+  async "a slow browser reconnects, an ended session logs in"(page) {
+    await login(page);
+    await radio({close:1013});
+    await status(page, "Disconnected. Retrying in 1 s");
+    await connected(page);
+    await radio({close:1008});
+    await page.locator("#login").waitFor();
+    await page.locator("#loginError").getByText("Your session ended. Log in again.", {exact:true}).waitFor();
+    assert(await page.isHidden("main"));
+    await page.fill("#password", "meshcore");
+    await page.press("#password", "Enter");
+    await connected(page);
+    assert(await page.isHidden("#login"));
+  },
+
   async "one active tab"(page) {
     await login(page);
     const [id] = await radio();

@@ -516,10 +516,18 @@
     $("retry").hidden = false;
   }
 
+  function signIn(message = "") {
+    offline();
+    main.hidden = true;
+    $("login").hidden = false;
+    $("loginError").textContent = message;
+  }
+
   function retry(code) {
+    if (code === 1008) return signIn("Your session ended. Log in again.");
     if (code === 4001) {
       // The radio can take 40 s to notice that this browser's old connection died.
-      showError("Another client is connected. Retrying every 15 s.");
+      showError("All browser places on this radio are in use. Trying again every 15 s.");
       reconnect = setTimeout(connect, 15000);
       return;
     }
@@ -608,8 +616,7 @@
       if (attempt !== generation) return;
       if (error.status === 401) {
         if (!resume) return location.reload();
-        main.hidden = true;
-        $("login").hidden = false;
+        signIn();
       } else if (error.status || retried) showError(error.message);
       else retry();
     }
