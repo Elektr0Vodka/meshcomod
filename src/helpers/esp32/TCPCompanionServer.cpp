@@ -1,26 +1,11 @@
 #include "TCPCompanionServer.h"
+#include "SocketSendNow.h"
+#include "../SocketFrameWrite.h"
 
 #define RECV_STATE_IDLE        0
 #define RECV_STATE_HDR_FOUND   1
 #define RECV_STATE_LEN1_FOUND  2
 #define RECV_STATE_LEN2_FOUND  3
-#define TCP_WRITE_TIMEOUT_MS   120
-
-static bool writeAllBytes(WiFiClient& client, const uint8_t* buf, size_t len, uint32_t timeout_ms) {
-  size_t sent = 0;
-  uint32_t start = millis();
-  while (sent < len) {
-    if (!client.connected()) return false;
-    size_t n = client.write(buf + sent, len - sent);
-    if (n > 0) {
-      sent += n;
-      continue;
-    }
-    if (millis() - start >= timeout_ms) return false;
-    delay(1);
-  }
-  return true;
-}
 
 TCPCompanionServer::TCPCompanionServer() : _server(WiFiServer()), _port(0), _poll_start_idx(0), _next_conn_id(1) {
   for (int i = 0; i < TCP_COMPANION_MAX_CLIENTS; i++) {
@@ -160,18 +145,21 @@ size_t TCPCompanionServer::writeToClient(int client_index, const uint8_t src[], 
   if (client_index < 0 || client_index >= TCP_COMPANION_MAX_CLIENTS || len > MAX_FRAME_SIZE) return 0;
   if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
 
-  uint8_t hdr[3];
-  hdr[0] = '>';
-  hdr[1] = (len & 0xFF);
-  hdr[2] = (len >> 8);
-  WiFiClient* cl = &_clients[client_index].client;
-  if (!writeAllBytes(*cl, hdr, 3, TCP_WRITE_TIMEOUT_MS) ||
-      !writeAllBytes(*cl, src, len, TCP_WRITE_TIMEOUT_MS)) {
-    // Return 0 so caller can retry (e.g. contact list). Do not disconnect on transient
-    // buffer full; companion layer retries and will complete the sequence.
-    return 0;
-  }
-  return len;
+  uint8_t pkt[3 + MAX_FRAME_SIZE];
+  pkt[0] = '>';
+  pkt[1] = (len & 0xFF);
+  pkt[2] = (len >> 8);
+  memcpy(&pkt[3], src, len);
+  // 0 if there is no room, so that the caller can try again (e.g. contact list).
+  int fd = _clients[client_index].client.fd();
+  bool ok = sendWholeFrame(pkt, 3 + len,
+                           [fd](const uint8_t* buf, size_t n) { return socketSendNow(fd, buf, n); },
+                           [this, client_index]() { disconnectClient(client_index); });
+  return ok ? len : 0;
+}
+
+bool TCPCompanionServer::hasRoom(int client_index) const {
+  return isClientConnected(client_index) && socketHasRoom(_clients[client_index].client.fd());
 }
 
 size_t TCPCompanionServer::writeToAllClients(const uint8_t src[], size_t len) {

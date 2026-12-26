@@ -382,7 +382,10 @@ bool MultiTransportCompanionInterface::isWriteBusyFor(int target) const {
 #ifdef BLE_PIN_CODE
   if (target == REPLY_TARGET_BLE) return _ble_begun && _ble_enabled && _ble.isWriteBusy();
 #endif
-  return false;
+  // A client that is gone is not busy.
+  if (target >= REPLY_TARGET_WS_0)
+    return _ws_started && _ws.isClientConnected(target - REPLY_TARGET_WS_0) && !_ws.hasRoom(target - REPLY_TARGET_WS_0);
+  return _tcp_started && _tcp.isClientConnected(target) && !_tcp.hasRoom(target);
 }
 
 int MultiTransportCompanionInterface::_clientIdSlot(int target) {

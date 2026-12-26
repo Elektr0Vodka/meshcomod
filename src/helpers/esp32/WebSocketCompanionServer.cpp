@@ -1,4 +1,6 @@
 #include "WebSocketCompanionServer.h"
+#include "SocketSendNow.h"
+#include "../SocketFrameWrite.h"
 #include <Arduino.h>
 #include <mbedtls/sha1.h>
 #include <string.h>
@@ -7,7 +9,6 @@
 #define WS_FRAME_DEBUG 0
 #endif
 
-#define TCP_WRITE_TIMEOUT_MS   120
 #define WS_MAGIC               "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 // Browser opens http://device:8765 — short info page (plain WebSocket endpoint).
@@ -45,22 +46,6 @@ static void base64Encode20(const uint8_t* in, char* out) {
     out += 4;
   }
   *out = '\0';
-}
-
-static bool writeAllBytes(WiFiClient& client, const uint8_t* buf, size_t len, uint32_t timeout_ms) {
-  size_t sent = 0;
-  uint32_t start = millis();
-  while (sent < len) {
-    if (!client.connected()) return false;
-    size_t n = client.write(buf + sent, len - sent);
-    if (n > 0) {
-      sent += n;
-      continue;
-    }
-    if (millis() - start >= timeout_ms) return false;
-    delay(1);
-  }
-  return true;
 }
 
 WebSocketCompanionServer::WebSocketCompanionServer()
@@ -161,6 +146,13 @@ void WebSocketCompanionServer::pruneDisconnected() {
   }
 }
 
+bool WebSocketCompanionServer::sendNow(int idx, const uint8_t* buf, size_t len) {
+  int fd = _clients[idx].client.fd();
+  return sendWholeFrame(buf, len,
+                        [fd](const uint8_t* b, size_t n) { return socketSendNow(fd, b, n); },
+                        [this, idx]() { disconnectClient(idx); });
+}
+
 bool WebSocketCompanionServer::doHandshake(int idx) {
   WSClientState* c = &_clients[idx];
   WiFiClient* cl = &c->client;
@@ -197,13 +189,9 @@ bool WebSocketCompanionServer::doHandshake(int idx) {
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             "Sec-WebSocket-Accept: ";
-          size_t resp_len = strlen(resp);
-          if (!writeAllBytes(*cl, (const uint8_t*)resp, resp_len, TCP_WRITE_TIMEOUT_MS))
-            return false;
-          if (!writeAllBytes(*cl, (const uint8_t*)b64, 28, TCP_WRITE_TIMEOUT_MS))
-            return false;
-          if (!writeAllBytes(*cl, (const uint8_t*)"\r\n\r\n", 4, TCP_WRITE_TIMEOUT_MS))
-            return false;
+          char reply[160];
+          int reply_len = snprintf(reply, sizeof(reply), "%s%s\r\n\r\n", resp, b64);
+          if (!sendNow(idx, (const uint8_t*)reply, reply_len)) return false;
 
           c->handshake_done = true;
           c->ws_state = WS_STATE_HEADER_0;
@@ -211,7 +199,7 @@ bool WebSocketCompanionServer::doHandshake(int idx) {
           return true;
         }
       }
-      (void)writeAllBytes(*cl, (const uint8_t*)WS_HTTP_INFO_PAGE, strlen(WS_HTTP_INFO_PAGE), TCP_WRITE_TIMEOUT_MS);
+      (void)sendNow(idx, (const uint8_t*)WS_HTTP_INFO_PAGE, strlen(WS_HTTP_INFO_PAGE));
       c->client.stop();
       c->in_use = false;
       return false;
@@ -342,21 +330,20 @@ size_t WebSocketCompanionServer::writeToClient(int client_index, const uint8_t s
   if (!_clients[client_index].in_use || !_clients[client_index].client.connected()) return 0;
   if (!_clients[client_index].handshake_done) return 0;   // a frame here would corrupt the HTTP upgrade
 
-  WiFiClient* cl = &_clients[client_index].client;
-  uint8_t hdr[4];
+  uint8_t pkt[4 + MAX_FRAME_SIZE];
   size_t hdr_len;
-  hdr[0] = 0x82;
+  pkt[0] = 0x82;
   if (len < 126) {
-    hdr[1] = (uint8_t)len;
+    pkt[1] = (uint8_t)len;
     hdr_len = 2;
   } else {
-    hdr[1] = 126;
-    hdr[2] = (len >> 8) & 0xFF;
-    hdr[3] = len & 0xFF;
+    pkt[1] = 126;
+    pkt[2] = (len >> 8) & 0xFF;
+    pkt[3] = len & 0xFF;
     hdr_len = 4;
   }
-  if (!writeAllBytes(*cl, hdr, hdr_len, TCP_WRITE_TIMEOUT_MS) ||
-      !writeAllBytes(*cl, src, len, TCP_WRITE_TIMEOUT_MS)) {
+  memcpy(&pkt[hdr_len], src, len);
+  if (!sendNow(client_index, pkt, hdr_len + len)) {
 #if WS_FRAME_DEBUG
     Serial.printf("WS frame client=%d code=%u len=%u written=0\n", client_index, (unsigned)(len ? src[0] : 0), (unsigned)len);
 #endif
@@ -386,6 +373,10 @@ bool WebSocketCompanionServer::isClientConnected(int client_index) const {
   if (client_index < 0 || client_index >= WS_COMPANION_MAX_CLIENTS) return false;
   const WSClientState* c = &_clients[client_index];
   return c->in_use && c->client.connected() && c->handshake_done;
+}
+
+bool WebSocketCompanionServer::hasRoom(int client_index) const {
+  return isClientConnected(client_index) && socketHasRoom(_clients[client_index].client.fd());
 }
 
 uint32_t WebSocketCompanionServer::connectionId(int client_index) const {

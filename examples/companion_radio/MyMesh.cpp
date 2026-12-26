@@ -1302,6 +1302,17 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
   uint8_t send_buf[MAX_FRAME_SIZE];
   int tail = (history_head - history_count + HISTORY_RING_SIZE) % HISTORY_RING_SIZE;
 
+  // TCP and WebSocket writes do not wait for room, and these frames come faster than a socket takes them.
+  // After one frame that did not go within half a second, stop waiting: the client is stuck.
+  int attempts = 100;
+  auto write = [&](const uint8_t* buf, int len) {
+    for (int r = 0; r < attempts; r++) {
+      if (r > 0) delay(5);
+      if (_serial->writeFrame(buf, len) == (size_t)len) return;
+    }
+    attempts = 1;
+  };
+
   for (int i = 0; i < history_count; i++) {
     int idx = (tail + i) % HISTORY_RING_SIZE;
     const HistoryEntry& e = history_ring[idx];
@@ -1327,11 +1338,11 @@ void MyMesh::sendSyncSinceDelta(uint32_t T) {
       ptr = send_buf;
       len = adapted;
     }
-    _serial->writeFrame(ptr, len);
+    write(ptr, len);
   }
 
   out_frame[0] = RESP_CODE_SYNC_SINCE_DONE;
-  _serial->writeFrame(out_frame, 1);
+  write(out_frame, 1);
 }
 
 float MyMesh::getAirtimeBudgetFactor() const {

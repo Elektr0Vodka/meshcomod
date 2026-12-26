@@ -54,10 +54,12 @@ public:
   /** Accept new clients and prune disconnects; call from main loop for timely handshakes. */
   void tickHandshake();
 
+  /** Never waits: returns 0 if the client has no room now. Drops the client if only a part of the frame could be sent. */
   size_t writeToClient(int client_index, const uint8_t src[], size_t len);
   size_t writeToAllClients(const uint8_t src[], size_t len);
 
   bool isClientConnected(int client_index) const;
+  bool hasRoom(int client_index) const;   // connected and able to take a frame now
   int connectedCount() const;
   /** Id of the connection in this slot, new for every accepted client; 0 if not connected or handshake not done. */
   uint32_t connectionId(int client_index) const;
@@ -74,4 +76,5 @@ private:
   void acceptNewClients();
   void pruneDisconnected();
   bool doHandshake(int idx);
+  bool sendNow(int idx, const uint8_t* buf, size_t len);   // all of it or nothing, see SocketFrameWrite.h
 };

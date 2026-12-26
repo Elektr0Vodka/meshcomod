@@ -31,7 +31,8 @@ public:
   // client_index is 0..TCP_COMPANION_MAX_CLIENTS-1. Returns 0 if no frame ready.
   size_t pollRecvFrame(uint8_t dest[], int* client_index_out);
 
-  // Send frame to one client (same wire format: '>' + len_lo + len_hi + payload).
+  // Send frame to one client (same wire format: '>' + len_lo + len_hi + payload). Never waits: returns 0 if the
+  // client has no room now. Drops the client if only a part of the frame could be sent.
   size_t writeToClient(int client_index, const uint8_t src[], size_t len);
 
   // Send frame to all connected TCP clients.
@@ -40,6 +41,7 @@ public:
   size_t writeToAllClients(const uint8_t src[], size_t len);
 
   bool isClientConnected(int client_index) const;
+  bool hasRoom(int client_index) const;   // connected and able to take a frame now
   int connectedCount() const;
   /** Id of the connection in this slot, new for every accepted client; 0 if not connected. */
   uint32_t connectionId(int client_index) const;
