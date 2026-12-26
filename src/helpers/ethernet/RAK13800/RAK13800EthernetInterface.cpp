@@ -80,7 +80,8 @@ int RAK13800EthernetInterface::read() {
 }
 
 size_t RAK13800EthernetInterface::write(const uint8_t *buf, size_t size) {
-  // The library waits until everything fits, so ask first.
+  // The library waits until everything fits, so ask first. That covers only its first loop: socketSend() then still
+  // waits, without a time limit, until the chip reports SEND_OK or the connection is closed.
   if (client.availableForWrite() < (int)size) return 0;
   return client.write(buf, size);
 }
