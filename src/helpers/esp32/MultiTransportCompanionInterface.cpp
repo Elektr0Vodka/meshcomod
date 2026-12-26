@@ -232,6 +232,7 @@ void MultiTransportCompanionInterface::prepareForHttpOta() {
     _ble_begun = false;
     _ble_enabled = false;
     _ota_ble_released = true;
+    RadioStart::setBleReason(RadioStartPolicy::Reason::Off);   // else `ble status` says on
     meshcoreRepeaterTcpOtaEmitLine("OTA: released BLE stack");
   }
 #endif
