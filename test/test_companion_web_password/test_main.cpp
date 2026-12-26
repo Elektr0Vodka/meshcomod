@@ -16,7 +16,7 @@ using std::string;
 // an existing file.
 struct Disk {
   std::map<string, string> files;
-  std::set<string> unreadable;
+  std::set<string> unreadable;   // these files cannot be read, wherever a rename takes them
   int calls = 0;
   int fail_at = 0;         // the call that fails, counted from 1. 0: none
   bool power_cut = false;  // every later call fails too
@@ -54,6 +54,7 @@ struct FakeFiles {
       return false;
     }
     disk->files[path] = damaged(string((const char*)data, size), disk->damaged_write);
+    disk->unreadable.erase(path);
     return true;
   }
   bool rename(const char* from, const char* to) const {
@@ -61,11 +62,13 @@ struct FakeFiles {
     const bool temp = string(from).find(".tmp") != string::npos;
     disk->files[to] = damaged(disk->files[from], temp ? disk->damaged_rename : 0);
     disk->files.erase(from);
+    if (disk->unreadable.erase(from)) disk->unreadable.insert(to);
     return true;
   }
   bool remove(const char* path) const {
     if (disk->fails() || (disk->no_remove && disk->files.count(path))) return false;
     disk->files.erase(path);
+    disk->unreadable.erase(path);
     return true;
   }
 };
@@ -135,6 +138,58 @@ TEST(WebPassword, RecoversBackupAndFailsClosedOnCorruptOrUnreadableRecords) {
   EXPECT_STREQ("", store.value());
   EXPECT_FALSE(store.save("new password", false));   // nothing is moved while the file cannot be read
   EXPECT_EQ(record(1, "previous"), disk.files[BACKUP]);
+}
+
+TEST(WebPassword, OnlyADeliberateChangeReplacesAFileThatCannotBeRead) {
+  for (const bool announce : {false, true}) {   // set web.password, web.password reset
+    Disk disk;
+    disk.files[PATH] = record(1, "old password");
+    disk.unreadable.insert(PATH);
+    auto store = openStore(disk);
+    EXPECT_EQ(Load::Error, store.load());
+    EXPECT_FALSE(store.save("ABCDE2345678", announce));
+    EXPECT_EQ(record(1, "old password"), disk.files[PATH]);
+
+    EXPECT_TRUE(store.save("ABCDE2345678", announce, true));
+    EXPECT_STREQ("ABCDE2345678", store.value());
+    EXPECT_EQ(announce, store.announce());
+    EXPECT_EQ(Load::Ready, store.load());
+    EXPECT_STREQ("ABCDE2345678", store.value());
+    EXPECT_EQ(1u, disk.files.size());
+  }
+}
+
+// A first start would make a password by itself, so a fault must not leave the disk looking like one.
+TEST(WebPassword, AFaultWhileAnUnreadableFileIsReplacedIsNeverAFirstStart) {
+  for (const bool power_cut : {false, true}) {
+    for (int left = 0; left < 3; ++left) {
+      int step = 1;
+      for (;; ++step) {
+        SCOPED_TRACE(std::to_string(power_cut) + ", step " + std::to_string(step) + ", left " + std::to_string(left));
+        ASSERT_LT(step, 50);
+        Disk disk;
+        disk.files[PATH] = record(1, "old password");
+        disk.unreadable.insert(PATH);
+        disk.fail_at = step;
+        disk.power_cut = power_cut;
+        disk.left = left;
+        const bool saved = openStore(disk).save("new password", false, true);
+        const bool reached = disk.calls >= step;
+        disk.fail_at = 0;
+
+        auto after = openStore(disk);
+        const Load result = after.load();
+        if (saved || result == Load::Ready) {
+          EXPECT_EQ(Load::Ready, result);
+          EXPECT_STREQ("new password", after.value());
+        } else {
+          EXPECT_EQ(Load::Error, result);
+        }
+        if (!reached) break;
+      }
+      EXPECT_GT(step, 4);
+    }
+  }
 }
 
 TEST(WebPassword, FailedWriteDisablesLoginAndKeepsLastRecord) {

@@ -36,7 +36,7 @@ struct CompanionWebStdio {
 };
 
 // Files: as CompanionWebStdio. Only a missing file counts as none, so that a read error never leads to a new
-// password.
+// password by itself.
 template <class Files>
 class BasicCompanionWebPassword {
 public:
@@ -70,8 +70,10 @@ public:
   }
 
   // `password` may be value(). After a failure value() is empty and load() tells what the file holds.
-  bool save(const char* password, bool announce) {
-    bool ok = replace(password, announce);
+  // `replace_unreadable`: only for a change that somebody asked for over USB or Bluetooth. Without it a file that
+  // cannot be read stays, so that a read error never leads to a new password by itself.
+  bool save(const char* password, bool announce, bool replace_unreadable = false) {
+    bool ok = replace(password, announce, replace_unreadable);
     if (!ok) clear();
     return ok;
   }
@@ -100,7 +102,7 @@ private:
     return Load::Ready;
   }
 
-  bool replace(const char* password, bool announce) {
+  bool replace(const char* password, bool announce, bool replace_unreadable) {
     const size_t len = strlen(password);
     if (len < 8 || len > CompanionWebAuth::MaxPassword || (announce && len != 12)) return false;
     uint8_t record[sizeof(_value)];
@@ -114,8 +116,8 @@ private:
     // The old file steps aside and stays until the new one has been read back.
     uint8_t first;
     const int current = _files.read(_path, &first, 1);
-    if (current == -2) return false;
-    const bool replacing = current >= 0;
+    if (current == -2 && !replace_unreadable) return false;
+    const bool replacing = current != -1;
     if (replacing && (!_files.remove(_backup) || !_files.rename(_path, _backup))) return false;
     if (!_files.rename(_temp, _path)) {
       if (replacing) _files.rename(_backup, _path);
