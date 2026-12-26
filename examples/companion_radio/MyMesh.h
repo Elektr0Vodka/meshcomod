@@ -893,6 +893,8 @@ private:
   ClientHistoryState history_clients[MAX_HISTORY_CLIENTS];
   int history_num_clients;
   CompanionProtoTable<MAX_HISTORY_CLIENTS> proto_clients;
+  static_assert(sizeof(CompanionProtoState::client_id) == MAX_CLIENT_ID_LEN + 1,
+                "client ids must be cut at the same length in both tables");
 
   struct AckTableEntry {
     unsigned long msg_sent;
