@@ -469,6 +469,9 @@ const cases = {
     await page.fill("#name", bad);
     await page.click("#identity button");
     await shows("#node");
+    await run(page, "get name");
+    await answer(page, bad);
+    await clean();
     await page.click("[data-view=contacts]");
     await page.click("#newContact");
     await page.fill("#contactKey", "ee".repeat(32));
