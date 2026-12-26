@@ -602,6 +602,44 @@ const cases = {
     await connected(page);
   },
 
+  async "settings of another client stay"(page, open) {
+    await freshRadio(page);
+    const phone = await open();
+    const start = [1, ...Array(7).fill(0), ...text("Phone")];
+    const other = async (...values) => (await ask(phone, [[38, ...values], start]))[1][0].slice(44, 48);
+    const now = async () => (await ask(phone, [start]))[0][0].slice(44, 48);
+    await login(page);
+    await page.click("[data-view=device]");
+    // The order is multi, policy, telemetry, manual. The radio starts with 0, 0, 1, 1.
+    assert.deepEqual(await now(), [0, 0, 1, 1]);
+    // An edit that is not saved yet, in another panel.
+    await page.check("#multi");
+    // The phone allows location and adds contacts by itself. The page then changes the policy.
+    assert.deepEqual(await other(0, 0b1001), [0, 0, 0b1001, 0]);
+    await page.check("#policy");
+    await page.click("#identity button");
+    await page.getByText("Public info saved.").waitFor();
+    assert.deepEqual(await now(), [0, 1, 0b1001, 0]);
+    // The page shows what the phone did, and keeps the open edit.
+    assert.equal(await page.inputValue("#location"), "2");
+    assert.equal(await page.isChecked("#manual"), false);
+    assert(await page.isVisible("#exceptions") === false);
+    assert(await page.isChecked("#multi"));
+    // Both change the same field, and the phone changes one more in the same byte. The user wins.
+    assert.deepEqual(await other(0, 0b101010), [0, 1, 0b101010, 0]);
+    await page.selectOption("#base", "0");
+    await page.click("#other button");
+    await page.getByText("Preferences saved.").waitFor();
+    assert.deepEqual(await now(), [1, 1, 0b101000, 0]);
+    assert.equal(await page.inputValue("#environment"), "2");
+    // Nothing edited, nothing written.
+    const writes = () => page.evaluate(() => window.sent.filter(data => data[0] === 38).length);
+    const before = await writes();
+    await page.click("#adding button");
+    await page.getByText("Contact settings saved.").waitFor();
+    assert.equal(await writes(), before);
+  },
+
   // Keep this one last: it renames the node and adds a contact and a channel.
   async "names with markup stay text"(page) {
     const bad = "<img src=x onerror=self.p=1>";

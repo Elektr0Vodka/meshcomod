@@ -178,16 +178,47 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     return "Advert sent.";
   });
 
-  // Prefix fields in CMD_SET_OTHER_PARAMS must come from saved values, not edits in another panel.
-  async function saveOther(changes) {
-    if (Object.keys(changes).every(key => self[key] === changes[key])) return;
-    const fields = ["manual","telemetry","policy","multi"];
-    while (fields.length > 1 && !(fields.at(-1) in changes)) fields.pop();
-    await request(cmd.other(...fields.map(key => changes[key] ?? self[key])));
-    Object.assign(self, changes);
+  // CMD_SET_OTHER_PARAMS writes these fields in this order, up to the last one sent.
+  const fields = ["manual","telemetry","policy","multi"];
+  // Each control owns some bits of a field.
+  const shared = {manual:["manual",1], base:["telemetry",3], location:["telemetry",12],
+    environment:["telemetry",48], policy:["policy",255], multi:["multi",255]};
+  const bits = id => self[shared[id][0]] & shared[id][1];
+  const lowest = id => shared[id][1] & -shared[id][1];
+  const chosen = id => ($(id).type === "checkbox" ? Number(check(id)) : Number($(id).value)) * lowest(id);
+  const edited = id => $(id).type === "checkbox" ? check(id) !== !!bits(id) : chosen(id) !== bits(id);
+  function fill(id) {
+    const el = $(id), value = bits(id) / lowest(id);
+    if (el.type === "checkbox") el.checked = !!value;
+    else {
+      if (value === 3 && !el.querySelector('[value="3"]')) el.add(new Option("Device value (3)",3));
+      el.value = value;
+    }
+  }
+  // Another client may have changed these since the page read them. Read them again, and write
+  // only the bits that the user edited.
+  async function saveOther(...ids) {
+    const edits = ids.filter(edited).map(id => [id, chosen(id)]);
+    if (!edits.length) return;
+    const latest = await link.start();
+    const values = {};
+    for (const field of fields) values[field] = latest[field];
+    let last = 0;
+    for (const [id, value] of edits) {
+      const [field, mask] = shared[id];
+      values[field] = values[field] & ~mask | value;
+      last = Math.max(last, fields.indexOf(field));
+    }
+    await request(cmd.other(...fields.slice(0,last + 1).map(field => values[field])));
+    // Show what the others changed, but keep edits that are not saved yet.
+    const untouched = Object.keys(shared).filter(id => !edits.some(([mine]) => mine === id) && !edited(id));
+    Object.assign(self, values);
+    untouched.forEach(fill);
+    $("manual").onchange();
+    publicInfo();
   }
   $("policy").parentElement.hidden = version < 7;
-  $("policy").checked = !!self.policy;
+  fill("policy");
   bind("identity", async () => {
     const name = $("name").value.trim(), lat = number("lat"), lon = number("lon");
     if (name !== self.name) {
@@ -199,7 +230,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       await request(cmd.position(lat,lon));
       Object.assign(self, {lat,lon});
     }
-    if (version >= 7 && !!self.policy !== check("policy")) await saveOther({policy:Number(check("policy"))});
+    if (version >= 7) await saveOther("policy");
     publicInfo();
     return "Public info saved.";
   });
@@ -254,7 +285,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
 
   $("adding").hidden = version < 5 && !auto;
   $("manual").parentElement.hidden = version < 5;
-  $("manual").checked = !!(self.manual & 1);
+  fill("manual");
   $("manual").onchange = () => $("exceptions").hidden = !check("manual");
   $("manual").onchange();
   $("autoConfig").hidden = !auto;
@@ -264,7 +295,6 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     $("hops").value = auto.limit ? auto.limit - 1 : "";
   }
   bind("adding", async () => {
-    const manual = (self.manual & ~1) | Number(check("manual"));
     if (auto) {
       let flags = auto.flags & ~31;
       for (let i = 0; i < 5; i++) if (check("auto" + i)) flags |= 1 << i;
@@ -274,24 +304,19 @@ async function setupSettings({link, device, self, firmware, $, element, readings
         Object.assign(auto, {flags, limit});
       }
     }
-    if (version >= 5) await saveOther({manual});
+    if (version >= 5) await saveOther("manual");
     return "Contact settings saved.";
   });
   $("other").hidden = version < 5;
   const modes = ["base","location","environment"];
-  modes.forEach((id,i) => {
-    const mode = self.telemetry >> (i*2) & 3;
+  for (const id of modes) {
     $(id).replaceChildren(...["Deny","Selected contacts","Allow all"].map((name,n) => new Option(name,n)));
-    if (mode === 3) $(id).add(new Option("Device value (3)",3));
-    $(id).value = mode;
-  });
+    fill(id);
+  }
   $("multi").parentElement.hidden = version < 7;
-  $("multi").checked = !!self.multi;
+  fill("multi");
   bind("other", async () => {
-    const telemetry = modes.reduce((bits,id,i) => bits | Number($(id).value) << (i*2), self.telemetry & 192);
-    const changes = {telemetry};
-    if (version >= 7 && !!self.multi !== check("multi")) changes.multi = Number(check("multi"));
-    await saveOther(changes);
+    await saveOther(...modes, ...(version >= 7 ? ["multi"] : []));
     return "Preferences saved.";
   });
 
