@@ -79,6 +79,7 @@ Newest first. Each entry names the PR that landed it.
 
 ### Fixed
 
+- **A contact could fake an update line** (#55), on every companion build: a response from the mesh that no app asked for goes to all apps with the tag that its sender chose. With tag 0 it looked like a progress line of a firmware update, so a contact could make an app believe that the radio updates or restarts. The radio no longer passes on such responses with tag 0, or with fewer than 4 bytes. Requests of the radio and its apps never get tag 0. One exception: an app that subscribes to sensor values chooses the tag itself, and with 0 it no longer gets them. All other responses pass as before. Native test and builds, not tested on hardware.
 - **Apps connected at the same time no longer get in each other's way** (#51), on all companion builds:
   - The reply to a login, status, telemetry, path or trace request goes to the app that asked for it. Before, a second request from another app replaced the first, and replies went to whoever sent the last command.
   - Two apps can load contacts at the same time. Before, the second app got an error or stopped the list of the first.

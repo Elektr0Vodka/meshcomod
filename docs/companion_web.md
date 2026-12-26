@@ -35,10 +35,32 @@ export FIRMWARE_VERSION=v1.19.0.1   # your version
 sh build.sh build-firmware heltec_v4_companion_radio_usb_tcp_web
 ```
 
-The files are in `out/`. On a radio that already runs meshcomod, you can upload
-the app-only `.bin` with `ota start`, which keeps your settings. The
-`-merged.bin` is written from `0x0` over USB and can erase settings such as the
-Wi-Fi network. Back up what you cannot lose first.
+The build makes two files in `out/`: one that ends in `-merged.bin` and one
+without that. Which one you need depends on the radio.
+
+**A new V4, over USB**
+
+1. Connect the radio over USB and open
+   [flasher.meshcomod.com](https://flasher.meshcomod.com).
+2. Choose **Custom firmware** and upload the `-merged.bin`. More about this:
+   [flash a prebuilt](../README.md#easy--flash-a-prebuilt) and
+   [black screen after flashing](../README.md#black-screen-after-flashing).
+3. Continue with step 2 below.
+
+This file is written from `0x0` and erases stored settings such as the Wi-Fi
+network. Do not use it on a radio whose settings you want to keep.
+
+**A radio that already runs meshcomod, over Wi-Fi**
+
+1. Send `ota start` in the Meshcomod chat. The radio answers with an address and
+   opens the access point `MeshCore-OTA`, which has no password.
+2. Connect to that access point and open the address.
+3. Upload the `.bin` **without** `-merged` in its name. The radio writes it next to
+   the running firmware, restarts with it and keeps its settings.
+
+Do not write that file over USB at a fixed address instead. After an earlier
+update over Wi-Fi the radio may start from the other place, and then still runs the
+old firmware.
 
 `ota check` and `ota update` find no build for this env, because none is
 published. Flashing a released `usb_tcp` image removes the web client.
@@ -99,8 +121,20 @@ also accepts its Wi-Fi host name, but no other name.
   clock, reboot, factory reset.
 * A console for this radio, with the commands that work from a browser.
 
-The "Meshcomod" contact is shown as "This radio". Use its chat for commands such
-as `status` or `ota start`.
+The contact "Meshcomod" is the radio itself. It is in the list under that name,
+with "This radio" as its route. Use its chat for commands such as `status` or
+`ota start`.
+
+**The clock:** when the page connects and the radio's clock is behind, the page sets
+it to the time of your computer. It never sets it back. If the clock of your
+computer is ahead, the radio stays ahead too, for all your apps. So check the time
+on your computer first.
+
+**Changes in other apps:** a contact, or the name of the radio, that another app
+changes shows in the page after a reconnect. Channels are read again when you open
+Channels, before you send to a channel and before you change one. If another app
+changed the channel, the page says so, sends nothing and keeps your text. A change
+in the short moment between that check and the sending is not noticed.
 
 ## What it cannot do
 
@@ -150,6 +184,10 @@ A factory reset also removes the web password, and the radio makes a new one.
 * **`set ws.auth ticket`** closes the WebSocket for all of those. It also shuts
   out Home Assistant, the meshcomod web app and other WebSocket apps. It does not
   close TCP port 5000.
+* **Passwords in a chat stay on the computer.** What you type in the Meshcomod
+  chat, such as `wifi set pwd`, is kept in the browser's copy of your messages. Use
+  the page's console for passwords. On a shared computer, use "Clear message history
+  on this browser" in the settings when you are done.
 * **Bluetooth PIN.** Apps on the network can read the PIN. So "only over USB or
   Bluetooth" does not stop someone who is on your network and also near the radio.
 * **`ota start` opens an update page without a password.** It is on the radio's
@@ -168,8 +206,8 @@ and when the radio restarts.
 * The radio keeps the last 128 messages in memory. They are gone after a restart
   of the radio.
 * Each browser has its own place in that history, so reading in the page takes
-  nothing away from your other apps. A new browser first gets everything the radio
-  still has.
+  nothing away from your other apps. Only the unread count on the radio's own screen
+  changes. A new browser first gets everything the radio still has.
 * The browser stores its own copy. Logging out keeps it. A different address for
   the radio counts as a new browser, with an empty copy.
 * The radio remembers a limited number of clients (16). If it no longer knows your
@@ -178,6 +216,11 @@ and when the radio restarts.
 * If the radio received more than 128 messages while your browser was away, the
   oldest are not there any more.
 * Messages that you send from another app do not show in the page.
+* The radio stores only the number of a channel with a message. If another app
+  changed the channel before the page got the message, it can show under the new
+  channel.
+* After a restart of the radio the page loads again and asks for the password. Text
+  that you typed and did not send is lost.
 * Only one tab per browser uses the radio. The others say "Open in another tab"
   and have a "Use here" button.
 
@@ -218,7 +261,8 @@ and when the radio restarts.
 | "The radio shows its update page." | `ota start` was used. Restart the radio. |
 | "Too many connection attempts. Wait 30 seconds and try again." | Wait 30 seconds. |
 | "Disconnected. The login could not be ended on the radio." | The update page has port 80. The login ends when the radio restarts. |
-| "Reset requested." or "Power off requested." | Turn the radio on again, or check the USB console after a reset. |
+| "Power off requested." | It can take 10 seconds to show. The radio is off. Turn it on again, wait until it is on your Wi-Fi, then press Reconnect. |
+| "Reset requested." | It can take 10 seconds to show. The radio starts again without settings and without Wi-Fi. Set it up again over USB, see "First use". |
 | "Browser storage unavailable. New messages only stay in this tab." | The browser blocks storage, often in a private window. |
 
 **Locked out after wrong passwords:** wait, or send `web.password reset` over USB
