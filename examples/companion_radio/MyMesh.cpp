@@ -230,6 +230,10 @@ static const char* kMeshcomodHelpMsg =
   "ble on\n"
   "ble off\n"
   "ble status\n"
+#ifdef WITH_COMPANION_WEB
+  "get ws.auth\n"
+  "set ws.auth <open|ticket>\n"
+#endif
   "mac";
 
 // Factory MAC of one interface as "AA:BB:CC:DD:EE:FF", or "n/a" when the board has no such
