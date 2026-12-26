@@ -1798,9 +1798,9 @@ first. The key is what makes it the same node to your contacts.</p>
 network. Do not use it on a meshcomod radio whose settings you want to keep.</p>
 <p><strong>A radio that already runs meshcomod, over Wi-Fi</strong></p>
 <ol>
-<li>Send <code>ota start</code> in the Meshcomod chat. The radio answers with an address and
+<li>Send <code>ota start</code> in the Meshcomod chat. The radio answers with an address, a user name and a password, and
    opens the access point <code>MeshCore-OTA</code>, which has no password.</li>
-<li>Connect to that access point and open the address.</li>
+<li>Connect to that access point, open the address and log in with that user name and password. Older firmware asks for none.</li>
 <li>Upload the <code>.bin</code> <strong>without</strong> <code>-merged</code> in its name. The radio writes it next to
    the running firmware, restarts with it and keeps its settings.</li>
 </ol>
@@ -1978,7 +1978,8 @@ work from the mesh.</p>
   on this browser" in the settings when you are done.</li>
 <li><strong>Bluetooth PIN.</strong> Apps on the network can read the PIN. So "only over USB or
   Bluetooth" does not stop someone who is on your network and also near the radio.</li>
-<li><strong><code>ota start</code> opens an update page without a password.</strong> It is on the radio's
+<li><strong><code>ota start</code> opens an update page.</strong> Its password is new after each restart, only the app that sent the command
+  gets it, and that app may keep it in its messages. The login goes over plain HTTP. The page is on the radio's
   own open access point and on its Wi-Fi address, and it stays open until you
   restart the radio. Restart it when you are done.</li>
 <li>Wrong passwords: after 5, there is a wait that doubles up to 5 minutes. Anyone

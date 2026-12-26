@@ -1232,6 +1232,34 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#update-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update page
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Update page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#upload-firmware-from-a-browser" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upload firmware from a browser
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ui" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2847,6 +2875,34 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#update-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update page
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Update page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#upload-firmware-from-a-browser" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upload firmware from a browser
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ui" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3322,6 +3378,27 @@
 - <code>get wifi.pwd</code></p>
 <p><strong>Parameters:</strong>
 - <code>value</code>: password string</p>
+<hr />
+<h3 id="update-page">Update page</h3>
+<h4 id="upload-firmware-from-a-browser">Upload firmware from a browser</h4>
+<p><strong>Usage:</strong>
+- <code>ota start</code></p>
+<p>Only in the Meshcomod chat and on the terminal of the touch screen, in builds with Wi-Fi companion access (<code>usb_tcp</code>). Apps can also send it as the text of <code>CMD_SEND_RAW_DATA</code> with an empty path. Not on the USB console, not for <code>CMD_RUN_CLI_COMMAND</code> and not from the mesh.</p>
+<p>The radio opens the access point <code>MeshCore-OTA</code> and answers, for example:</p>
+<pre><code>Started: http://192.168.4.1/update
+On Wi-Fi: http://192.168.1.20/update
+User: ota
+Password: abcd2345
+</code></pre>
+<p><strong>Notes:</strong>
+- The second line is there only when the radio is connected to Wi-Fi.
+- The password is random. A second <code>ota start</code> shows the same one, a restart ends it and closes the page.
+- Only the client that sent the command gets the reply. It is not kept in the message history of the radio. The client has to fetch it within 60 seconds. If it is lost, send <code>ota start</code> again.
+- The radio holds one such reply. If another client asks for one before the first has fetched its own, the first has to ask again.
+- An app that only uses <code>CMD_SYNC_SINCE</code> and never <code>CMD_SYNC_NEXT_MESSAGE</code> does not show the reply. Send the command from another app, or use <code>ota update</code>, which needs no page.
+- Every app that may send commands can start the page, so also any app on TCP port 5000.
+- The page takes digest logins only, which browsers use by themselves. With <code>curl</code> add <code>--digest</code>.
+- The login goes over plain HTTP, and the access point has no password. Someone who listens there can take over the login. Restart the radio when you are done.</p>
 <hr />
 <h3 id="ui">UI</h3>
 <p><strong>meshcomod:</strong> of the <code>ui.*</code> commands below, only <code>ui.show_clock</code> is implemented in this fork. The others reply <code>Unknown command</code>.</p>
