@@ -777,8 +777,9 @@ private:
   int getFromOfflineQueue(uint8_t frame[]);
   /** Appends frame to ring; returns assigned seq, or 0 if rejected. */
   uint32_t addToHistoryRing(const uint8_t frame[], int len);
-  /** Get next history frame for client. If do_advance is false, does not advance last_delivered_seq (call commitHistoryForClient after successful write). */
-  int getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq = nullptr, bool do_advance = true);
+  /** Get next history frame for client. Call commitHistoryForClient(*out_seq) once it is written: until then it counts as not delivered.
+   *  Entries before it that a sync never sends are skipped for good. */
+  int getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq = nullptr);
   void commitHistoryForClient(const char* client_id, uint32_t seq);
   /** Right after a V3 live broadcast (all_ok: it reached everyone), bump sync watermarks for clients that understand V3 on the wire (target_ver >= 3 or unknown 0xFF).
    *  Legacy apps (CMD_DEVICE_QUERY second byte < 3) are skipped so CMD_SYNC_NEXT_MESSAGE can still deliver adapted 7/8 they never got from live 16/17. */

@@ -1228,7 +1228,7 @@ static uint32_t getMessageTimestampFromFrame(const uint8_t* buf, int len) {
 }
 
 // Delivers history to client for sync. Includes channel messages (0x08, 0x11); clients without channel support should skip those frame types.
-int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq, bool do_advance) {
+int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], uint32_t* out_seq) {
   const char* cid = (client_id && client_id[0]) ? client_id : "";
   int slot = companionHistoryCursor(history_clients, history_num_clients, MAX_HISTORY_CLIENTS, cid, history_next_seq,
                                     (uint32_t)history_count,
@@ -1256,7 +1256,6 @@ int MyMesh::getNextFromHistoryForClient(const char* client_id, uint8_t frame[], 
       }
       memcpy(frame, e.buf, e.len);
       if (out_seq) *out_seq = e.seq;
-      if (do_advance) history_clients[slot].last_delivered_seq = e.seq;
       return e.len;
     }
   }
@@ -3246,7 +3245,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     g_sync_dbg.req++;
 #endif
     uint32_t sent_seq = 0;
-    int out_len = getNextFromHistoryForClient(client_id, out_frame, &sent_seq, false);
+    int out_len = getNextFromHistoryForClient(client_id, out_frame, &sent_seq);
     const bool had_history_frame = (out_len > 0);
 #if COMPANION_SYNC_DEBUG
     if (had_history_frame) g_sync_dbg.had_frame++;
