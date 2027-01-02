@@ -21,7 +21,7 @@ const suggested = [
   "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get ws.auth",
   "filter", "filter help", "filter on", "filter off", "filter reset", "filter stats",
   "filter stats malformed", "filter stats age", "filter stats path", "filter stats sender",
-  "filter stats text", "filter malformed on", "filter malformed off", "filter age ",
+  "filter stats text", "filter malformed on", "filter malformed off", "filter age ", "filter stats echo", "filter echo ",
   "filter path list", "filter path add ", "filter path remove ", "filter sender list",
   "filter sender add ", "filter sender remove ", "filter text list", "filter text add ",
   "filter text remove ", "reboot", "poweroff", "shutdown",
@@ -396,7 +396,7 @@ const cases = {
     const values = {"set name ":"Trail Radio", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
       "set dutycycle ":"50", "set rxdelay ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
       "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
-      "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
+      "filter age ":"60", "filter echo ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
       "filter sender remove ":"Bob", "filter text add ":"spam", "filter text remove ":"spam"};
     const lines = table.filter(line => !["reboot", "poweroff", "shutdown"].includes(line)).map(line => {
       if (!line.endsWith(" ")) return line;

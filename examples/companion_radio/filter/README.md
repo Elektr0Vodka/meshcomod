@@ -13,5 +13,6 @@ Prefer fixing things there first and copying the files over again, so the two do
 | `SenderRules.h` | sender / text rule matching, ordered evaluation, throttle and dosing, list editing |
 | `PathBlock.h` | blocked path-prefix list |
 | `MessageAge.h` | timestamp sanity window and the `filter age` limit |
+| `EchoMemory.h` | the channel messages shown last, for `filter echo` (DMC: `examples/companion_radio/EchoMemory.h`, `dmc-dev` at `4900e72e8`) |
 | `MessageContent.h` | malformed group text scan (timestamp, empty text, UTF-8) |
 | `FilterStats.h` | drop counters and bounded reply formatting |

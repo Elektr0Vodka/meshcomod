@@ -33,6 +33,11 @@ struct TextRule {
 
 namespace FilterRules {
 
+  // ASCII white space, for EchoMemory.h.
+  inline bool isSpace(uint8_t c) {
+    return c == ' ' || (c >= '\t' && c <= '\r');   // tab, LF, VT, FF, CR
+  }
+
   inline const char* patternOf(const SenderRule& r) { return r.name; }
   inline const char* patternOf(const TextRule& r) { return r.text; }
 
