@@ -506,6 +506,7 @@ function localCommands(fem) {
     ["filter stats path","Hidden by path"], ["filter stats sender","Hidden by sender"],
     ["filter stats text","Hidden by text"], ["filter malformed on","Hide malformed packets"],
     ["filter malformed off","Keep malformed packets"], ["filter age ","Minutes, or off"],
+    ["filter stats echo","Hidden as repeated"], ["filter echo ","Minutes, or off"],
     ["filter path list","Blocked path hashes"], ["filter path add ","Block a path hash"],
     ["filter path remove ","Unblock a path hash"], ["filter sender list","Blocked senders"],
     ["filter sender add ","Block a sender"], ["filter sender remove ","Unblock a sender"],

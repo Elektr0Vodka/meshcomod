@@ -69,6 +69,7 @@ struct Counters {
   uint32_t text_pass[FILTER_RULE_COUNT] = {};            // within-budget throttle passes per text rule
 
   uint32_t age = 0;                                      // group texts dropped by `filter age`
+  uint32_t echo = 0;                                     // group texts hidden by `filter echo`
 
   void reset() { *this = Counters(); }
 };

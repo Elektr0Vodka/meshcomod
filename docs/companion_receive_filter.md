@@ -16,6 +16,7 @@ It filters on:
 * Message age (group text stamped more than N minutes in the past or the future)
 * Blocked path prefixes (anything relayed by one specific repeater)
 * Sender name or message text of a group text (block, throttle, or dose)
+* Echoes: a message you already saw, sent again as a new packet
 
 The filter is **disabled by default**.
 
@@ -43,7 +44,7 @@ is simply not shown. The difference only matters with repeat enabled:
 | Reason | Verdict | Shown in the app | Repeated (repeat on) |
 | --- | --- | --- | --- |
 | malformed, age, path | **drop** (junk) | no | no |
-| sender, text | **hide** (personal) | no | yes |
+| sender, text, echo | **hide** (personal) | no | yes |
 
 Junk helps nobody, so it is not passed on. A sender or text rule is one user's
 taste: the message is hidden here, but still repeated for everyone else, so a
@@ -70,6 +71,9 @@ filter malformed on|off
 filter age
 filter age <minutes>|off
 
+filter echo
+filter echo <minutes>|off
+
 filter path list
 filter path add <hex>
 filter path remove <hex>
@@ -84,6 +88,7 @@ filter text remove <pattern>
 
 filter stats
 filter stats malformed|age|path|sender|text
+filter stats echo
 ```
 
 Every change is saved immediately.
@@ -128,6 +133,36 @@ Drops group text stamped more than this many minutes ago or ahead (1-10080, or
 far in the future comes from a sender whose clock runs fast, which the malformed
 scan only catches beyond a week. Inactive while this node's clock is not set;
 companions usually get the time from the app.
+
+---
+
+# Echoes
+
+```text
+filter echo 60
+> Filter: OK
+filter echo
+> Echo: max 60m, hidden 12
+```
+
+Hides a channel message when the same sender name and text were already shown on that
+channel in the last so many minutes (1-1440, or `off`, the default). Somebody who
+records messages and sends them again makes new packets of them, so the mesh does not
+see them as duplicates. Spaces at the ends of the name and the text do not count.
+
+**It helps only you, not the mesh.** The messages are still sent and relayed, and use
+the same airtime.
+
+**You can miss real messages.** The filter cannot tell a recording from somebody who
+sends the same text again on purpose, such as a call for help. In a measurement, 60
+minutes also hid about 41% of the messages that people sent again themselves.
+
+* The first one is always shown, and after the window the next one too. Somebody, or a
+  bot, that repeats a message is shown once per window.
+* Only messages that were shown are remembered: the last 128, until a restart. An echo
+  of a message you never received is shown, and so is one of a message you sent yourself.
+* An echo does not use up what a rule with `secs` lets through.
+* `filter help` and the summary of `filter` do not name it, because tools parse those.
 
 ---
 
@@ -188,6 +223,7 @@ Per topic:
 | --- | --- |
 | `filter stats malformed` | `> Blocked 3 [ short:0 time:2 empty:0 utf8:1 ]` |
 | `filter stats age` | `> Message age: max 60m, dropped 0` (or `> Filter: message age limit off`) |
+| `filter stats echo` | `> Echo: max 60m, hidden 12` (or `> Filter: echo off`) |
 | `filter stats path` | `A1B2: 12` per prefix, or `None` |
 | `filter stats sender` / `text` | `Bot*: 41` per rule, with `(pass N)` for throttle passes |
 
@@ -211,6 +247,7 @@ the SD card under `/meshcomod` when SD storage is in use). A missing file means 
 | `> Filter: command error` | unknown subcommand |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | bad `malformed` argument |
 | `> Filter: error <minutes> range is 1-10080, or off` | bad `age` argument |
+| `> Filter: error <minutes> range is 1-1440, or off` | bad `echo` argument |
 | `> Filter: error path prefix is 2-8 hex digits` | bad path prefix |
 | `> Filter: error <pattern> max N chars` | sender pattern over 15, text pattern over 23 characters |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | bad rule arguments |

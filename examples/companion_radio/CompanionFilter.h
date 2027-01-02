@@ -10,6 +10,7 @@
 // Dutch-MeshCore's repeater packet filter (copied into filter/, see the README
 // there). All of it is header-only and free of radio, filesystem and clock, so
 // this filter runs on `native` too.
+#include "filter/EchoMemory.h"
 #include "filter/FilterStats.h"
 #include "filter/MessageAge.h"
 #include "filter/MessageContent.h"
@@ -22,7 +23,7 @@
 //
 //   DROP  junk (malformed text, too old, via a blocked repeater): not shown,
 //         and not repeated either when the companion has repeat enabled.
-//   HIDE  personal taste (sender / text rules): not shown, but still repeated,
+//   HIDE  personal taste (sender / text rules, echoes): not shown, but still repeated,
 //         so one user's mute list never censors the mesh for others.
 //
 // Settings persist as JSON in CFILTER_PREFS_FILE and are edited with the
@@ -54,6 +55,7 @@ public:
   PathPrefix path_block[FILTER_PATH_COUNT] = {};
   SenderRule sender_rules[FILTER_RULE_COUNT] = {};
   TextRule text_rules[FILTER_RULE_COUNT] = {};
+  uint16_t echo_mins = 0;                               // 0 = off
 
   CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules) { }
   CompanionFilterPrefs(const CompanionFilterPrefs&) = delete;   // the list serializers point into this object
@@ -107,6 +109,7 @@ protected:
     def("path", (void*)path_block, sizeof(path_block));
     def("sender", _sender);
     def("text", _text);
+    if (_context->op() != OP::WRITE || echo_mins != 0) def("echo", echo_mins);
   }
 };
 
@@ -115,6 +118,7 @@ class CompanionFilter {
   Counters _cnt;
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
+  EchoMemory _echoes;
   uint8_t _judged[CFILTER_JUDGED_COUNT][MAX_HASH_SIZE];
   uint8_t _judged_count = 0;
   uint8_t _judged_next = 0;
@@ -135,8 +139,10 @@ public:
   CFilterVerdict checkPath(const mesh::Packet* packet);
 
   // `data` is a decrypted GRP_TXT plaintext (timestamp, flags, "Sender: text").
-  // `roll` is a random 0..99 for the rules' probability.
-  CFilterVerdict checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll);
+  // `roll` is a random 0..99 for the rules' probability, `channel` tells channels
+  // apart for `filter echo`: the start of the key, since channels can share a hash byte.
+  CFilterVerdict checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll,
+                                uint32_t channel = 0);
 
   // True when this packet hash was judged recently; otherwise records it.
   // The caller lets such a copy through to the mesh's own duplicate check.

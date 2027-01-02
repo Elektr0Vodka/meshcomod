@@ -288,11 +288,15 @@ class Radio:
 
     def reset_filter(self):
         # Sender and text rules map a pattern to (secs, probability).
-        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {}}
+        self.filters = {"on": False, "malformed": False, "age": 0, "echo": 0, "path": [], "sender": {}, "text": {}}
 
     def filter_age(self):
         age = self.filters["age"]
         return f"> Message age: max {age}m, dropped 0" if age else "> Filter: message age limit off"
+
+    def filter_echo(self):
+        echo = self.filters["echo"]
+        return f"> Echo: max {echo}m, hidden 0" if echo else "> Filter: echo off"
 
     def filter(self, words):
         """CompanionFilter::handleCommand. Nothing is ever hidden here, so every count is zero."""
@@ -312,6 +316,8 @@ class Radio:
                 return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
             if sub == "age":
                 return self.filter_age()
+            if sub == "echo":
+                return self.filter_echo()
             return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
                     "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP}.get(sub, "> Filter: command error")
         arg = args[0]
@@ -320,6 +326,8 @@ class Radio:
                 return "> Filter: no malformed drops recorded"
             if arg == "age":
                 return self.filter_age()
+            if arg == "echo":
+                return self.filter_echo()
             if arg == "path":
                 return ",".join(f"{prefix}: 0" for prefix in rules["path"]) or "None"
             if arg in ("sender", "text"):
@@ -334,6 +342,11 @@ class Radio:
             if arg != "off" and not (arg.isdecimal() and int(arg) <= 10080):
                 return "> Filter: error <minutes> range is 1-10080, or off"
             rules["age"] = 0 if arg == "off" else int(arg)
+            return "> Filter: OK"
+        if sub == "echo":
+            if arg != "off" and not (arg.isdecimal() and int(arg) <= 1440):
+                return "> Filter: error <minutes> range is 1-1440, or off"
+            rules["echo"] = 0 if arg == "off" else int(arg)
             return "> Filter: OK"
         if sub == "path":
             if arg == "list":
